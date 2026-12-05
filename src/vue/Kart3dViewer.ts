@@ -1,0 +1,189 @@
+/**
+ * `<Kart3dViewer>`: the route viewer as a Vue 3 component. Props in, events out, nothing more.
+ *
+ * Never rendered on the server in any way that matters, and safe if it is: on the server (Nuxt,
+ * Inertia SSR) it renders a plain container `<div>` and nothing else. The engine (MapLibre and
+ * the viewer) is loaded with a dynamic `import()` in `onMounted`, which only runs in a browser,
+ * so nothing touches `window`, `document` or `maplibre-gl` at import time or during a server
+ * render, and the bundler keeps the engine in a chunk of its own.
+ *
+ * It is a `defineComponent` in a `.ts` file, not a `.vue` file: a single-file component would
+ * need Vue's compiler in the library build, for a component that is one `<div>`.
+ *
+ * Only `route`, `basemap` and `mode` are followed after the viewer exists. `strings`, `controls`,
+ * `autoplay`, `sources` and `drawBudget` are read once, when the viewer is made; give the
+ * component a new `:key` to make a new viewer with new values.
+ */
+
+import { defineComponent, getCurrentInstance, h, onBeforeUnmount, onMounted, shallowRef, toRaw, watch } from 'vue';
+import type { PropType } from 'vue';
+import type { RouteDocument } from '../core/route.js';
+import type { CutEvent, FlyoverProgress } from '../flyover/types.js';
+import type { RouteViewer, RouteViewerOptions } from '../route/routeViewer.js';
+import type { SourcesConfig } from '../map/sources.js';
+import type { ViewMode } from '../map/style.js';
+import type { RouteViewerState, ViewerError } from '../map/viewer.js';
+import type { ProfileInfo } from '../terrain/profileLoader.js';
+import type { Strings } from '../ui/strings.js';
+
+/** What the component needs of the engine: the route entry's factory. */
+export interface RouteEngine {
+  createRouteViewer(element: HTMLElement, options?: RouteViewerOptions): RouteViewer;
+}
+
+/** The props of `<Kart3dViewer>`. Only `route`, `basemap` and `mode` are followed after the viewer exists; the others are read once. */
+export interface Kart3dViewerProps {
+  /** The route to show; null for none. Changing it calls `setRoute` on the viewer. */
+  route?: RouteDocument | null;
+  /** Strings of the interface, in the host's language. Missing keys fall back to Norwegian. */
+  strings?: Partial<Strings>;
+  /** A basemap id: 'topo', 'toporaster' or 'topograatone', or one in `sources`. Default 'topo'. Changing it calls `setBasemap`. */
+  basemap?: string;
+  /** '3d' (the default) or '2d'. Changing it calls `setMode`. */
+  mode?: ViewMode;
+  /** The built-in controls: toolbar, flyover buttons and elevation profile. Default true. */
+  controls?: boolean;
+  /** Start the flyover as soon as the route is drawn. Default false; it never starts for a visitor who has asked for reduced motion. */
+  autoplay?: boolean;
+  /** Other tile sources than the Norwegian defaults. */
+  sources?: SourcesConfig;
+  /** The most vertices drawn over the whole route; the route itself is kept whole. Default 20 000. */
+  drawBudget?: number;
+  /** The height of the container: a number is pixels, a string is any CSS length. Or give the component a height in your own CSS. */
+  height?: number | string;
+}
+
+/**
+ * What a template ref to `<Kart3dViewer>` gives you: the exposed `viewer`, null until the viewer
+ * exists (and again after the component is unmounted). The same viewer arrives with the `ready` event.
+ */
+export interface Kart3dViewerInstance {
+  readonly viewer: RouteViewer | null;
+}
+
+/** Whatever was thrown, as an `Error`: the `error` event's payload is an `Error` or a `ViewerError`. */
+function asError(error: unknown): Error {
+  return error instanceof Error ? error : new Error(String(error), { cause: error });
+}
+
+/**
+ * Makes the component around a way of loading the engine. `Kart3dViewer` is this with the real
+ * one; tests pass a fake, which is why this is exported from the module and not from the package.
+ */
+export function defineKart3dViewer(loadEngine: () => Promise<RouteEngine>) {
+  return defineComponent({
+    name: 'Kart3dViewer',
+    props: {
+      // Documented on `Kart3dViewerProps`.
+      route: { type: Object as PropType<RouteDocument | null>, default: null },
+      strings: { type: Object as PropType<Partial<Strings>>, default: undefined },
+      basemap: { type: String, default: undefined },
+      mode: { type: String as PropType<ViewMode>, default: undefined },
+      controls: { type: Boolean, default: true },
+      autoplay: { type: Boolean, default: false },
+      sources: { type: Object as PropType<SourcesConfig>, default: undefined },
+      drawBudget: { type: Number, default: undefined },
+      height: { type: [Number, String] as PropType<number | string>, default: undefined },
+    },
+    emits: {
+      state: (_state: RouteViewerState) => true,
+      progress: (_progress: FlyoverProgress) => true,
+      cut: (_cut: CutEvent) => true,
+      profile: (_profile: ProfileInfo) => true,
+      ready: (_viewer: RouteViewer) => true,
+      error: (_error: Error | ViewerError) => true,
+    },
+    setup(props, { emit, expose }) {
+      const container = shallowRef<HTMLElement | null>(null);
+      const viewer = shallowRef<RouteViewer | null>(null);
+      const instance = getCurrentInstance();
+      let unmounted = false;
+      let stop: Array<() => void> = [];
+      let lastErrorCode: string | undefined;
+
+      const reportViewerError = (error: ViewerError | undefined): void => {
+        if (!error || error.code === lastErrorCode) return;
+        lastErrorCode = error.code;
+        emit('error', error);
+      };
+
+      onMounted(async () => {
+        let engine: RouteEngine;
+        try {
+          engine = await loadEngine();
+        } catch (error) {
+          if (!unmounted) emit('error', asError(error));
+          return;
+        }
+        // Gone while the engine loaded: make nothing. A prop that changed meanwhile is read here, now, not earlier.
+        const element = container.value;
+        if (unmounted || !element) return;
+
+        const options: RouteViewerOptions = { controls: props.controls, autoplay: props.autoplay };
+        if (props.route) options.route = toRaw(props.route);
+        if (props.strings) options.strings = props.strings;
+        if (props.basemap !== undefined) options.basemap = props.basemap;
+        if (props.mode !== undefined) options.mode = props.mode;
+        if (props.sources) options.sources = props.sources;
+        if (props.drawBudget !== undefined) options.drawBudget = props.drawBudget;
+
+        let created: RouteViewer;
+        try {
+          created = engine.createRouteViewer(element, options);
+        } catch (error) {
+          emit('error', asError(error));
+          return;
+        }
+        stop = [
+          created.on('state', (state) => {
+            emit('state', state);
+            reportViewerError(state.error);
+          }),
+          created.on('progress', (progress) => emit('progress', progress)),
+          created.on('cut', (cut) => emit('cut', cut)),
+        ];
+        // Listening to the profile is what makes the viewer fetch terrain tiles for it. The built-in controls draw one anyway;
+        // without them it is only asked for when the host listens.
+        if (props.controls || instance?.vnode.props?.onProfile) stop.push(created.on('profile', (profile) => emit('profile', profile)));
+        viewer.value = created;
+        emit('ready', created);
+        reportViewerError(created.getState().error);
+      });
+
+      onBeforeUnmount(() => {
+        unmounted = true;
+        for (const off of stop) off();
+        stop = [];
+        viewer.value?.destroy();
+        viewer.value = null;
+      });
+
+      const guarded = (apply: (v: RouteViewer) => void): void => {
+        const v = viewer.value;
+        if (!v) return;
+        try {
+          apply(v);
+        } catch (error) {
+          emit('error', asError(error));
+        }
+      };
+      watch(() => props.route, (route) => guarded((v) => v.setRoute(route ? toRaw(route) : null)));
+      watch(() => props.basemap, (basemap) => basemap !== undefined && guarded((v) => v.setBasemap(basemap)));
+      watch(() => props.mode, (mode) => mode !== undefined && guarded((v) => v.setMode(mode)));
+
+      expose({ viewer });
+
+      return () => {
+        const { height } = props;
+        const style = { width: '100%', ...(height === undefined ? {} : { height: typeof height === 'number' ? `${height}px` : height }) };
+        return h('div', { ref: container, class: 'kart3d-viewer', style });
+      };
+    },
+  });
+}
+
+/**
+ * The component. The engine is `kart3d/route`, loaded on first mount in the browser: this is a
+ * relative import so it resolves to the same module as a host's own `import('kart3d/route')`.
+ */
+export const Kart3dViewer = defineKart3dViewer(() => import('../route/index.js'));
