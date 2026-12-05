@@ -1,0 +1,96 @@
+{
+  "name": "kart3d",
+  "version": "0.1.0",
+  "description": "Routes on real 3D terrain with Norwegian maps, on top of MapLibre GL JS.",
+  "license": "MIT",
+  "type": "module",
+  "homepage": "https://github.com/ekstremedia/kart3d#readme",
+  "bugs": {
+    "url": "https://github.com/ekstremedia/kart3d/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ekstremedia/kart3d.git"
+  },
+  "keywords": [
+    "maplibre",
+    "maplibre-gl",
+    "map",
+    "3d",
+    "terrain",
+    "gpx",
+    "flyover",
+    "elevation-profile",
+    "vue",
+    "cli",
+    "kartverket",
+    "norway"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "sideEffects": [
+    "**/*.css"
+  ],
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./route": {
+      "types": "./dist/route/index.d.ts",
+      "import": "./dist/route/index.js",
+      "default": "./dist/route/index.js"
+    },
+    "./vue": {
+      "types": "./dist/vue/index.d.ts",
+      "import": "./dist/vue/index.js",
+      "default": "./dist/vue/index.js"
+    },
+    "./style.css": "./dist/kart3d.css",
+    "./package.json": "./package.json"
+  },
+  "bin": {
+    "kart3d": "./dist/cli/kart3d.js"
+  },
+  "files": [
+    "dist",
+    "!dist/cli/*.d.ts"
+  ],
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.core.json --noEmit",
+    "test": "vitest run",
+    "build": "node scripts/build.mjs",
+    "prepack": "npm run build",
+    "prepublishOnly": "npm run typecheck && npm test",
+    "demo:dev": "npm run build && npm --prefix demo run dev",
+    "demo:build": "npm run build && npm --prefix demo run build"
+  },
+  "engines": {
+    "node": ">=22.12"
+  },
+  "dependencies": {
+    "@jsquash/webp": "1.5.0"
+  },
+  "peerDependencies": {
+    "maplibre-gl": "^6.21.0",
+    "vue": "^3.3.0"
+  },
+  "peerDependenciesMeta": {
+    "vue": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@vue/test-utils": "^2.6.0",
+    "happy-dom": "^21.0.4",
+    "maplibre-gl": "^6.21.0",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2",
+    "vue": "^3.5.47"
+  }
+}
