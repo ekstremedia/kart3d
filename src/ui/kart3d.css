@@ -1,0 +1,156 @@
+/*
+ * kart3d interface. Theme with CSS variables on the map element or any ancestor, for example:
+ *   .my-map { --kart3d-accent: #0b6e4f; --kart3d-radius: 0; }
+ * The defaults are fallbacks at each use (var(--kart3d-accent, #1d4ed8)), never declared on the
+ * element itself, so a value set on an ancestor is not shadowed. (The elevation profile is drawn
+ * on a canvas, which cannot use these fallbacks: it has the same colours in `THEME_FALLBACKS` in
+ * ui/profile.ts. Change them in both places.)
+ * Import next to MapLibre's own CSS:
+ *   import 'maplibre-gl/dist/maplibre-gl.css';
+ *   import 'kart3d/style.css';
+ */
+
+.kart3d-root { position: relative; }
+
+.kart3d-ui {
+  position: absolute;
+  inset: 0;
+  z-index: var(--kart3d-z, 5);
+  pointer-events: none;
+  font-family: var(--kart3d-font, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif);
+  font-size: var(--kart3d-font-size, 14px);
+  color: var(--kart3d-fg, #1b1f23);
+}
+.kart3d-ui > * { pointer-events: auto; }
+
+/*
+ * Two stacks over the map. Top: the toolbar, then the status line, in flow, so the status line is under the toolbar however
+ * many rows the toolbar wraps to. Bottom: the elevation profile, then the credits, in flow, so the profile is above the credits
+ * however many lines they break into. Both stay above the no-WebGL panel; neither catches clicks outside its children.
+ */
+.kart3d-top, .kart3d-bottom {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  pointer-events: none;
+}
+.kart3d-top > *, .kart3d-bottom > * { pointer-events: auto; }
+.kart3d-top { top: 0; padding: var(--kart3d-gap, 8px) var(--kart3d-gap, 8px) 0; gap: var(--kart3d-gap, 8px); }
+.kart3d-bottom { bottom: 0; align-items: flex-start; }
+/* Only the profile itself catches clicks, not the margin round it. */
+.kart3d-bottom > .kart3d-profile-slot { align-self: stretch; display: flex; flex-direction: column; pointer-events: none; }
+.kart3d-profile-slot > * { pointer-events: auto; }
+
+.kart3d-toolbar {
+  align-self: stretch;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--kart3d-gap, 8px);
+  pointer-events: none;
+}
+.kart3d-toolbar > * { pointer-events: auto; }
+
+.kart3d-select,
+.kart3d-speed,
+.kart3d-button {
+  font: inherit;
+  color: var(--kart3d-fg, #1b1f23);
+  background: var(--kart3d-bg, rgba(255, 255, 255, 0.94));
+  border: 1px solid var(--kart3d-border, rgba(0, 0, 0, 0.18));
+  border-radius: var(--kart3d-radius, 6px);
+  box-shadow: var(--kart3d-shadow, 0 1px 4px rgba(0, 0, 0, 0.25));
+  min-height: 36px;
+  padding: 0 12px;
+  cursor: pointer;
+}
+.kart3d-button:hover:not(:disabled),
+.kart3d-select:hover:not(:disabled),
+.kart3d-speed:hover:not(:disabled) { border-color: var(--kart3d-accent, #1d4ed8); }
+.kart3d-button:focus-visible,
+.kart3d-select:focus-visible,
+.kart3d-speed:focus-visible { outline: 2px solid var(--kart3d-accent, #1d4ed8); outline-offset: 2px; }
+.kart3d-button:disabled,
+.kart3d-select:disabled,
+.kart3d-speed:disabled { opacity: 0.5; cursor: not-allowed; }
+
+.kart3d-segmented { display: inline-flex; box-shadow: var(--kart3d-shadow, 0 1px 4px rgba(0, 0, 0, 0.25)); border-radius: var(--kart3d-radius, 6px); }
+.kart3d-segmented .kart3d-button { box-shadow: none; border-radius: 0; min-width: 44px; }
+.kart3d-segmented .kart3d-button:first-child { border-radius: var(--kart3d-radius, 6px) 0 0 var(--kart3d-radius, 6px); }
+.kart3d-segmented .kart3d-button:last-child { border-radius: 0 var(--kart3d-radius, 6px) var(--kart3d-radius, 6px) 0; margin-left: -1px; }
+.kart3d-button[aria-pressed='true'] { background: var(--kart3d-accent, #1d4ed8); color: var(--kart3d-accent-fg, #ffffff); border-color: var(--kart3d-accent, #1d4ed8); }
+
+.kart3d-status {
+  align-self: center;
+  box-sizing: border-box;
+  max-width: min(100%, 560px);
+  padding: 8px 12px;
+  border-radius: var(--kart3d-radius, 6px);
+  border: 1px solid var(--kart3d-border, rgba(0, 0, 0, 0.18));
+  box-shadow: var(--kart3d-shadow, 0 1px 4px rgba(0, 0, 0, 0.25));
+  background: var(--kart3d-info-bg, #fff8dc);
+  text-align: center;
+}
+.kart3d-status[data-kind='error'] { background: var(--kart3d-error-bg, #fde8e8); }
+.kart3d-status[hidden], .kart3d-alert[hidden] { display: none; }
+
+.kart3d-alert {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  text-align: center;
+  background: #eef1f3;
+  font-size: 1.1em;
+}
+
+.kart3d-credits {
+  max-width: calc(100% - 60px);
+  padding: 2px 8px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--kart3d-muted, #4b5563);
+  background: var(--kart3d-bg, rgba(255, 255, 255, 0.94));
+  border-top-right-radius: var(--kart3d-radius, 6px);
+}
+.kart3d-credits a { color: inherit; }
+
+/* The flyover buttons sit first in the toolbar. */
+.kart3d-flyover { display: inline-flex; flex-wrap: wrap; gap: var(--kart3d-gap, 8px); pointer-events: none; }
+.kart3d-flyover > * { pointer-events: auto; }
+.kart3d-flyover [hidden] { display: none; }
+.kart3d-play { min-width: 88px; font-weight: 600; }
+.kart3d-play[aria-pressed='true'] { background: var(--kart3d-accent, #1d4ed8); color: var(--kart3d-accent-fg, #ffffff); border-color: var(--kart3d-accent, #1d4ed8); }
+.kart3d-resume { background: var(--kart3d-accent, #1d4ed8); color: var(--kart3d-accent-fg, #ffffff); border-color: var(--kart3d-accent, #1d4ed8); font-weight: 600; }
+
+/* The elevation profile: the timeline of the flyover, over the bottom of the map, above the credits and left of the zoom buttons. */
+.kart3d-profile {
+  align-self: stretch;
+  margin: 0 56px var(--kart3d-gap, 8px) var(--kart3d-gap, 8px);
+  min-height: 24px;
+  border-radius: var(--kart3d-radius, 6px);
+  border: 1px solid var(--kart3d-border, rgba(0, 0, 0, 0.18));
+  background: var(--kart3d-bg, rgba(255, 255, 255, 0.94));
+  box-shadow: var(--kart3d-shadow, 0 1px 4px rgba(0, 0, 0, 0.25));
+  cursor: ew-resize;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.kart3d-profile[hidden] { display: none; }
+.kart3d-profile:focus-visible { outline: 2px solid var(--kart3d-accent, #1d4ed8); outline-offset: 2px; }
+.kart3d-profile-canvas { display: block; width: 100%; touch-action: none; }
+.kart3d-profile-canvas[hidden] { display: none; }
+.kart3d-profile-note { padding: 4px 10px; font-size: 12px; color: var(--kart3d-muted, #4b5563); cursor: default; }
+.kart3d-profile-note[hidden] { display: none; }
+
+/* The fade over a cut: out and in, over the time the flyover gives it. */
+.kart3d-fade { position: absolute; inset: 0; background: var(--kart3d-fade, #000000); opacity: 0; pointer-events: none !important; z-index: 0; }
+.kart3d-fade.kart3d-fading { animation: kart3d-fade var(--kart3d-cut-ms, 500ms) ease-in-out; }
+@keyframes kart3d-fade { 0% { opacity: 0; } 50% { opacity: 1; } 100% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .kart3d-fade.kart3d-fading { animation: none; } }

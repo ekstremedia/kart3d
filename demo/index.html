@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="nb">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="description" content="Rute på ekte 3D-terreng med Kartverkets kart. Slipp en GPX-fil på siden." />
+    <link rel="icon" href="data:," />
+    <title>kart3d: rute på 3D-terreng</title>
+    <link rel="stylesheet" href="/src/demo.css" />
+  </head>
+  <body>
+    <div id="map" aria-label="Kart"></div>
+
+    <div id="demo-panel">
+      <label class="demo-file">
+        <span>Velg GPX-fil</span>
+        <input id="file" type="file" accept=".gpx,application/gpx+xml,text/xml,application/xml" />
+      </label>
+      <span class="demo-hint">… eller slipp en GPX-fil på kartet. Filen leses i nettleseren og lastes ikke opp noe sted.</span>
+      <button id="example" type="button">Eksempelrute</button>
+      <label class="demo-activity">
+        <span>Type tur</span>
+        <select id="activity">
+          <option value="">Som i filen</option>
+          <option value="walk">Gange</option>
+          <option value="bike">Sykkel</option>
+          <option value="drive">Bil</option>
+          <option value="transit">Kollektiv</option>
+        </select>
+      </label>
+    </div>
+
+    <div id="demo-error" role="alert" hidden>
+      <strong id="demo-error-heading"></strong>
+      <p id="demo-error-detail"></p>
+      <button id="demo-error-close" type="button" aria-label="Lukk">×</button>
+    </div>
+
+    <div id="demo-drop" hidden><p>Slipp GPX-filen her</p></div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
