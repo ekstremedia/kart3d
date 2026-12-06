@@ -15,7 +15,7 @@
 
 import type { StyleSpecification } from 'maplibre-gl';
 import type { BasemapId, SourcesConfig } from './sources.js';
-import { BACKGROUND_LAYER, MAP_THEMES } from './mapTheme.js';
+import { BACKGROUND_LAYER, MAP_THEMES, rasterPaintFor } from './mapTheme.js';
 import type { Theme } from './mapTheme.js';
 
 export type ViewMode = '2d' | '3d';
@@ -59,7 +59,7 @@ export function buildStyle(sources: SourcesConfig, options: StyleOptions): Style
   ];
   for (const id of ids) {
     const { source, layer } = basemapIds(id);
-    layers.push({ id: layer, type: 'raster', source, layout: { visibility: id === active ? 'visible' : 'none' }, paint: { ...theme.raster } });
+    layers.push({ id: layer, type: 'raster', source, layout: { visibility: id === active ? 'visible' : 'none' }, paint: { ...rasterPaintFor(options.theme ?? 'light', sources.basemaps[id]?.keepInDark) } });
   }
   layers.push({
     id: HILLSHADE_LAYER,

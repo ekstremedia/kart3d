@@ -37,7 +37,7 @@ import {
 } from './style.js';
 import type { ViewMode } from './style.js';
 import { TileHealth } from './tileHealth.js';
-import { BACKGROUND_LAYER, MAP_COLOR_DEFAULTS, MAP_THEMES, normaliseThemeSetting } from './mapTheme.js';
+import { BACKGROUND_LAYER, MAP_COLOR_DEFAULTS, MAP_THEMES, normaliseThemeSetting, rasterPaintFor } from './mapTheme.js';
 import type { MapColors, Theme, ThemeSetting } from './mapTheme.js';
 import { paddingAround } from './fitPadding.js';
 import type { Insets } from './fitPadding.js';
@@ -511,8 +511,8 @@ export class MapViewer {
     if (!map || !this.styleLive) return;
     const theme = MAP_THEMES[this.state.theme];
     map.setPaintProperty(BACKGROUND_LAYER, 'background-color', theme.background);
-    for (const id of Object.keys(this.sources.basemaps)) {
-      for (const [name, value] of Object.entries(theme.raster)) map.setPaintProperty(basemapIds(id).layer, name, value);
+    for (const [id, basemap] of Object.entries(this.sources.basemaps)) {
+      for (const [name, value] of Object.entries(rasterPaintFor(this.state.theme, basemap.keepInDark))) map.setPaintProperty(basemapIds(id).layer, name, value);
     }
     map.setSky({ ...theme.sky }); // MapLibre keeps and returns what it is given: a copy, so MAP_THEMES cannot be changed through the map
     this.onThemeApplied();

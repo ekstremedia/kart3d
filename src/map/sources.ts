@@ -23,6 +23,11 @@ export interface BasemapSource {
   maxzoom: number;
   /** HTML (a link is fine) shown in the credits. */
   attribution: string;
+  /**
+   * The basemap has a dark look of its own and keeps it in the dark theme: it is not dimmed there (MapLibre's own raster paint is
+   * used). Left out or false, the dark theme dims it as it does every basemap. The light theme never changes it either way.
+   */
+  keepInDark?: boolean;
 }
 
 export interface TerrainSource {

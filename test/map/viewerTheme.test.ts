@@ -4,6 +4,7 @@ import { FakeTimers } from '../helpers/fakeTimers.js';
 import { MapViewer, type ViewerDeps, type ViewerState } from '../../src/map/viewer.js';
 import { basemapIds } from '../../src/map/style.js';
 import { DEFAULT_SOURCES } from '../../src/map/sources.js';
+import type { SourcesConfig } from '../../src/map/sources.js';
 import { MAP_COLOR_DEFAULTS, MAP_THEMES } from '../../src/map/mapTheme.js';
 import type { StyleSpecification } from 'maplibre-gl';
 
@@ -22,7 +23,7 @@ class FakeSystem {
   }
 }
 
-function setup(options: { theme?: unknown; hasWebGl?: boolean } = {}) {
+function setup(options: { theme?: unknown; hasWebGl?: boolean; sources?: SourcesConfig } = {}) {
   const map = new FakeMap();
   const system = new FakeSystem();
   const createMap = vi.fn((_container: unknown, init: { style: StyleSpecification }) => map.useStyle(init.style));
@@ -38,7 +39,7 @@ function setup(options: { theme?: unknown; hasWebGl?: boolean } = {}) {
     timers: new FakeTimers(),
     systemTheme: { current: system.current, subscribe: system.subscribe },
   };
-  const viewer = new MapViewer({} as HTMLElement, { theme: options.theme as never }, deps);
+  const viewer = new MapViewer({} as HTMLElement, { theme: options.theme as never, ...(options.sources ? { sources: options.sources } : {}) }, deps);
   const states: ViewerState[] = [];
   viewer.on('state', (s) => states.push(s));
   const initialStyle = () => (createMap.mock.calls[0] as unknown as [unknown, { style: StyleSpecification }])[1].style;
@@ -387,5 +388,85 @@ describe('MapViewer theme: the map follows', () => {
         for (const value of Object.values(theme)) if (typeof value === 'object') expect(Object.isFrozen(value)).toBe(true);
       }
     }
+  });
+});
+
+describe('MapViewer theme: a basemap that keeps its own look in the dark theme (keepInDark)', () => {
+  const OWN = 'kart3d-basemap-night';
+  const DIMMED = { 'raster-brightness-max': 0.62, 'raster-saturation': -0.25, 'raster-contrast': 0.08 };
+  const DEFAULTS = { 'raster-brightness-max': 1, 'raster-saturation': 0, 'raster-contrast': 0 };
+  const sources: SourcesConfig = {
+    ...DEFAULT_SOURCES,
+    basemaps: {
+      ...DEFAULT_SOURCES.basemaps,
+      night: { tiles: 'https://tiles.example/{z}/{x}/{y}.png', tileSize: 256, maxzoom: 18, attribution: 'Example', keepInDark: true },
+      dayOnly: { tiles: 'https://tiles.example/day/{z}/{x}/{y}.png', tileSize: 256, maxzoom: 18, attribution: 'Example', keepInDark: false },
+    },
+  };
+  const paints = (map: FakeMap, layer: string) => ({
+    'raster-brightness-max': map.paintProps.get(`${layer}.raster-brightness-max`),
+    'raster-saturation': map.paintProps.get(`${layer}.raster-saturation`),
+    'raster-contrast': map.paintProps.get(`${layer}.raster-contrast`),
+  });
+
+  it('the first style in dark: the source with the field has MapLibre\'s own paint, one without it (or with false) is dimmed', () => {
+    const style = setup({ theme: 'dark', sources }).initialStyle();
+    const paintOf = (id: string) => (style.layers.find((l) => l.id === id) as unknown as { paint: Record<string, number> }).paint;
+    expect(paintOf(OWN)).toEqual(DEFAULTS);
+    expect(paintOf('kart3d-basemap-topo')).toEqual(DIMMED);
+    expect(paintOf('kart3d-basemap-dayOnly')).toEqual(DIMMED);
+  });
+
+  it('in the light theme nothing differs: every basemap has the defaults', () => {
+    const style = setup({ theme: 'light', sources }).initialStyle();
+    for (const id of ['kart3d-basemap-topo', OWN, 'kart3d-basemap-dayOnly']) {
+      expect((style.layers.find((l) => l.id === id) as unknown as { paint: unknown }).paint).toEqual(DEFAULTS);
+    }
+  });
+
+  it('a theme switch applies it, both ways, to every basemap the hidden ones too', () => {
+    const { viewer, map } = setup({ theme: 'light', sources });
+    map.finishLoad();
+    viewer.setTheme('dark');
+    expect(paints(map, OWN)).toEqual(DEFAULTS);
+    expect(paints(map, 'kart3d-basemap-topo')).toEqual(DIMMED);
+    expect(paints(map, 'kart3d-basemap-dayOnly')).toEqual(DIMMED);
+    viewer.setTheme('light');
+    expect(paints(map, OWN)).toEqual(DEFAULTS);
+    expect(paints(map, 'kart3d-basemap-topo')).toEqual(DEFAULTS);
+    viewer.setTheme('dark');
+    expect(paints(map, OWN)).toEqual(DEFAULTS);
+    expect(paints(map, 'kart3d-basemap-topo')).toEqual(DIMMED);
+    expect(map.rejected).toEqual([]);
+  });
+
+  it('a basemap switch in dark shows each layer with its own paint, and changes no paint', () => {
+    const { viewer, map } = setup({ theme: 'dark', sources });
+    map.finishLoad();
+    const applied = map.calls.filter(([name]) => name === 'setPaintProperty').length;
+    viewer.setBasemap('night');
+    expect(map.layoutProps.get(`${OWN}.visibility`)).toBe('visible');
+    expect(map.layoutProps.get('kart3d-basemap-topo.visibility')).toBe('none');
+    expect(paints(map, OWN)).toEqual(DEFAULTS);
+    viewer.setBasemap('topo');
+    expect(map.layoutProps.get(`${OWN}.visibility`)).toBe('none');
+    expect(paints(map, 'kart3d-basemap-topo')).toEqual(DIMMED);
+    expect(map.calls.filter(([name]) => name === 'setPaintProperty').length).toBe(applied);
+  });
+
+  it('the theme follows the system with the field too, and a lost style that is made again has it', () => {
+    const { viewer, map, system } = setup({ theme: 'auto', sources });
+    map.finishLoad();
+    system.flip('dark');
+    expect(paints(map, OWN)).toEqual(DEFAULTS);
+    expect(paints(map, 'kart3d-basemap-topo')).toEqual(DIMMED);
+    viewer.setBasemap('night');
+    map.loseContext();
+    map.restoreContext();
+    expect(paints(map, OWN)).toEqual(DEFAULTS);
+  });
+
+  it('the three shipped basemaps do not carry it: they are dimmed in dark, as before', () => {
+    for (const source of Object.values(DEFAULT_SOURCES.basemaps)) expect(source.keepInDark).toBeUndefined();
   });
 });

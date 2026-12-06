@@ -74,6 +74,15 @@ export const MAP_THEMES: Readonly<Record<Theme, Readonly<MapTheme>>> = Object.fr
 });
 
 /**
+ * The raster paint of a basemap in a theme. In the dark theme every basemap is dimmed, except one whose source says `keepInDark` (it has a
+ * dark look of its own): that one keeps MapLibre's own raster paint, which is what the light theme sets. The style is built with this, a
+ * theme change sets it again, and a basemap switch only shows the layer, so all three agree.
+ */
+export function rasterPaintFor(theme: Theme, keepInDark: boolean | undefined): Readonly<RasterPaint> {
+  return theme === 'dark' && keepInDark === true ? MAP_THEMES.light.raster : MAP_THEMES[theme].raster;
+}
+
+/**
  * The colours the map draws the route layers with, in a form MapLibre's own parser reads: a hex colour (the
  * defaults) or `rgb()`/`rgba()` (a host's colour, converted by the browser). `route` and `walked` follow the
  * host's CSS variables; the rest are the theme's own and are not host settings. Everything the route layers

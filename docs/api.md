@@ -435,6 +435,7 @@ createRouteViewer(el, {
 | `tileSize` | 256 for the defaults. |
 | `maxzoom` | **Always the real one.** MapLibre asks for map zoom + 1 on 256 px tiles; leaving it out makes it ask for a zoom the server may answer with an error (Kartverket answers 400 for z19). |
 | `attribution` | HTML (a link is fine) shown in the credits. |
+| `keepInDark` | Optional, default `false`. A basemap that has a dark look of its own sets `true`: the dark theme then leaves it as it is (MapLibre's own raster paint) instead of dimming it, as it does every other basemap. It applies when the viewer is made in dark, when the theme changes and for a basemap that is not on show, so a switch of basemap shows each layer with its own paint. The light theme is the same either way. The three shipped basemaps do not set it. |
 
 | `TerrainSource` field | Meaning |
 |---|---|
@@ -546,7 +547,7 @@ None of them is a key MapLibre's keyboard handler uses (checked in MapLibre 6.21
 
 ## Theming
 
-**Light and dark.** The `theme` option (`'auto'`, `'light'`, `'dark'`) and `setTheme` decide which one is on screen; `getState().theme` says which. The viewer's element carries `data-kart3d-theme="light"` or `"dark"` from mount to destroy, next to `data-kart3d-mode` and `data-kart3d-terrain`. The library draws no theme switch: your page owns it and calls `setTheme`. `'auto'` follows the visitor's system setting live (and stops listening on `destroy()`). Dark is a dark interface over a night sky, a dark background and a dimmed basemap (on every basemap, in 2D and 3D); going back to light restores the original look exactly. Changing theme does not rebuild the map's style and asks for no tile again.
+**Light and dark.** The `theme` option (`'auto'`, `'light'`, `'dark'`) and `setTheme` decide which one is on screen; `getState().theme` says which. The viewer's element carries `data-kart3d-theme="light"` or `"dark"` from mount to destroy, next to `data-kart3d-mode` and `data-kart3d-terrain`. The library draws no theme switch: your page owns it and calls `setTheme`. `'auto'` follows the visitor's system setting live (and stops listening on `destroy()`). Dark is a dark interface over a night sky, a dark background and a dimmed basemap (on every basemap, in 2D and 3D, except one whose source sets [`keepInDark`](#sources), which keeps its own look); going back to light restores the original look exactly. Changing theme does not rebuild the map's style and asks for no tile again.
 
 **Your variables win.** Set CSS variables on the map element or on any ancestor, for example `.my-map { --kart3d-accent: #0b6e4f; --kart3d-radius: 0; }`. The defaults are fallbacks at each use, `var(--kart3d-accent, var(--k3d-accent))`, where `--k3d-accent` is an internal variable (not public: do not set it) that has a light and a dark value. The public variables are never declared on the viewer's own elements, so a value set on an ancestor, on the element or later in the cascade wins in both themes: the theme only changes what is used when you set nothing.
 
