@@ -21,6 +21,19 @@ const probe = (entry: string): string => `
   }));
 `;
 
+// Globals that importing Vue adds, none of them ours:
+// - the three `__VUE_*` hooks Vue's own runtime registers when it loads;
+// - `ch`, on Node 22.12 only (the oldest Node `engines` allows): Node's bundled cjs-module-lexer (JavaScript, 1.4.x)
+//   assigns an undeclared `ch` in `tryParseObjectHasOwnProperty`. It runs when Node reads a CommonJS file for its named
+//   exports and finds `Object.prototype.hasOwnProperty.call(exports, k)` in a re-export loop, which is what
+//   `vue/dist/vue.cjs.js` has (`Object.keys(runtimeDom).forEach(...)`). Newer Nodes read it with another parser and do not leak.
+// Only the vue entry (and the test that imports every module) reaches Vue, so only those two use this filter. The base and
+// route entries still must add nothing at all, and so must any other global a kart3d module adds.
+const VUE_THIRD_PARTY_GLOBALS = new Set(['ch']);
+export function ownGlobals(added: string[]): string[] {
+  return added.filter((key) => !key.startsWith('__VUE_') && !VUE_THIRD_PARTY_GLOBALS.has(key));
+}
+
 function run(entry: string): { window: string; document: string; navigator: string; added: string[]; exports: string[] } {
   const out = execFileSync(process.execPath, ['--input-type=module', '-e', probe(entry)], { cwd: root, encoding: 'utf8' });
   return JSON.parse(out);
@@ -87,8 +100,8 @@ describe('the built entries import without side effects in plain Node', () => {
   it('kart3d/vue imports on the server (vue installed, no window) and adds nothing to the global scope', () => {
     const r = run('dist/vue/index.js');
     expect([r.window, r.document]).toEqual(['undefined', 'undefined']);
-    // Vue's own runtime registers three __VUE_* hooks when it loads; nothing of ours does.
-    expect(r.added.filter((key) => !key.startsWith('__VUE_'))).toEqual([]);
+    // Vue and Node's own CommonJS reader add a few globals (see ownGlobals); nothing of ours does.
+    expect(ownGlobals(r.added)).toEqual([]);
     expect(r.exports).toEqual(['Kart3dViewer']);
   });
 
@@ -108,7 +121,13 @@ describe('the built entries import without side effects in plain Node', () => {
     const r = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', script], { cwd: root, encoding: 'utf8' })) as { failed: string[]; window: string; document: string; added: string[] };
     expect(r.failed).toEqual([]);
     expect([r.window, r.document]).toEqual(['undefined', 'undefined']);
-    expect(r.added.filter((key) => !key.startsWith('__VUE_'))).toEqual([]);
+    expect(ownGlobals(r.added)).toEqual([]);
+  });
+
+  it('the allow-list for Vue is narrow: a global of our own is still caught', () => {
+    expect(ownGlobals(['__VUE_OPTIONS_API__', '__VUE_PROD_DEVTOOLS__', 'ch'])).toEqual([]);
+    expect(ownGlobals(['ch', 'leaked', '__VUE_PROD_HYDRATION_MISMATCH_DETAILS__', 'chart'])).toEqual(['leaked', 'chart']);
+    expect(ownGlobals(['kart3dLeak'])).toEqual(['kart3dLeak']);
   });
 
   it('the base and the route entry need no Vue: nothing they import reaches the vue entry or vue', () => {
