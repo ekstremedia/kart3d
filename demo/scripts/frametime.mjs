@@ -11,7 +11,7 @@
 //
 // This measures the page on a desktop GPU. It says nothing about a phone.
 //
-// Env: CHROME (default macOS Google Chrome), W, H, DPR (viewport, default 1280x800 @1),
+// Env: CHROME (a Chromium or Chrome to run; unset, Playwright's own browser), W, H, DPR (viewport, default 1280x800 @1),
 //      ONLY (a case name, e.g. "bike20 8x", to run one), BASE (a running dev server),
 //      MARKER (e.g. "arrow": the demo's ?marker= value, to measure with a marker of the page's own),
 //      THROTTLE (a CPU slowdown factor such as 4; default 1).
@@ -24,7 +24,8 @@ import { cpus, totalmem, release } from 'node:os';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const demoDir = join(here, '..');
-const CHROME = process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+// Unset (or empty): no executablePath, so Playwright uses its own browser (npx playwright install chromium).
+const CHROME = process.env.CHROME || undefined;
 const W = Number(process.env.W ?? 1280), H = Number(process.env.H ?? 800), DPR = Number(process.env.DPR ?? 1);
 
 const server = process.env.BASE ? null : await preview({ root: demoDir, base: process.env.DEMO_BASE ?? '/kart3d/', preview: { port: 4175, strictPort: false, open: false } });

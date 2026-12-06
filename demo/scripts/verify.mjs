@@ -72,8 +72,8 @@
 // run while it is rare (at most max(2, 0.5 % of the run's tile requests)) and the viewer did not report tiles failing; each run
 // prints its tile traffic. Everything else fails (see `judge`). Nothing is retried or cached.
 //
-// Env: CHROME (the Chrome to run; it defaults to the macOS path /Applications/Google Chrome.app/...,
-//      so set it on Linux and Windows), OUT (screenshots dir, default <tmp>/kart3d-verify),
+// Env: CHROME (the path of the Chromium or Chrome to run; unset, Playwright's own browser is used:
+//      `npx playwright install chromium`), OUT (screenshots dir, default <tmp>/kart3d-verify),
 //      BASE (a running dev server to check instead of the built demo),
 //      W, H, DPR (viewport, default 1280x800 @1). Screenshots never go in the repository.
 import { chromium } from 'playwright-core';
@@ -105,7 +105,8 @@ function generateGpx(points) {
 
 const here = dirname(fileURLToPath(import.meta.url));
 const demoDir = join(here, '..');
-const CHROME = process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+// Unset (or empty): no executablePath, so Playwright uses its own browser (npx playwright install chromium).
+const CHROME = process.env.CHROME || undefined;
 const OUT = process.env.OUT ?? join(tmpdir(), 'kart3d-verify');
 const W = Number(process.env.W ?? 1280), H = Number(process.env.H ?? 800), DPR = Number(process.env.DPR ?? 1);
 mkdirSync(OUT, { recursive: true });
