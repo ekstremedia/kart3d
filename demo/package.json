@@ -1,0 +1,25 @@
+{
+  "name": "kart3d-demo",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "The kart3d demo: a route on Kartverket's map over real terrain. Drop a GPX file on it.",
+  "scripts": {
+    "dev": "vite --host",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host",
+    "typecheck": "tsc --noEmit",
+    "verify": "node scripts/verify.mjs",
+    "frametime": "node scripts/frametime.mjs",
+    "fixtures:terrain": "node scripts/terrainFixtures.mjs"
+  },
+  "dependencies": {
+    "kart3d": "file:..",
+    "maplibre-gl": "^6.21.0"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.65.2",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1"
+  }
+}

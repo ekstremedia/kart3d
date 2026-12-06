@@ -1,0 +1,57 @@
+// What the demo reads from its address and from its own storage: the options of the address (?controls=0, ?hud=1,
+// ?theme=...) and the visitor's theme choice. Plain data in, plain data out, so it runs and is tested in Node (test/demo/).
+// The library never reads or writes storage; the demo may, for its own choice only.
+
+/** The demo's theme choice. `auto` follows the visitor's system setting (the viewer's `theme: 'auto'`). */
+export type ThemeChoice = 'auto' | 'light' | 'dark';
+
+/** The choices in the order the switch goes through them. */
+export const THEME_CHOICES: readonly ThemeChoice[] = ['auto', 'light', 'dark'];
+
+/** The key the choice is kept under in `localStorage`. */
+export const THEME_STORAGE_KEY = 'kart3d-demo-theme';
+
+export interface DemoQuery {
+  /** `?controls=0` turns the built-in controls off (the headless mode, for checking it). */
+  controls: boolean;
+  /** `?hud=1` shows rolling frame times (docs/performance.md). */
+  hud: boolean;
+  /** `?theme=light|dark|auto` forces a theme for this visit, for checks and screenshots; it is never stored. */
+  theme: ThemeChoice | null;
+}
+
+export function isThemeChoice(value: unknown): value is ThemeChoice {
+  return THEME_CHOICES.includes(value as ThemeChoice);
+}
+
+export function parseQuery(search: string): DemoQuery {
+  const query = new URLSearchParams(search);
+  const theme = query.get('theme');
+  return { controls: query.get('controls') !== '0', hud: query.get('hud') === '1', theme: isThemeChoice(theme) ? theme : null };
+}
+
+/** The theme to start with: the one the address forces, else the one the visitor chose last time, else `auto`. */
+export function readTheme(storage: Pick<Storage, 'getItem'> | null, query: DemoQuery): ThemeChoice {
+  if (query.theme) return query.theme;
+  try {
+    const stored = storage?.getItem(THEME_STORAGE_KEY);
+    if (isThemeChoice(stored)) return stored;
+  } catch {
+    // A browser that refuses storage (private mode, blocked cookies): the choice just does not last.
+  }
+  return 'auto';
+}
+
+/** Remember the visitor's choice. Never throws: a storage that refuses only means the choice does not last. */
+export function saveTheme(storage: Pick<Storage, 'setItem'> | null, choice: ThemeChoice): void {
+  try {
+    storage?.setItem(THEME_STORAGE_KEY, choice);
+  } catch {
+    // See readTheme.
+  }
+}
+
+/** The choice after this one: auto, light, dark, auto, ... */
+export function nextTheme(choice: ThemeChoice): ThemeChoice {
+  return THEME_CHOICES[(THEME_CHOICES.indexOf(choice) + 1) % THEME_CHOICES.length] as ThemeChoice;
+}

@@ -1,0 +1,314 @@
+/**
+ * The route viewer: the base map viewer plus one route drawn on it, and the flyover along it.
+ *
+ * `setRoute` is cheap to call again and again: the layers are added once and only their data
+ * changes, so replacing a route never leaks layers, sources or listeners. A route set before the
+ * style has loaded is held and drawn when it has: one pending route, never a queue.
+ */
+
+import { validateRoute } from '../core/route.js';
+import { createEmitter } from '../map/emitter.js';
+import type { Emitter } from '../map/emitter.js';
+import { FlyoverController } from '../flyover/FlyoverController.js';
+import type { CutEvent, FlyoverProgress, FlyoverSpeed, FlyoverState } from '../flyover/types.js';
+import { pageFrames, pageReducedMotion, pageVisibility } from '../flyover/env.js';
+import { NO_PROFILE, loadProfile } from '../terrain/profileLoader.js';
+import type { ProfileInfo } from '../terrain/profileLoader.js';
+import type { Bounds, RouteDocument } from '../core/route.js';
+import { MapViewer } from '../map/viewer.js';
+import type { MapViewerOptions, RouteViewerState, ViewerDeps, ViewerState } from '../map/viewer.js';
+import { profileHeightAt } from '../core/profile.js';
+import { RouteLayers } from '../map/routeLayers.js';
+import { DEFAULT_DRAW_BUDGET, buildRouteFeatures } from '../map/routeFeatures.js';
+import type { RouteFeatures } from '../map/routeFeatures.js';
+
+/** The options of `createRouteViewer`: the map viewer's options and the route. */
+export interface RouteViewerOptions extends MapViewerOptions {
+  /** A route to open on. The viewer opens still, fitted on the whole route. */
+  route?: RouteDocument | null;
+  /** The most vertices drawn over the whole route (the document itself is kept whole). Default 20 000. */
+  drawBudget?: number;
+  /**
+   * Start the flyover as soon as a route is drawn. Default false: the viewer opens still, on the
+   * whole route. Never starts for a visitor who has asked for reduced motion.
+   */
+  autoplay?: boolean;
+  /**
+   * Whether the elevation profile starts shown. Default: shown, except in a container lower than 420 px, where it starts hidden
+   * (the graph would take too much of a small map). `true` shows it there too; `false` starts it hidden. The visitor can hide
+   * and show it with the button in the dock. Hidden, a slim scrub bar stays in its place, so seeking never disappears. Without
+   * the built-in controls (`controls: false`) there is neither.
+   */
+  profile?: boolean;
+}
+
+type ExtraEvents = { progress: FlyoverProgress; cut: CutEvent; profile: ProfileInfo };
+
+/** The options of `setRoute`. */
+export interface SetRouteOptions {
+  /** Fit the camera on the new route. Default true. */
+  fit?: boolean;
+}
+
+/** The validated copy of a route (segments of fewer than two points dropped, heights made null where missing) and its drawable data. */
+interface Prepared {
+  valid: RouteDocument | null;
+  features: RouteFeatures;
+}
+
+/** Validates and turns a route into drawable data. Throws before anything else is touched. */
+function prepare(route: RouteDocument | null, drawBudget: number): Prepared {
+  const valid = route ? validateRoute(route) : null;
+  return { valid, features: buildRouteFeatures(valid, drawBudget) };
+}
+
+/**
+ * A map viewer with a route drawn on the terrain, the flyover along it and the elevation profile.
+ * Make one with `createRouteViewer`; the class itself is exported as a type only. It has every
+ * method of the map viewer (`getState`, `setBasemap`, `setMode`, `fit`, `destroy` ...) and the ones
+ * below. The flyover methods do nothing in a browser without WebGL, where there is no map.
+ */
+export class RouteViewer extends MapViewer {
+  private route: RouteDocument | null = null;
+  private features: RouteFeatures | null = null;
+  private layers: RouteLayers | null = null;
+  private drawn = false;
+  private readonly drawBudget: number;
+  private flyover: FlyoverController | null = null;
+  private profile: ProfileInfo = NO_PROFILE;
+  private profileAbort: AbortController | null = null;
+  /** The validated route the profile is (to be) made of, and whether its load has started. */
+  private profileRoute: RouteDocument | null = null;
+  private profileStarted = false;
+  private autoplay = false;
+  private readonly viewerDeps: ViewerDeps;
+  /** Made on first use: the interface subscribes while the base class is still constructing, before fields exist. */
+  private declare extraEmitter?: Emitter<ExtraEvents>;
+  /** Set when anyone asks for the profile (`getProfile`, a `profile` listener, the built-in profile): terrain tiles are fetched only then. Declared, not initialised, for the same reason. */
+  private declare profileWanted?: boolean;
+
+  constructor(element: HTMLElement, options: RouteViewerOptions = {}, deps: ViewerDeps) {
+    // Bad input must throw before a map and a UI exist, or they would be left behind.
+    const drawBudget = options.drawBudget ?? DEFAULT_DRAW_BUDGET;
+    const initial = prepare(options.route ?? null, drawBudget);
+    super(element, options, deps);
+    this.drawBudget = drawBudget;
+    this.autoplay = options.autoplay ?? false;
+    this.viewerDeps = deps;
+    if (this.map) {
+      this.layers = new RouteLayers(this.map, () => this.mapColors());
+      this.startFlyover(this.map, this.layers, deps);
+    }
+    if (options.route) this.show(options.route, initial.valid, initial.features, true);
+  }
+
+  private get extra(): Emitter<ExtraEvents> {
+    return (this.extraEmitter ??= createEmitter<ExtraEvents>());
+  }
+
+  private startFlyover(map: NonNullable<RouteViewer['map']>, layers: RouteLayers, deps: ViewerDeps): void {
+    const frames = deps.frames ?? pageFrames();
+    const controller = new FlyoverController({
+      map,
+      raf: frames.raf,
+      cancelRaf: frames.cancelRaf,
+      now: frames.now,
+      visibility: deps.visibility ?? pageVisibility(),
+      sink: layers,
+      getMode: () => this.getState().mode,
+      showWholeRoute: () => this.fitRoute(),
+      referenceHeight: (metres) => profileHeightAt(this.profile?.data ?? null, metres),
+    });
+    controller.on('state', (flyover) => this.setState({ flyover }));
+    controller.on('progress', (p) => this.extra.emit('progress', p));
+    controller.on('cut', (c) => this.extra.emit('cut', c));
+    this.flyover = controller;
+    this.setState({ flyover: controller.getSnapshot() });
+  }
+
+  /** A copy of the current state, with the flyover's discrete state on a viewer that has a map. */
+  override getState(): RouteViewerState {
+    return super.getState() as RouteViewerState;
+  }
+
+  /** Subscribes to `state` (with the flyover's discrete state), `progress` (throttled), `cut` (a gap is crossed) and `profile`. Returns the unsubscribe function. */
+  override on(event: 'state', listener: (payload: RouteViewerState) => void): () => void;
+  override on(event: 'progress', listener: (payload: FlyoverProgress) => void): () => void;
+  override on(event: 'cut', listener: (payload: CutEvent) => void): () => void;
+  override on(event: 'profile', listener: (payload: ProfileInfo) => void): () => void;
+  override on(event: 'state' | 'progress' | 'cut' | 'profile', listener: (payload: never) => void): () => void {
+    if (event === 'state') return super.on('state', listener as (payload: ViewerState) => void);
+    // Someone wants the profile: start it first, so the listener hears the changes after this moment (read the current one with getProfile()).
+    if (event === 'profile') this.ensureProfile();
+    return this.extra.on(event, listener as never);
+  }
+
+  /** Removes a listener added with `on` (the function `on` returned does the same). */
+  override off(event: 'state', listener: (payload: RouteViewerState) => void): void;
+  override off(event: 'progress', listener: (payload: FlyoverProgress) => void): void;
+  override off(event: 'cut', listener: (payload: CutEvent) => void): void;
+  override off(event: 'profile', listener: (payload: ProfileInfo) => void): void;
+  override off(event: 'state' | 'progress' | 'cut' | 'profile', listener: (payload: never) => void): void {
+    if (event === 'state') super.off('state', listener as (payload: ViewerState) => void);
+    else this.extra.off(event, listener as never);
+  }
+
+  // ------------------------------------------------------------------------------ the flyover
+
+  /** The flyover as it is now (the `state` event carries it only when something discrete changes), or null without a map. */
+  getFlyover(): FlyoverState | null {
+    return this.flyover?.getState() ?? null;
+  }
+
+  /** «Spill av»: flies the camera along the route from where the playhead is (from the start, at the end). Does nothing without a route. */
+  play(): void {
+    if (this.contextLost) return;
+    this.flyover?.play();
+  }
+
+  /** Pauses the flyover where it is. «Spill av» or `play()` carries on from the same metre. */
+  pause(): void {
+    this.flyover?.pause();
+  }
+
+  /** «Fortsett»: eases back to the camera's path if the user moved the map, then plays on from the same metre. */
+  resume(): void {
+    if (this.contextLost) return;
+    this.flyover?.resume();
+  }
+
+  /** The graphics context is lost: the flyover is paused and may not run (or move the camera) until the browser gives it back. */
+  private get contextLost(): boolean {
+    return this.getState().error?.code === 'webgl_lost';
+  }
+
+  /** Back to the start and to the whole-route view. */
+  stop(): void {
+    this.flyover?.stop();
+  }
+
+  /** Moves the playhead to a distance in metres along the route (clamped), and the camera with it. */
+  seek(metres: number): void {
+    if (this.contextLost) return;
+    this.flyover?.seek(metres);
+  }
+
+  /** The flyover's speed: 0.5, 1 (the default), 2 or 4 times the base rate. Throws a RangeError for any other number. Kept when the route changes. */
+  setSpeed(speed: FlyoverSpeed): void {
+    this.flyover?.setSpeed(speed);
+  }
+
+  /** The elevation profile: 'ready' with data, 'loading' while terrain tiles come, 'unavailable' if they cannot be had, 'none' without a route. */
+  getProfile(): ProfileInfo {
+    // Asking is what starts the terrain load (when the route needs it): a viewer nobody asks the profile of fetches no tiles for it.
+    this.ensureProfile();
+    return this.profile ?? NO_PROFILE; // the interface may ask while the base class is still being constructed
+  }
+
+  /** The route as it was given, not the simplified drawing. */
+  getRoute(): RouteDocument | null {
+    return this.route;
+  }
+
+  /**
+   * Shows a route, replacing the one before, or clears it with null. Throws a `RouteError` for a
+   * document that is not valid; the old route stays as it was then. Never joins segments.
+   */
+  setRoute(route: RouteDocument | null, options: SetRouteOptions = {}): void {
+    if (this.destroyed) return;
+    // Everything that can throw happens first: a failure leaves the old route as it was.
+    const { valid, features } = prepare(route, this.drawBudget);
+    this.show(route, valid, features, options.fit !== false);
+  }
+
+  /**
+   * `original` is what the host gave (`getRoute()` returns it); everything else works on `valid`, the validated copy
+   * that the drawing is made from too, so segment indices, gaps and heights mean the same to the layers, the flyover and the profile.
+   */
+  private show(original: RouteDocument | null, valid: RouteDocument | null, features: RouteFeatures, fit: boolean): void {
+    this.route = original;
+    this.features = features;
+    this.drawn = false;
+    this.flyover?.setRoute(valid);
+    this.startProfile(valid);
+    this.notifyRouteChange(); // the route card; before the fit below, which leaves the route clear of it
+    if (!this.layers) return; // no WebGL: the route is kept, nothing can be drawn
+    // Fit first, then draw: drawing may start the flyover (autoplay), which eases to its own camera; a fit after that would cancel the ease.
+    if (features.bounds && fit) this.fit(features.bounds, { animate: false });
+    this.draw();
+  }
+
+  /** «Vis hele ruta»: fits the whole route in view. A flyover under way pauses as the user's pause, so «Fortsett» shows. */
+  fitRoute(): void {
+    const bounds = this.features?.bounds;
+    if (this.destroyed || !bounds) return;
+    this.flyover?.userMoved();
+    this.fit(bounds);
+  }
+
+  protected override onStyleReady(): void {
+    this.draw();
+  }
+
+  /** The theme changed (or was asked for again): the route and the walked line take the colours the host's variables give now. */
+  protected override onThemeApplied(): void {
+    this.layers?.refreshColors();
+  }
+
+  /** A new route: forget the old profile; make the new one at once if someone is asking for profiles, else when someone does. */
+  private startProfile(route: RouteDocument | null): void {
+    this.profileAbort?.abort();
+    this.profileAbort = null;
+    this.profileStarted = false;
+    this.profileRoute = route;
+    if (this.profile.status !== 'none') this.setProfile(NO_PROFILE);
+    if (route && this.profileWanted) this.ensureProfile();
+  }
+
+  private ensureProfile(): void {
+    this.profileWanted = true;
+    const route = this.profileRoute;
+    // During the base class's constructor nothing is initialised yet; with no map there is nothing to fly or to read tiles for.
+    if (!route || this.profileStarted || this.destroyed || !this.map) return;
+    this.profileStarted = true;
+    const abort = new AbortController();
+    this.profileAbort = abort;
+    const load = loadProfile(route, this.getSources().terrain, this.viewerDeps.fetchTerrainTile, abort.signal);
+    this.setProfile(load.initial);
+    void load.later?.then((info) => {
+      if (info && !abort.signal.aborted && this.profileAbort === abort) this.setProfile(info);
+    });
+  }
+
+  private setProfile(info: ProfileInfo): void {
+    this.profile = info;
+    this.extra.emit('profile', info);
+  }
+
+  protected override onContextLost(): void {
+    this.flyover?.pause();
+  }
+
+  protected override onDestroy(): void {
+    this.profileAbort?.abort();
+    this.profileAbort = null;
+    this.flyover?.destroy();
+    this.flyover = null;
+    this.extraEmitter?.clear();
+    this.layers?.destroy();
+    this.layers = null;
+    this.features = null;
+  }
+
+  private draw(): void {
+    if (!this.styleReady || !this.layers || !this.features || this.drawn) return;
+    this.layers.set(this.features);
+    this.drawn = true;
+    if (this.autoplay && this.features.bounds && !this.contextLost && !(this.viewerDeps.prefersReducedMotion ?? pageReducedMotion)()) this.flyover?.play();
+  }
+
+  /** [minLon, minLat, maxLon, maxLat] of the current route (of the original, not the simplified drawing), or null. */
+  getBounds(): Bounds | null {
+    return this.features?.bounds ?? null;
+  }
+}

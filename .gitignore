@@ -4,6 +4,7 @@ dist/
 coverage/
 *.log
 .DS_Store
+*.tgz
 .env
 .env.*
 !.env.example
@@ -11,3 +12,8 @@ coverage/
 # Real activity tracks are private. Only synthetic fixtures are committed.
 *.gpx
 !test/fixtures/**/*.gpx
+
+# Local working files, not part of the package
+/plans/
+/.claude/
+/spike/

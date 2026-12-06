@@ -1,0 +1,598 @@
+/**
+ * The flyover: plays the camera along a route.
+ *
+ * - Progress is METRES along the route, kept by the core `Clock` and advanced by elapsed time, so
+ *   playback is the same at 30 and 120 fps. One `requestAnimationFrame` loop exists per
+ *   controller: play, pause, seek and speed change the clock, they never start a second loop, and
+ *   nothing is scheduled while nothing plays. The clock only ever sees the timestamps the loop
+ *   (or a test) hands in, so the same timestamps give the same positions.
+ * - The rig (resampled route, heading at each point) is built once per route. Each frame computes
+ *   a pose (`core/cameraPath.ts`) and applies it with calculateCameraOptionsFromTo + jumpTo.
+ * - A gap between segments is a cut: the camera is held, the view fades (the `cut` event; the UI
+ *   draws the fade), jumps to the start of the next segment, and plays on. It never flies the
+ *   straight line across.
+ * - A move the user starts (a `movestart` with an `originalEvent`) pauses and marks the pause as
+ *   the user's («Fortsett» is shown). Our own jumpTo raises `movestart` too, without an
+ *   `originalEvent`: that is not the user. Resuming eases back to the rig, then plays on from the
+ *   same metre. A hidden tab pauses too.
+ * - The marker is moved every frame (one point); the walked line (a source of lines, one per
+ *   segment) about 4 times a second. Redrawing a line-gradient every frame cost 41 ms against 23
+ *   ms for none under 8x CPU throttling (docs/performance.md).
+ *
+ * Everything outside (the map, the frame loop, the clock of the page, visibility) is injected.
+ */
+
+import { Clock } from '../core/clock.js';
+import { buildRig, computePose, newPoseState, walkedPath } from '../core/cameraPath.js';
+import type { GroundFn, PoseState, Rig } from '../core/cameraPath.js';
+import { presetFor } from '../core/presets.js';
+import type { Preset } from '../core/presets.js';
+import type { RouteDocument } from '../core/route.js';
+import { createEmitter } from '../map/emitter.js';
+import type { MapLike } from '../map/mapLike.js';
+import { EMPTY_LINES } from '../map/routeFeatures.js';
+import type { LineCollection } from '../map/routeFeatures.js';
+import { CUT_MS, EASE_MS, MAX_FRAME_FAILURES, PROGRESS_INTERVAL_MS, SPEEDS, WALKED_INTERVAL_MS } from './types.js';
+import type { CutEvent, FlyoverProgress, FlyoverSnapshot, FlyoverSpeed, FlyoverState } from './types.js';
+
+/** The whole route takes this many seconds per kilometre at 1x, within the limits below. */
+export const FLYOVER_SECONDS_PER_KM = 8;
+/** The shortest and the longest time the whole route takes at 1x, in seconds. */
+export const FLYOVER_MIN_DURATION_S = 30;
+export const FLYOVER_MAX_DURATION_S = 150;
+/** The longest step a frame's low-passes take, as for the clock. */
+const MAX_DT_S = 0.1;
+
+/** How long the whole route takes at 1x, in seconds: `FLYOVER_SECONDS_PER_KM` per km, between the minimum and the maximum. */
+export function flyoverDuration_s(length_m: number): number {
+  return Math.min(FLYOVER_MAX_DURATION_S, Math.max(FLYOVER_MIN_DURATION_S, (length_m / 1000) * FLYOVER_SECONDS_PER_KM));
+}
+
+/** What `read` returns if it is a finite number; null if it is anything else (the map answers null, NaN or throws while a style is half loaded). */
+function finiteOrNull(read: () => number | null | undefined): number | null {
+  try {
+    const value = read();
+    return typeof value === 'number' && Number.isFinite(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+type Events = { state: FlyoverSnapshot; progress: FlyoverProgress; cut: CutEvent };
+
+export interface FlyoverSink {
+  setPosition(lonLat: [number, number] | null): void;
+  setWalked(lines: LineCollection): void;
+}
+
+export interface FlyoverDeps {
+  map: MapLike;
+  raf(callback: (now: number) => void): unknown;
+  cancelRaf(handle: unknown): void;
+  /** Milliseconds, on the same clock as the timestamps `raf` hands to its callback (performance.now). */
+  now(): number;
+  visibility?: { hidden(): boolean; subscribe(listener: () => void): () => void };
+  /** Where the marker and the walked line are drawn. */
+  sink: FlyoverSink;
+  getMode(): '2d' | '3d';
+  /** What stop returns to. */
+  showWholeRoute(): void;
+  /** Ease length in ms. Default `EASE_MS`; 0 skips the ease (tests). */
+  easeMs?: number;
+  /**
+   * The height at a metre along the route from another source (the elevation profile, when it has loaded), used
+   * when the route has no height of its own and the map does not know the ground. Null if there is none.
+   */
+  referenceHeight?(metres: number): number | null;
+}
+
+type Phase = 'idle' | 'easing' | 'playing' | 'cut' | 'paused' | 'ended';
+
+export class FlyoverController {
+  private readonly deps: FlyoverDeps;
+  private readonly emitter = createEmitter<Events>();
+  private readonly easeMs: number;
+  private readonly disposers: Array<() => void> = [];
+
+  private destroyed = false;
+  private rig: Rig | null = null;
+  private clock: Clock | null = null;
+  private preset: Preset = presetFor(undefined);
+  private duration = 30;
+  private speed: FlyoverSpeed = 1;
+  private phase: Phase = 'idle';
+  private pausedByUser = false;
+  private loop: unknown = null;
+  private lastFrame: number | null = null;
+  private poseState: PoseState = newPoseState();
+  private seg = 0;
+  private position: [number, number] | null = null;
+  private altitude: number | null = null;
+  private heading: number | null = null;
+  /** True when the camera is where the rig put it (and in the mode it was put there in). */
+  private cameraOnRig = false;
+  private cameraMode: '2d' | '3d' = '3d';
+  private easeEnd = 0;
+  private cut: { start: number; boundary: number; from: number; jumped: boolean } | null = null;
+  private lastWalked = -Infinity;
+  private lastProgress = -Infinity;
+  private lastStateKey = '';
+  private failures = 0;
+  private failed = false;
+  private warned = false;
+
+  constructor(deps: FlyoverDeps) {
+    this.deps = deps;
+    this.easeMs = deps.easeMs ?? EASE_MS;
+    const onMoveStart = (event: { originalEvent?: unknown } | undefined): void => this.onMoveStart(event);
+    deps.map.on('movestart', onMoveStart);
+    this.disposers.push(() => deps.map.off('movestart', onMoveStart));
+    // A single wheel notch moves the map without an originalEvent (MapLibre starts it from a timeout), so listen for the wheel itself.
+    const onWheel = (): void => this.onMoveStart({ originalEvent: 'wheel' });
+    const canvas = deps.map.getCanvasContainer?.();
+    canvas?.addEventListener('wheel', onWheel, { passive: true });
+    if (canvas) this.disposers.push(() => canvas.removeEventListener('wheel', onWheel));
+    if (deps.visibility) this.disposers.push(deps.visibility.subscribe(() => this.onVisibility()));
+  }
+
+  // ------------------------------------------------------------------------------------ events
+
+  on<K extends keyof Events>(event: K, listener: (payload: Events[K]) => void): () => void {
+    return this.emitter.on(event, listener);
+  }
+
+  getState(): FlyoverState {
+    const clock = this.clock;
+    return {
+      hasRoute: this.rig !== null,
+      playing: this.isActive(),
+      pausedByUser: this.pausedByUser,
+      ended: this.phase === 'ended',
+      speed: this.speed,
+      length_m: this.rig?.length_m ?? 0,
+      progress_m: clock?.position ?? 0,
+      duration_s: this.rig ? this.duration : 0,
+      preset: this.preset.name,
+      position: this.position ? [this.position[0], this.position[1]] : null,
+      altitude: this.altitude,
+      failed: this.failed,
+    };
+  }
+
+  /** The discrete part of the state: what the `state` event carries. */
+  getSnapshot(): FlyoverSnapshot {
+    const { progress_m: _p, position: _pos, altitude: _alt, ...snapshot } = this.getState();
+    return snapshot;
+  }
+
+  getProgress(): FlyoverProgress {
+    const length = this.rig?.length_m ?? 0;
+    const progress = this.clock?.position ?? 0;
+    return {
+      progress_m: progress,
+      fraction: length > 0 ? progress / length : 0,
+      position: this.position ? [this.position[0], this.position[1]] : null,
+      altitude: this.altitude,
+      heading: this.heading,
+    };
+  }
+
+  // ------------------------------------------------------------------------------------ route
+
+  /** A new route (or none): playback stops and starts again from 0 when asked. The speed is kept. */
+  setRoute(route: RouteDocument | null): void {
+    if (this.destroyed) return;
+    this.cancelLoop();
+    this.phase = 'idle';
+    this.pausedByUser = false;
+    this.cut = null;
+    this.resetPlayhead();
+    this.rig = null;
+    this.clock = null;
+    this.failures = 0;
+    this.failed = false;
+    if (route) {
+      this.preset = presetFor(route.activity);
+      const rig = buildRig(route, { headingWindow_m: this.preset.headingWindow_m });
+      if (rig.length_m > 0) {
+        this.rig = rig;
+        this.duration = flyoverDuration_s(rig.length_m);
+        this.clock = new Clock({ length: rig.length_m, rate: rig.length_m / this.duration, speed: this.speed });
+      }
+    }
+    this.deps.sink.setPosition(null);
+    this.deps.sink.setWalked(EMPTY_LINES);
+    this.emitState();
+    this.emitProgress();
+  }
+
+  // ------------------------------------------------------------------------------------ controls
+
+  play(): void {
+    const { rig, clock } = this;
+    if (this.destroyed || !rig || !clock || this.isActive() || this.deps.visibility?.hidden()) return;
+    const now = this.deps.now();
+    if (this.phase === 'ended' || clock.position >= rig.length_m) {
+      clock.seek(0);
+      this.resetPlayhead(false);
+      this.lastWalked = -Infinity;
+    }
+    this.pausedByUser = false;
+    this.failures = 0;
+    this.failed = false;
+    this.lastFrame = null;
+    if (this.easeMs > 0 && (!this.cameraOnRig || this.cameraMode !== this.deps.getMode())) {
+      this.easeToRig(clock.position);
+      this.phase = 'easing';
+      this.easeEnd = now + this.easeMs;
+    } else {
+      clock.play(now);
+      this.phase = 'playing';
+    }
+    this.ensureLoop();
+    this.emitState();
+  }
+
+  /** «Fortsett»: the same as play. After a manual move it eases back to the rig first. */
+  resume(): void {
+    this.play();
+  }
+
+  pause(): void {
+    this.pauseInternal();
+  }
+
+  stop(): void {
+    if (this.destroyed) return;
+    this.cancelLoop();
+    const clock = this.clock;
+    if (clock) {
+      clock.pause(this.deps.now());
+      clock.seek(0);
+    }
+    this.phase = 'idle';
+    this.pausedByUser = false;
+    this.cut = null;
+    this.resetPlayhead();
+    this.deps.sink.setPosition(null);
+    this.deps.sink.setWalked(EMPTY_LINES);
+    this.deps.showWholeRoute();
+    this.emitState();
+    this.emitProgress();
+  }
+
+  /** Moves the playhead to `metres` (clamped) and the camera with it. Playing carries on from there. */
+  seek(metres: number): void {
+    const { rig, clock } = this;
+    if (this.destroyed || !rig || !clock || typeof metres !== 'number' || Number.isNaN(metres)) return;
+    const now = this.deps.now();
+    const wasActive = this.isActive();
+    this.cut = null;
+    clock.seek(metres);
+    this.poseState = newPoseState();
+    this.seg = rig.segmentIndexAt(clock.position);
+    this.lastFrame = null;
+    this.render(clock.position, now, 0, undefined, true);
+    if (clock.state === 'ended') {
+      this.finish();
+      return;
+    }
+    if (wasActive) {
+      if (clock.state !== 'playing') clock.play(now);
+      this.phase = 'playing';
+      this.ensureLoop();
+    } else {
+      this.phase = clock.position > 0 ? 'paused' : 'idle';
+    }
+    this.emitState();
+  }
+
+  setSpeed(speed: FlyoverSpeed): void {
+    if (!SPEEDS.includes(speed)) throw new RangeError(`The speed must be one of ${SPEEDS.join(', ')}, got ${String(speed)}.`);
+    if (this.destroyed) return;
+    this.speed = speed;
+    this.clock?.setSpeed(speed, this.deps.now());
+    this.emitState();
+  }
+
+  destroy(): void {
+    if (this.destroyed) return;
+    this.destroyed = true;
+    this.cancelLoop();
+    for (const dispose of this.disposers.splice(0)) dispose();
+    this.emitter.clear();
+    this.rig = null;
+    this.clock = null;
+  }
+
+  // ------------------------------------------------------------------------------------ the loop
+
+  /**
+   * Back to the start of the route: the camera filters, the segment and "the camera is on the rig" are
+   * forgotten, and by default so is the playhead's position (the marker is not drawn until the next frame).
+   */
+  private resetPlayhead(forgetPosition = true): void {
+    this.poseState = newPoseState();
+    this.seg = 0;
+    this.cameraOnRig = false;
+    if (forgetPosition) {
+      this.position = null;
+      this.altitude = null;
+      this.heading = null;
+    }
+  }
+
+  /** The rig and the clock of the current route; only called while one is playing. */
+  private parts(): { rig: Rig; clock: Clock } {
+    if (!this.rig || !this.clock) throw new Error('kart3d: the flyover has no route.');
+    return { rig: this.rig, clock: this.clock };
+  }
+
+  private isActive(): boolean {
+    return this.phase === 'easing' || this.phase === 'playing' || this.phase === 'cut';
+  }
+
+  private ensureLoop(): void {
+    if (this.loop === null && !this.destroyed) this.loop = this.deps.raf((now) => this.frame(now));
+  }
+
+  private cancelLoop(): void {
+    if (this.loop !== null) {
+      this.deps.cancelRaf(this.loop);
+      this.loop = null;
+    }
+  }
+
+  /** One frame at timestamp `now` (ms). The loop calls it; so do tests, with timestamps of their own. */
+  frame(now: number): void {
+    this.loop = null;
+    if (this.destroyed || !this.rig || !this.clock || !this.isActive()) return;
+    const dt = this.lastFrame === null ? 0 : Math.min(MAX_DT_S, Math.max(0, (now - this.lastFrame) / 1000));
+    this.lastFrame = now;
+    // The whole frame is guarded (the camera, the marker, the walked line, the listeners): an exception must neither end the
+    // loop while the state says "playing", nor go on failing silently at 60 Hz. A frame that fails is skipped; five in a row pause.
+    try {
+      if (this.phase === 'easing') {
+        if (now >= this.easeEnd) {
+          this.clock.play(now);
+          this.phase = 'playing';
+          this.lastFrame = null;
+        }
+      } else if (this.phase === 'cut') {
+        this.stepCut(now, dt);
+      } else {
+        this.stepPlaying(now, dt);
+      }
+      this.failures = 0;
+    } catch (error) {
+      this.frameFailed(error, now);
+    }
+    if (this.isActive()) this.ensureLoop();
+  }
+
+  private frameFailed(error: unknown, now: number): void {
+    this.failures++;
+    if (this.failures < MAX_FRAME_FAILURES) return;
+    this.failed = true;
+    if (!this.warned) {
+      this.warned = true;
+      console.warn('kart3d: the flyover paused itself after frames kept failing.', error);
+    }
+    // Stop by hand: the usual pause draws, and drawing is what is failing.
+    try {
+      this.clock?.pause(now);
+    } catch {
+      // The clock is plain arithmetic; a throw here is not worth more than the pause below.
+    }
+    this.cancelLoop();
+    this.cut = null;
+    this.phase = 'paused';
+    try {
+      this.emitState();
+    } catch {
+      // A state listener's problem; the emitter already guards listeners.
+    }
+  }
+
+  private stepPlaying(now: number, dt: number): void {
+    const { rig, clock } = this.parts();
+    const before = this.seg;
+    const position = clock.tick(now);
+    const segment = rig.segmentIndexAt(position);
+    if (segment > before) {
+      this.startCut(now, dt, before);
+      return;
+    }
+    this.seg = segment;
+    this.render(position, now, dt);
+    if (clock.state === 'ended') this.finish();
+  }
+
+  private startCut(now: number, dt: number, from: number): void {
+    const { rig, clock } = this.parts();
+    const boundary = (rig.segments[from + 1] as { start_m: number }).start_m;
+    // Hold the playhead at the end of the segment it was on; the time that overshot into the gap is dropped.
+    clock.seek(boundary);
+    clock.pause(now);
+    this.phase = 'cut';
+    this.cut = { start: now, boundary, from, jumped: false };
+    this.render(boundary, now, dt, from);
+    const end = rig.at(boundary, from);
+    const start = rig.at(boundary, from + 1);
+    this.emitter.emit('cut', { at_m: boundary, duration_ms: CUT_MS, from: [end.lon, end.lat], to: [start.lon, start.lat] });
+    this.emitState();
+  }
+
+  private stepCut(now: number, dt: number): void {
+    const { rig, clock } = this.parts();
+    const cut = this.cut;
+    if (!cut) {
+      this.phase = 'playing';
+      return;
+    }
+    const elapsed = now - cut.start;
+    if (!cut.jumped && elapsed >= CUT_MS / 2) {
+      cut.jumped = true;
+      this.poseState = newPoseState();
+      this.seg = rig.segmentIndexAt(cut.boundary);
+      this.render(cut.boundary, now, 0, undefined, true);
+    } else {
+      this.render(cut.boundary, now, dt, cut.jumped ? undefined : cut.from);
+    }
+    if (elapsed >= CUT_MS) {
+      this.cut = null;
+      clock.play(now);
+      this.phase = 'playing';
+      this.emitState();
+    }
+  }
+
+  private finish(): void {
+    this.cancelLoop();
+    this.phase = 'ended';
+    this.pausedByUser = false;
+    this.flushDrawing(this.deps.now(), true);
+    this.emitState();
+  }
+
+  // ------------------------------------------------------------------------------------ pausing
+
+  private pauseInternal(): boolean {
+    if (this.destroyed || !this.isActive() || !this.clock) return false;
+    const now = this.deps.now();
+    this.clock.pause(now);
+    this.cancelLoop();
+    const cut = this.cut;
+    this.cut = null;
+    if (cut && this.rig) {
+      // Paused in the middle of a cut: the playhead is at the start of the next segment from here on, so playing does not cut again.
+      this.seg = this.rig.segmentIndexAt(cut.boundary);
+      this.poseState = newPoseState();
+      if (!cut.jumped) this.cameraOnRig = false;
+    }
+    this.phase = this.clock.state === 'ended' ? 'ended' : 'paused';
+    this.flushDrawing(now, true);
+    this.emitState();
+    return true;
+  }
+
+  private onMoveStart(event: { originalEvent?: unknown } | undefined): void {
+    // Our own jumpTo and easeTo raise movestart too, with no originalEvent. Only the user's moves have one.
+    if (!event || !event.originalEvent) return;
+    this.userMoved();
+  }
+
+  /**
+   * Something other than the flyover moved the camera: the user (a drag, a wheel, a touch) or the host («Vis hele ruta»).
+   * A flight pauses, marked as the user's pause so «Fortsett» shows; either way the next play eases back to the rig.
+   */
+  userMoved(): void {
+    if (this.destroyed) return;
+    this.cameraOnRig = false;
+    if (this.isActive()) {
+      this.pauseInternal();
+      this.pausedByUser = true;
+      this.emitState();
+    }
+  }
+
+  private onVisibility(): void {
+    if (this.destroyed || !this.deps.visibility?.hidden()) return;
+    this.pauseInternal();
+  }
+
+  // ------------------------------------------------------------------------------------ drawing
+
+  private groundAt: GroundFn = (lon, lat) => finiteOrNull(() => this.deps.map.queryTerrainElevation([lon, lat]));
+
+  private reference(position: number): number | null {
+    return finiteOrNull(() => this.deps.referenceHeight?.(position));
+  }
+
+  private poseAt(position: number, dt: number, segment?: number) {
+    const { rig, clock } = this.parts();
+    const p = rig.at(position, segment);
+    const pose = computePose(
+      {
+        target: { lon: p.lon, lat: p.lat, ele: p.ele },
+        heading: p.heading,
+        preset: this.preset,
+        speed_mps: clock.rate * clock.speed,
+        ground: this.groundAt,
+        reference_m: p.ele === null ? this.reference(position) : null,
+        dt_s: dt,
+      },
+      this.poseState,
+    );
+    return { p, pose };
+  }
+
+  private cameraFor(pose: ReturnType<FlyoverController['poseAt']>['pose'], mode: '2d' | '3d') {
+    if (mode === '2d') return { center: [pose.target.lon, pose.target.lat], bearing: pose.heading, pitch: 0, zoom: this.preset.zoom2d };
+    return this.deps.map.calculateCameraOptionsFromTo([pose.camera.lon, pose.camera.lat], pose.camera.alt, [pose.target.lon, pose.target.lat], pose.target.alt);
+  }
+
+  private easeToRig(position: number): void {
+    this.poseState = newPoseState();
+    const mode = this.deps.getMode();
+    const { pose } = this.poseAt(position, 0, this.seg);
+    try {
+      this.deps.map.easeTo({ ...this.cameraFor(pose, mode), duration: this.easeMs });
+      this.cameraOnRig = true;
+      this.cameraMode = mode;
+    } catch {
+      // No ease then: the first frame jumps to the rig.
+    }
+  }
+
+  private render(position: number, now: number, dt: number, segment?: number, force = false): void {
+    const mode = this.deps.getMode();
+    const { p, pose } = this.poseAt(position, dt, segment);
+    try {
+      this.deps.map.jumpTo(this.cameraFor(pose, mode));
+      this.cameraOnRig = true;
+      this.cameraMode = mode;
+    } catch {
+      // MapLibre refuses some cameras (one at the target itself) and throws while a style is half loaded.
+      // Skip this frame: an exception here would end the loop and leave the flyover "playing" and frozen.
+    }
+    this.position = [p.lon, p.lat];
+    this.altitude = mode === '3d' ? pose.camera.alt : null;
+    this.heading = pose.heading;
+    this.deps.sink.setPosition(this.position);
+    this.flushDrawing(now, force);
+  }
+
+  /** The walked line (about 4 Hz) and the progress event (about 10 Hz); `force` draws now. */
+  private flushDrawing(now: number, force: boolean): void {
+    const rig = this.rig;
+    const clock = this.clock;
+    if (!rig || !clock) return;
+    if (force || now - this.lastWalked >= WALKED_INTERVAL_MS) {
+      this.lastWalked = now;
+      const lines = walkedPath(rig, clock.position);
+      this.deps.sink.setWalked(
+        lines.length === 0
+          ? EMPTY_LINES
+          : { type: 'FeatureCollection', features: [{ type: 'Feature', properties: {}, geometry: { type: 'MultiLineString', coordinates: lines } }] },
+      );
+    }
+    if (force || now - this.lastProgress >= PROGRESS_INTERVAL_MS) {
+      this.lastProgress = now;
+      this.emitProgress();
+    }
+  }
+
+  private emitProgress(): void {
+    this.emitter.emit('progress', this.getProgress());
+  }
+
+  /** Emits `state` when something other than the playhead changed. */
+  private emitState(): void {
+    const s = this.getSnapshot();
+    const key = JSON.stringify([s.hasRoute, s.playing, s.pausedByUser, s.ended, s.speed, s.length_m, s.duration_s, s.preset, s.failed]);
+    if (key === this.lastStateKey) return;
+    this.lastStateKey = key;
+    this.emitter.emit('state', s);
+  }
+}

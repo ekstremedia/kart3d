@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="nb">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="description" content="Rute på ekte 3D-terreng med Kartverkets kart. Åpne en GPX-fil, eller slipp den på siden." />
+    <link rel="icon" href="data:," />
+    <title>kart3d: rute på 3D-terreng</title>
+    <link rel="stylesheet" href="/src/demo.css" />
+  </head>
+  <body>
+    <!-- The app bar sits above the viewer, not on it: the viewer fills the rest of the window and nothing of the demo covers it. -->
+    <header class="demo-bar">
+      <strong class="demo-name">kart3d</strong>
+      <button id="demo-open" class="demo-button demo-primary" type="button" aria-haspopup="dialog">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6h4.4l2 2.2h8.6A1.5 1.5 0 0 1 21 9.7v8.8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z" /></svg>
+        <span>Åpne rute</span>
+      </button>
+      <span class="demo-spacer"></span>
+      <!-- One button that goes round Auto, Lys and Mørk: the bar has to fit 320 px. Its name and its text say the choice on show. -->
+      <button id="demo-theme" class="demo-button" type="button" data-choice="auto" aria-label="Tema: Auto" title="Bytt tema">
+        <svg class="demo-theme-auto" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" /><path d="M12 4a8 8 0 0 1 0 16z" class="demo-fill" /></svg>
+        <svg class="demo-theme-light" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4" /><path d="M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8" /></svg>
+        <svg class="demo-theme-dark" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z" /></svg>
+        <span id="demo-theme-word" class="demo-wide">Auto</span>
+      </button>
+      <a id="demo-source" class="demo-button" href="https://github.com/ekstremedia/kart3d" aria-label="Kildekode (GitHub)" rel="noopener">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 7 3.5 12l5 5M15.5 7l5 5-5 5" /></svg>
+        <span class="demo-wide">Kildekode</span>
+      </a>
+    </header>
+
+    <div id="map" aria-label="Kart"></div>
+
+    <div id="demo-error" role="alert" hidden>
+      <strong id="demo-error-heading"></strong>
+      <p id="demo-error-detail"></p>
+      <button id="demo-error-close" type="button" aria-label="Lukk">×</button>
+    </div>
+
+    <!-- A modal dialog of the page, not of the viewer: the viewer's own help lives inside the viewer. -->
+    <dialog id="demo-dialog" class="demo-dialog" aria-labelledby="demo-dialog-title">
+      <div class="demo-dialog-body">
+        <div class="demo-dialog-head">
+          <h2 id="demo-dialog-title">Åpne rute</h2>
+          <button id="demo-dialog-close" class="demo-button" type="button" aria-label="Lukk">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
+          </button>
+        </div>
+        <label class="demo-dropzone">
+          <input id="file" type="file" accept=".gpx,application/gpx+xml,text/xml,application/xml" />
+          <span class="demo-dropzone-title">Velg GPX-fil</span>
+          <span class="demo-dropzone-hint" aria-hidden="true">… eller slipp en GPX-fil her.</span>
+        </label>
+        <p class="demo-privacy">Filen leses i nettleseren og lastes ikke opp noe sted.</p>
+        <div class="demo-row">
+          <label class="demo-activity">
+            <span>Type tur</span>
+            <select id="activity">
+              <option value="">Som i filen</option>
+              <option value="walk">Gange</option>
+              <option value="bike">Sykkel</option>
+              <option value="drive">Bil</option>
+              <option value="transit">Kollektiv</option>
+            </select>
+          </label>
+          <button id="example" class="demo-button demo-outlined" type="button">Eksempelrute</button>
+        </div>
+        <div id="demo-dialog-error" role="alert" hidden>
+          <strong id="demo-dialog-error-heading"></strong>
+          <p id="demo-dialog-error-detail"></p>
+        </div>
+      </div>
+    </dialog>
+
+    <div id="demo-drop" hidden><p>Slipp GPX-filen her</p></div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,84 @@
+/**
+ * The flyover's public types and the timing constants its controller, the interface and the
+ * tests share. No code runs here beyond the constants.
+ */
+
+import type { PresetName } from '../core/presets.js';
+
+/** The playback speeds `setSpeed` accepts. */
+export const SPEEDS = [0.5, 1, 2, 4] as const;
+/** A playback speed: 0.5, 1, 2 or 4 times the base rate. */
+export type FlyoverSpeed = (typeof SPEEDS)[number];
+
+/** The easing back to the rig, in ms: after a manual move, after stop, and at the first play. */
+export const EASE_MS = 800;
+/** A cut: the view fades out and in over this long, and jumps half way. */
+export const CUT_MS = 500;
+/** The walked line is redrawn at most this often (about 4 times a second). */
+export const WALKED_INTERVAL_MS = 250;
+/** The `progress` event is sent at most this often. */
+export const PROGRESS_INTERVAL_MS = 100;
+/** This many frames in a row that throw pause the flyover. */
+export const MAX_FRAME_FAILURES = 5;
+
+/**
+ * The flyover as it is now: what `getFlyover()` returns. The `state` event carries only its
+ * discrete part, `FlyoverSnapshot`.
+ */
+export interface FlyoverState {
+  /** The viewer has a route with some length to fly. */
+  hasRoute: boolean;
+  /** Playing, including the ease at the start and a cut. */
+  playing: boolean;
+  /** Paused because the user moved the map: show «Fortsett». */
+  pausedByUser: boolean;
+  /** The playhead reached the end. */
+  ended: boolean;
+  speed: FlyoverSpeed;
+  /** Horizontal length of the route in metres (gaps have none). */
+  length_m: number;
+  /** Metres along the route. */
+  progress_m: number;
+  /** How long the whole route takes at 1x. */
+  duration_s: number;
+  /** The camera preset chosen from the route's activity. */
+  preset: PresetName;
+  /** [lon, lat] of the playhead, or null before the first frame and after stop. */
+  position: [number, number] | null;
+  /** The camera's height in metres above sea level (null in a flat map and before the first frame). */
+  altitude: number | null;
+  /** Five frames in a row failed and the flyover paused itself. `play()` tries again. */
+  failed: boolean;
+}
+
+/**
+ * What the `state` event and `RouteViewerState.flyover` carry: only the discrete facts. The playhead
+ * (`progress_m`, `position`, `altitude`) changes every frame, so it comes from the `progress` event
+ * and `getFlyover()`, never from a state that is only re-emitted when something discrete changes.
+ */
+export type FlyoverSnapshot = Omit<FlyoverState, 'progress_m' | 'position' | 'altitude'>;
+
+/** The payload of the `progress` event: sent at most about 10 times a second while the flyover plays. */
+export interface FlyoverProgress {
+  /** Metres along the route. */
+  progress_m: number;
+  /** 0 to 1. */
+  fraction: number;
+  /** [lon, lat] of the playhead, or null before the first frame and after stop. */
+  position: [number, number] | null;
+  /** The camera's height in metres above sea level, or null in a flat map. */
+  altitude: number | null;
+  /** Degrees, 0 = north. */
+  heading: number | null;
+}
+
+/** The payload of the `cut` event: a gap in the route is being crossed. */
+export interface CutEvent {
+  /** Metres along the route where the gap is. */
+  at_m: number;
+  /** The whole fade, out and in, in milliseconds. The jump is half way. */
+  duration_ms: number;
+  /** Where the camera was looking, and where it will look. */
+  from: [number, number];
+  to: [number, number];
+}
