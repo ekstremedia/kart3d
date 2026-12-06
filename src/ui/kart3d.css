@@ -253,6 +253,9 @@
 .kart3d-needle { transform-origin: 12px 12px; }
 .kart3d-needle-n { fill: var(--kart3d-accent, var(--k3d-accent)); stroke: none; }
 .kart3d-needle-s { fill: var(--kart3d-muted, var(--k3d-muted)); stroke: none; }
+/* Pressed (north up in a 2D flyover): the button is the accent colour, so the north needle would vanish into it. */
+.kart3d-button[aria-pressed='true'] .kart3d-needle-n { fill: var(--kart3d-accent-fg, var(--k3d-accent-fg)); }
+.kart3d-button[aria-pressed='true'] .kart3d-needle-s { fill: var(--kart3d-accent-fg, var(--k3d-accent-fg)); opacity: 0.5; }
 
 /* ---- The popover lists (map layers, speed). ---- */
 .kart3d-popover {
@@ -572,6 +575,7 @@
     border-color: HighlightText;
   }
   .kart3d-needle-n, .kart3d-needle-s { fill: CanvasText; }
+  .kart3d-button[aria-pressed='true'] .kart3d-needle-n, .kart3d-button[aria-pressed='true'] .kart3d-needle-s { fill: HighlightText; }
   .kart3d-scrub-track { background: GrayText; }
   .kart3d-scrub-walked { background: Highlight; }
   .kart3d-scrub-thumb { background: Highlight; border: 1px solid CanvasText; }
