@@ -26,6 +26,16 @@ describe('what the help says', () => {
     expect(rowsOf('view').map((r) => r.term)).toContain(nb.fitRoute);
   });
 
+  it('says what the compass does in a 2D flyover, in both languages, only where there is a flyover', () => {
+    const plain = { flyover: false, profile: false, fit: false };
+    const northRow = (strings: typeof nb, features = ROUTE) =>
+      rowsOf('view', { strings, features, route: features.flyover }).find((r) => r.term === strings.compassLabel);
+    expect(northRow(nb)?.text).toBe(`${nb.helpViewNorth} ${nb.helpViewNorthFlyover}`);
+    expect(northRow(en)?.text).toBe(`${en.helpViewNorth} ${en.helpViewNorthFlyover}`);
+    expect(northRow(nb, plain)?.text).toBe(nb.helpViewNorth);
+    expect(northRow(en, plain)?.text).toBe(en.helpViewNorth);
+  });
+
   it('has the legend only while a route is shown: a route viewer that has none (yet) says nothing of a line and dots that are not there', () => {
     expect(ids({ route: false })).toEqual(['map', 'flyover', 'profile', 'view', 'keyboard', 'data']);
     expect(ids({ route: true })).toContain('legend');

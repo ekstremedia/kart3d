@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { blendCamera, cameraFromOptions, cameraToOptions, easeInOut, mixBearing } from '../../src/flyover/cameraBlend.js';
+import { blendCamera, cameraFromOptions, cameraToOptions, easeInOut, mixBearing, northUpBearing } from '../../src/flyover/cameraBlend.js';
 import type { BlendCamera } from '../../src/flyover/cameraBlend.js';
 
 const A: BlendCamera = { lon: 10, lat: 60, zoom: 10, bearing: 350, pitch: 0, elevation: 100 };
@@ -23,6 +23,23 @@ describe('mixBearing', () => {
     expect(mixBearing(10, 350, 0.5)).toBeCloseTo(0, 9);
     expect(mixBearing(0, 90, 0.5)).toBeCloseTo(45, 9);
     expect(Math.abs(mixBearing(90, 270, 0.5) - 90)).toBeCloseTo(90, 9); // exactly opposite: either way, but a quarter turn at the half
+  });
+});
+
+describe('northUpBearing', () => {
+  it('is the heading at weight 0 and exactly 0 at weight 1', () => {
+    expect(northUpBearing(123.4, 0)).toBe(123.4);
+    expect(northUpBearing(123.4, 1)).toBe(0);
+    expect(northUpBearing(350, 1)).toBe(0);
+    expect(northUpBearing(350, -2)).toBe(350);
+    expect(northUpBearing(350, 3)).toBe(0);
+  });
+
+  it('goes the short way round, eased: 350 reaches north through 355, not through 180', () => {
+    expect(northUpBearing(350, 0.5)).toBeCloseTo(355, 9);
+    expect(northUpBearing(90, 0.5)).toBeCloseTo(45, 9);
+    expect(northUpBearing(90, 0.1)).toBeGreaterThan(80);
+    expect(northUpBearing(90, 0.9)).toBeLessThan(10);
   });
 });
 

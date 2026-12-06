@@ -457,6 +457,61 @@ describe('RouteViewer: the rail\'s zoom and compass during a flight (the user\'s
   });
 });
 
+describe('RouteViewer: north up in a 2D flyover', () => {
+  const eastRoute = () => doc([Array.from({ length: 301 }, (_, i): Coord => [10 + (i * 10) / (METRES_PER_DEG * Math.cos((60 * Math.PI) / 180)), 60, 200])]);
+  const lastJump = (map: FakeMap) => map.calls.filter(([n]) => n === 'jumpTo').at(-1)?.[1] as { bearing: number };
+
+  it('is off at first, and setNorthUp is in the state (and the state event) and is read back', () => {
+    const { viewer, map } = setup({ route: eastRoute() });
+    map.finishLoad();
+    const states: RouteViewerState[] = [];
+    viewer.on('state', (s) => states.push(s));
+    expect(viewer.getState().flyover?.northUp).toBe(false);
+    viewer.setNorthUp(true);
+    expect(viewer.getState().flyover?.northUp).toBe(true);
+    expect(viewer.getFlyover()?.northUp).toBe(true);
+    expect(states.at(-1)?.flyover?.northUp).toBe(true);
+    viewer.setNorthUp(false);
+    expect(viewer.getState().flyover?.northUp).toBe(false);
+  });
+
+  it('survives setMode (2D to 3D to 2D) and setRoute, and the 2D flyover is north up again', () => {
+    const { viewer, map, frames } = setup({ route: eastRoute(), mode: '2d' });
+    map.finishLoad();
+    viewer.setNorthUp(true);
+    viewer.setMode('3d');
+    expect(viewer.getState().flyover?.northUp).toBe(true);
+    viewer.setMode('2d');
+    expect(viewer.getState().flyover?.northUp).toBe(true);
+    viewer.setRoute(eastRoute());
+    expect(viewer.getState().flyover?.northUp).toBe(true);
+    viewer.play();
+    frames.run(3000);
+    expect(viewer.getState().mode).toBe('2d');
+    expect(lastJump(map).bearing).toBe(0);
+  });
+
+  it('a 2D flyover turns with the route until it is asked, and its marker\'s heading is the route\'s either way', () => {
+    const { viewer, map, frames } = setup({ route: eastRoute(), mode: '2d' });
+    map.finishLoad();
+    const headings: Array<number | null> = [];
+    viewer.on('progress', (p) => headings.push(p.heading));
+    viewer.play();
+    frames.run(3000);
+    expect(Math.abs(lastJump(map).bearing - 90)).toBeLessThan(2);
+    viewer.setNorthUp(true);
+    frames.run(3000);
+    expect(lastJump(map).bearing).toBe(0);
+    expect(headings.length).toBeGreaterThan(5);
+    for (const heading of headings.slice(1)) expect(Math.abs((heading ?? 0) - 90)).toBeLessThan(2);
+  });
+
+  it('without a map it does nothing and does not throw', () => {
+    const none = new RouteViewer({} as HTMLElement, { route: WITH_ELE }, { hasWebGl: () => false, createMap: () => new FakeMap(), mountUi: () => () => {} });
+    expect(() => none.setNorthUp(true)).not.toThrow();
+  });
+});
+
 describe('RouteViewer: autoplay when a route is replaced later', () => {
   it('plays the new route, and the camera is fitted before the ease to the rig begins, so the first frame does not jump', () => {
     const { viewer, map, frames } = setup({ route: WITH_ELE, autoplay: true });

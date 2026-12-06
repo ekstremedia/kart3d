@@ -9,7 +9,7 @@ import type { CutEvent, FlyoverSnapshot, FlyoverState } from '../../src/flyover/
 import type { ProfileInfo } from '../../src/terrain/profileLoader.js';
 
 const flyover = (over: Partial<FlyoverSnapshot> = {}): FlyoverSnapshot => ({
-  hasRoute: true, playing: false, following: true, ended: false, speed: 1, length_m: 5000,
+  hasRoute: true, playing: false, following: true, northUp: false, ended: false, speed: 1, length_m: 5000,
   duration_s: 40, preset: 'foot', failed: false, ...over,
 });
 

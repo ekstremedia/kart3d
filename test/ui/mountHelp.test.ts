@@ -13,7 +13,7 @@ import type { ProfileInfo } from '../../src/terrain/profileLoader.js';
 // and a map element with a canvas in it (outside the overlay, as MapLibre's is).
 
 const snapshot = (over: Partial<FlyoverSnapshot> = {}): FlyoverSnapshot => ({
-  hasRoute: true, playing: false, following: true, ended: false, speed: 1, length_m: 5000, duration_s: 40, preset: 'foot', failed: false, ...over,
+  hasRoute: true, playing: false, following: true, northUp: false, ended: false, speed: 1, length_m: 5000, duration_s: 40, preset: 'foot', failed: false, ...over,
 });
 const DATA = { length_m: 5000, source: 'route' as const, distances_m: [0, 5000], heights_m: [100, 200], min_m: 100, max_m: 200 };
 const READY: ProfileInfo = { status: 'ready', data: DATA };

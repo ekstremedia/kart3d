@@ -15,7 +15,7 @@ Fill in the Result column with the date, the device and OS, the browser and vers
 | 3 | The speeds 0.5×, 1×, 2×, 4×, 8× change the rate (about 31, 62, 125, 250, 500 m/s on the 5 km example) and changing speed does not jump | headless desktop Chrome (run 6, at the earlier pace and four steps; `verify` now checks the five steps and has not been run since) | PASS for the earlier steps. Not re-run for 8× |
 | 4 | «Stopp» goes back to the whole route, north up, marker and walked line gone | headless desktop Chrome (run 6) | PASS |
 | 5 | Dragging the map with the mouse does not pause it: the playhead and the marker go on, the camera stays where you left it and «Følg» shows; «Følg» brings the camera back to the marker in about a second with no stop and no jump | headless desktop Chrome (run 6) | PASS |
-| 6 | Zooming with the mouse wheel lets go of the camera too (and so do the zoom buttons, the compass and «Vis hele ruta») | headless desktop Chrome (runs 6 and 14) | PASS |
+| 6 | Zooming with the mouse wheel lets go of the camera too (and so do the zoom buttons, «Vis hele ruta» and the compass in a 3D flyover; in a following 2D flyover the compass switches north up instead and leaves the camera on the flyover) | headless desktop Chrome (runs 6 and 14) | PASS |
 | 7 | **Touching the map with a finger** (drag, pinch, two-finger tilt) lets go of the camera and the flyover plays on; «Følg» brings the camera back | iOS Safari | PENDING: maintainer, on device |
 | 8 | Same | Android Chrome | PENDING: maintainer, on device |
 | 9 | The profile under the map has a marker that follows the flyover | headless desktop Chrome (run 6) | PASS |

@@ -25,6 +25,8 @@ export interface Strings {
   zoomOut: string;
   /** The compass: a press turns the map north up and keeps the tilt. */
   compassLabel: string;
+  /** The compass while a 2D flyover plays with north up (the button is pressed): a press lets the map turn with the route again. */
+  compassTurnLabel: string;
   /** The name of the group of flyover buttons for screen readers. */
   flyoverLabel: string;
   basemap_topo: string;
@@ -104,6 +106,8 @@ export interface Strings {
   helpViewMode: string;
   helpViewFit: string;
   helpViewNorth: string;
+  /** Added after `helpViewNorth` where there is a flyover: what the compass does while a 2D flyover plays. */
+  helpViewNorthFlyover: string;
   /** The legend: what the line and the dots on the map are, each next to a swatch in the colour drawn on the map. */
   helpLegendHeading: string;
   helpLegendRoute: string;
@@ -137,6 +141,7 @@ export const nb: Readonly<Strings> = Object.freeze<Strings>({
   zoomIn: 'Zoom inn',
   zoomOut: 'Zoom ut',
   compassLabel: 'Nord opp',
+  compassTurnLabel: 'Snu kartet med ruta',
   flyoverLabel: 'Flyvning',
   basemap_topo: 'Kart',
   basemap_toporaster: 'Turkart',
@@ -193,6 +198,7 @@ export const nb: Readonly<Strings> = Object.freeze<Strings>({
   helpViewMode: 'Bytter mellom flatt kart og terreng i 3D.',
   helpViewFit: 'Viser hele ruta i kartet.',
   helpViewNorth: 'Snur kartet så nord er opp, og beholder vippingen.',
+  helpViewNorthFlyover: 'Mens en 2D-flyvning spilles av, holder trykket nord opp og kameraet følger likevel markøren; et nytt trykk lar kartet snu seg med ruta igjen.',
   helpLegendHeading: 'Tegnforklaring',
   helpLegendRoute: 'Ruta',
   helpLegendWalked: 'Delen som er fløyet',
@@ -223,6 +229,7 @@ export const en: Readonly<Strings> = Object.freeze<Strings>({
   zoomIn: 'Zoom in',
   zoomOut: 'Zoom out',
   compassLabel: 'North up',
+  compassTurnLabel: 'Turn the map with the route',
   flyoverLabel: 'Flyover',
   basemap_topo: 'Map',
   basemap_toporaster: 'Hiking map',
@@ -279,6 +286,7 @@ export const en: Readonly<Strings> = Object.freeze<Strings>({
   helpViewMode: 'Switches between a flat map and terrain in 3D.',
   helpViewFit: 'Shows the whole route in the map.',
   helpViewNorth: 'Turns the map north up, and keeps the tilt.',
+  helpViewNorthFlyover: 'While a 2D flyover plays, a press keeps north up and the camera still follows the marker; another press lets the map turn with the route again.',
   helpLegendHeading: 'Legend',
   helpLegendRoute: 'The route',
   helpLegendWalked: 'The part already flown',

@@ -23,7 +23,8 @@
 // every vertex of the route is clear of the interface in the untouched opening view (while the profile
 // loads and when it is ready) and after «Vis hele ruta»; then the lists (Escape, a press outside, a
 // choice, arrow keys), the compass (needle, north up keeping the tilt, also during a flyover), and zoom,
-// compass and «Vis hele ruta» pausing a flyover as the user's own pause, and the profile's button (one slider whether it is shown or
+// compass and «Vis hele ruta» letting go of a 3D flyover's camera, the compass of a 2D flyover switching north up instead (the map turns
+// north over a short ease, the marker keeps moving, another press turns it with the route again, the choice lasts), and the profile's button (one slider whether it is shown or
 // hidden, the dock's height following it, «Vis hele ruta» measuring the dock as it is then). Run 6 also covers the readout and the
 // scrub bar; run 9 the scrub bar with no heights; (15) the route card: the example's title and distance, a route with totals, a long
 // title, setRoute(null), the theme, English words and numbers, and nothing time-shaped anywhere in the interface for a route with
@@ -1765,6 +1766,70 @@ for (const { name, size, mobile, dpr, box } of SHELL_SIZES) {
   await sleep(page, 1500);
   const followed = await flyoverOf(page);
   check('«Følg» brings the camera back with the flyover still playing from where it was, and goes away', followed.playing && followed.following === true && followed.progress_m > metre + 50 && (await page.getByRole('button', { name: 'Følg', exact: true }).count()) === 0, `${metre.toFixed(0)} -> ${followed.progress_m.toFixed(0)}`);
+  // North up in a 2D flyover: there the compass does not let go of the camera, it switches the map between turning with the route
+  // and north up, over a short ease, while the camera keeps following the marker and the playhead never stops.
+  await page.evaluate(`${V}.stop(); ${V}.setMode('2d'); window.__heading = null; ${V}.on('progress', (p) => { window.__heading = p.heading; })`);
+  await waitState(page, (s) => s.mode === '2d', 15000);
+  await settle(page).catch(() => {});
+  const norm = (d) => ((((d % 360) + 540) % 360) - 180);
+  const northButton = (name) => page.getByRole('button', { name, exact: true });
+  const bearingOf = () => page.evaluate(`${MAP}.getBearing()`);
+  // A place on the route where the heading is clearly not north, so that turning north up is something to see.
+  const place = await page.evaluate(`(() => {
+    const norm = (d) => ((((d % 360) + 540) % 360) - 180);
+    const length = ${V}.getFlyover().length_m;
+    for (let f = 0.05; f < 1; f += 0.05) { ${V}.seek(f * length); const b = norm(${MAP}.getBearing()); if (Math.abs(b) > 40 && Math.abs(b) < 150) return { metres: f * length, bearing: b }; }
+    return null;
+  })()`);
+  check('north up: the example route has a stretch whose heading is not north (a 2D flyover turns the map with the route)', place !== null, JSON.stringify(place));
+  if (place) {
+    await page.evaluate(`${V}.setSpeed(1); ${V}.seek(${place.metres}); ${V}.play()`);
+    await sleep(page, 1800); // past the ease to the rig
+    const before = await flyoverOf(page);
+    const b0 = norm(await bearingOf());
+    check('north up: before the press the 2D flyover plays turned with the route, the button is not pressed and says «Nord opp»', before.playing && before.following && !before.northUp && Math.abs(b0) > 30 && (await northButton('Nord opp').getAttribute('aria-pressed')) === 'false', JSON.stringify({ b0, playing: before.playing, following: before.following }));
+    await northButton('Nord opp').click();
+    const turn = [];
+    for (let i = 0; i < 30; i++) {
+      turn.push(await page.evaluate(`({ b: ${MAP}.getBearing(), p: ${V}.getFlyover().progress_m, playing: ${V}.getFlyover().playing, following: ${V}.getFlyover().following })`));
+      await sleep(page, 50);
+    }
+    const abs = turn.map((t) => Math.abs(norm(t.b)));
+    const steps = abs.slice(1).map((v, i) => Math.abs(v - abs[i]));
+    const between = abs.filter((v) => v > 1 && v < Math.abs(b0) - 1).length;
+    check('north up: a press turns the map north up over a short ease (no snap), and never the long way round', abs.at(-1) < 0.5 && between >= 3 && Math.max(...steps) < Math.abs(b0) * 0.6 && abs.every((v, i) => i === 0 || v <= abs[i - 1] + 2), JSON.stringify({ b0: b0.toFixed(0), between, maxStep: Math.max(...steps).toFixed(1), last: abs.at(-1).toFixed(2) }));
+    check('north up: the playhead never stops, the camera stays on the flyover (no «Følg»), and the flyover plays on', turn.every((t) => t.playing && t.following) && turn.at(-1).p > turn[0].p + 20 && (await page.getByRole('button', { name: 'Følg', exact: true }).count()) === 0, JSON.stringify({ from: turn[0].p.toFixed(0), to: turn.at(-1).p.toFixed(0) }));
+    const pressed = await northButton('Snu kartet med ruta').getAttribute('aria-pressed');
+    const needle0 = await page.evaluate(() => document.querySelector('.kart3d-needle').style.transform);
+    check('north up: the button is pressed and its name says what a press does now; the needle points up', pressed === 'true' && Math.abs(parseFloat(needle0.replace(/[^0-9.-]/g, ''))) < 1 && (await flyoverOf(page)).northUp === true, `${pressed} ${needle0}`);
+    // The centre still follows the marker, and the marker's heading is the route's whatever the map's bearing.
+    await sleep(page, 600);
+    const follow2d = await page.evaluate(`(() => { const c = ${MAP}.getCenter(); const f = ${V}.getFlyover(); return { off: Math.hypot((c.lng - f.position[0]) * 111195 * Math.cos(f.position[1] * Math.PI / 180), (c.lat - f.position[1]) * 111195), bearing: ${MAP}.getBearing(), heading: window.__heading }; })()`);
+    check('north up: the map is centred on the marker, the bearing stays 0, and the marker\'s heading is still the route\'s', follow2d.off < 40 && Math.abs(norm(follow2d.bearing)) < 0.5 && follow2d.heading !== null && Math.abs(norm(follow2d.heading - b0)) < 40, JSON.stringify(follow2d));
+    // A second press turns back to the route's heading.
+    await northButton('Snu kartet med ruta').click();
+    await sleep(page, 1800);
+    const back = await page.evaluate(`({ bearing: ${MAP}.getBearing(), heading: window.__heading })`);
+    check('north up: another press turns the map with the route again (the bearing is the heading), unpressed, named «Nord opp»', Math.abs(norm(back.bearing - back.heading)) < 3 && (await northButton('Nord opp').getAttribute('aria-pressed')) === 'false' && (await flyoverOf(page)).northUp === false, JSON.stringify(back));
+    // The choice lasts: pause, 3D and back, a new route. In 3D the button is not pressed (it does nothing there).
+    await northButton('Nord opp').click();
+    await sleep(page, 1200);
+    await page.getByRole('button', { name: 'Pause', exact: true }).click();
+    const kept = [(await flyoverOf(page)).northUp];
+    await page.evaluate(`${V}.setMode('3d')`);
+    await waitState(page, (s) => s.mode === '3d', 45000);
+    kept.push((await page.locator('.kart3d-compass').getAttribute('aria-pressed')) === 'false', (await flyoverOf(page)).northUp);
+    await page.evaluate(`${V}.setMode('2d')`);
+    await waitState(page, (s) => s.mode === '2d', 15000);
+    kept.push((await page.locator('.kart3d-compass').getAttribute('aria-pressed')) === 'true');
+    await page.evaluate(`${V}.setRoute(${V}.getRoute())`);
+    kept.push((await flyoverOf(page)).northUp, (await page.locator('.kart3d-compass').getAttribute('aria-pressed')) === 'true');
+    check('north up: the choice lasts through pause, 2D to 3D to 2D (not pressed in 3D) and a new route', kept.every(Boolean), JSON.stringify(kept));
+    await page.evaluate(`${V}.setNorthUp(false); ${V}.stop()`);
+    await settle(page).catch(() => {});
+  }
+  await page.evaluate(`${V}.setMode('3d')`);
+  await waitState(page, (s) => s.mode === '3d', 45000).catch(() => {});
   await noErrors('no page errors, no console errors', page, log, { requests: false });
   await browser.close();
 }

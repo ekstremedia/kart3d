@@ -33,7 +33,7 @@ import type { GroundFn, PoseState, Rig } from '../core/cameraPath.js';
 import { presetFor } from '../core/presets.js';
 import type { Preset } from '../core/presets.js';
 import type { RouteDocument } from '../core/route.js';
-import { blendCamera, cameraFromOptions, cameraToOptions, easeInOut } from './cameraBlend.js';
+import { blendCamera, cameraFromOptions, cameraToOptions, easeInOut, northUpBearing } from './cameraBlend.js';
 import type { BlendCamera } from './cameraBlend.js';
 import { createEmitter } from '../map/emitter.js';
 import type { MapLike } from '../map/mapLike.js';
@@ -112,6 +112,10 @@ export class FlyoverController {
   private following = true;
   /** «Følg» under way: the user's camera, mixed into the rig's over `easeMs` from the first frame that draws it. */
   private blend: { from: BlendCamera | null; startedAt: number | null } | null = null;
+  /** North up in a 2D flyover (`setNorthUp`). The viewer's choice: nothing but `setNorthUp` changes it, not a stop, a seek or a new route. */
+  private northUp = false;
+  /** How far the 2D camera has turned from the route's heading to north: 0 turns with the route, 1 is north up. Runs to the choice over `easeMs`. */
+  private northWeight = 0;
   /** `stop` fits the whole route through the host, which calls `userMoved`: that is not a detach. */
   private ignoreUserMoves = false;
   private loop: unknown = null;
@@ -159,6 +163,7 @@ export class FlyoverController {
       hasRoute: this.rig !== null,
       playing: this.isActive(),
       following: this.following,
+      northUp: this.northUp,
       ended: this.phase === 'ended',
       speed: this.speed,
       length_m: this.rig?.length_m ?? 0,
@@ -259,6 +264,20 @@ export class FlyoverController {
     if (this.destroyed || !this.rig || !this.clock || this.following || !this.isActive()) return;
     this.following = true;
     this.blend = this.easeMs > 0 ? { from: null, startedAt: null } : null;
+    this.emitState();
+  }
+
+  /**
+   * North up in a 2D flyover: `true` keeps the camera following the marker with the map's north up, `false` turns the map with the
+   * route again (the default). While a 2D flyover plays with the camera on the rig the map turns over about `EASE_MS`, the playhead
+   * never stops. In any other state nothing is on screen to turn, so the choice is simply taken (the next `play()` eases to it). The
+   * choice lasts for the controller's life: pause, stop, seek, `setRoute` and a change of mode leave it alone; in 3D it has no effect.
+   */
+  setNorthUp(northUp: boolean): void {
+    if (this.destroyed || this.northUp === northUp) return;
+    this.northUp = northUp;
+    const turning = this.isActive() && this.following && this.deps.getMode() === '2d' && this.easeMs > 0;
+    if (!turning) this.northWeight = northUp ? 1 : 0;
     this.emitState();
   }
 
@@ -594,7 +613,7 @@ export class FlyoverController {
   }
 
   private cameraFor(pose: ReturnType<FlyoverController['poseAt']>['pose'], mode: '2d' | '3d') {
-    if (mode === '2d') return { center: [pose.target.lon, pose.target.lat], bearing: pose.heading, pitch: 0, zoom: this.preset.zoom2d };
+    if (mode === '2d') return { center: [pose.target.lon, pose.target.lat], bearing: northUpBearing(pose.heading, this.northWeight), pitch: 0, zoom: this.preset.zoom2d };
     return this.deps.map.calculateCameraOptionsFromTo([pose.camera.lon, pose.camera.lat], pose.camera.alt, [pose.target.lon, pose.target.lat], pose.target.alt);
   }
 
@@ -631,8 +650,21 @@ export class FlyoverController {
     return { ...rigCamera, ...cameraToOptions(blendCamera(blend.from, to, easeInOut(t))) };
   }
 
+  /** Moves the 2D camera's turn towards the choice by `dt` seconds of the ease; in 3D (nothing to turn) or with no ease it is there at once. */
+  private stepNorth(dt: number, mode: '2d' | '3d'): void {
+    const target = this.northUp ? 1 : 0;
+    if (this.northWeight === target) return;
+    if (mode === '3d' || this.easeMs <= 0) {
+      this.northWeight = target;
+      return;
+    }
+    const step = (dt * 1000) / this.easeMs;
+    this.northWeight = target > this.northWeight ? Math.min(target, this.northWeight + step) : Math.max(target, this.northWeight - step);
+  }
+
   private render(position: number, now: number, dt: number, segment?: number, force = false): void {
     const mode = this.deps.getMode();
+    this.stepNorth(dt, mode);
     const { p, pose } = this.poseAt(position, dt, segment);
     // The pose is worked out detached too (the marker, the heading and the camera filters go on), but the camera is only touched while following.
     if (this.following) {
@@ -680,7 +712,7 @@ export class FlyoverController {
   /** Emits `state` when something other than the playhead changed. */
   private emitState(): void {
     const s = this.getSnapshot();
-    const key = JSON.stringify([s.hasRoute, s.playing, s.following, s.ended, s.speed, s.length_m, s.duration_s, s.preset, s.failed]);
+    const key = JSON.stringify([s.hasRoute, s.playing, s.following, s.northUp, s.ended, s.speed, s.length_m, s.duration_s, s.preset, s.failed]);
     if (key === this.lastStateKey) return;
     this.lastStateKey = key;
     this.emitter.emit('state', s);

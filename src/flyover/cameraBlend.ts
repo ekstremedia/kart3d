@@ -29,6 +29,18 @@ export function mixBearing(from: number, to: number, weight: number): number {
   return from + delta * weight;
 }
 
+/**
+ * The bearing of a 2D flyover's camera while the map may be turned north up. `weight` is 0 when the map turns with the route
+ * (the bearing is the route's `heading`) and 1 when north is up (the bearing is 0, exactly); between them the bearing goes the
+ * short way round, eased like the rest of the blend. The weight itself runs linearly in time, so a press that is reversed half
+ * way turns back from where the map is.
+ */
+export function northUpBearing(heading: number, weight: number): number {
+  if (weight <= 0) return heading;
+  if (weight >= 1) return 0;
+  return mixBearing(heading, 0, easeInOut(weight));
+}
+
 const mix = (from: number, to: number, weight: number): number => from + (to - from) * weight;
 
 /** The camera `weight` (0 to 1) of the way from `from` to `to`. The centre is mixed in longitude and latitude: the two are never far apart on one route. */

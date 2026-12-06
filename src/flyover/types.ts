@@ -41,6 +41,12 @@ export interface FlyoverState {
    * show «Følg» when `playing && !following`.
    */
   following: boolean;
+  /**
+   * North is up in a 2D flyover: the camera follows the marker with its bearing at 0 instead of turning with the route
+   * (`setNorthUp`, the compass during a 2D flyover). False from the start. It is the viewer's choice and lasts: through pause,
+   * stop, seek, a new route and a change of mode. In 3D it has no effect on the camera.
+   */
+  northUp: boolean;
   /** The playhead reached the end. */
   ended: boolean;
   speed: FlyoverSpeed;

@@ -138,7 +138,7 @@ export function describeHelp({ strings: s, features, route, basemaps, touchFirst
     { term: `${s.mode2d} / ${s.mode3d}`, text: s.helpViewMode },
   ];
   if (features.fit) view.push({ term: s.fitRoute, text: s.helpViewFit });
-  view.push({ term: s.compassLabel, text: s.helpViewNorth });
+  view.push({ term: s.compassLabel, text: features.flyover ? `${s.helpViewNorth} ${s.helpViewNorthFlyover}` : s.helpViewNorth });
   sections.push({ id: 'view', heading: s.helpViewHeading, groups: [{ rows: view }] });
 
   if (route) {

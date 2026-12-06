@@ -181,6 +181,16 @@ export class RouteViewer extends MapViewer {
     this.flyover?.follow();
   }
 
+  /**
+   * North up in a 2D flyover (`true`), or the map turning with the route (`false`, the default). The built-in compass does this
+   * while a 2D flyover plays with the camera following. A flyover under way turns the map over about a second and plays on; the
+   * choice lasts for the viewer's life (pause, stop, seek, `setRoute` and `setMode` keep it) and has no effect in 3D.
+   * `getState().flyover.northUp` says which is on.
+   */
+  setNorthUp(northUp: boolean): void {
+    this.flyover?.setNorthUp(northUp);
+  }
+
   /** The graphics context is lost: the flyover is paused and may not run (or move the camera) until the browser gives it back. */
   private get contextLost(): boolean {
     return this.getState().error?.code === 'webgl_lost';

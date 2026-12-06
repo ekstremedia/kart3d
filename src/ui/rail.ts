@@ -8,8 +8,9 @@
  * with no map as well, so it is never disabled.
  */
 
-import type { CameraControls, MapViewer, ViewerState } from '../map/viewer.js';
-import { iconButton } from './buttons.js';
+import type { FlyoverSnapshot } from '../flyover/types.js';
+import type { CameraControls, MapViewer, RouteViewerState, ViewerState } from '../map/viewer.js';
+import { iconButton, setLabel } from './buttons.js';
 import { el } from './dom.js';
 import { createPopover } from './popover.js';
 import type { Popover } from './popover.js';
@@ -17,7 +18,7 @@ import { basemapLabel } from './strings.js';
 import type { Strings } from './strings.js';
 
 /** The part of a viewer the rail uses; `fitRoute` only a route viewer has. */
-export type RailHost = Pick<MapViewer, 'getSources' | 'getState' | 'setBasemap' | 'setMode'> & { fitRoute?: () => void };
+export type RailHost = Pick<MapViewer, 'getSources' | 'getState' | 'setBasemap' | 'setMode'> & { fitRoute?: () => void; setNorthUp?: (northUp: boolean) => void };
 
 export interface Rail {
   element: HTMLElement;
@@ -38,6 +39,17 @@ export interface RailOptions {
 
 /** The compass needle turns by less than this many degrees: not worth a style change. */
 const BEARING_EPSILON = 0.05;
+
+/**
+ * The flyover's state when a compass press means "switch north up on or off" and not "turn the map north up": a 2D map, a flyover
+ * that plays, and a camera that rides the rig. Null in every other case (3D, nothing playing, the camera detached, no flyover),
+ * where a press is the plain north-up move of the user's own, which in 3D also detaches the flyover.
+ */
+function northUpToggle(viewer: RailHost, state: ViewerState = viewer.getState()): FlyoverSnapshot | null {
+  const flyover = (state as RouteViewerState).flyover;
+  if (typeof viewer.setNorthUp !== 'function' || !flyover || state.mode !== '2d') return null;
+  return flyover.playing && flyover.following ? flyover : null;
+}
 
 export function createRail({ viewer, camera, strings, overlay }: RailOptions): Rail {
   const element = el('div', 'kart3d-rail');
@@ -74,7 +86,8 @@ export function createRail({ viewer, camera, strings, overlay }: RailOptions): R
     element.append(fit);
   }
 
-  // The compass: the needle shows the bearing at all times; a press turns north up and keeps the tilt.
+  // The compass: the needle shows the bearing at all times. A press turns north up and keeps the tilt, except while a 2D flyover
+  // plays with the camera on the rig: there it switches the flyover between turning with the route and north up (`northUpToggle`).
   const compass = iconButton('kart3d-compass', strings.compassLabel, 'compass');
   const needle = compass.querySelector<SVGElement>('.kart3d-needle');
   let shown = Number.NaN;
@@ -85,7 +98,11 @@ export function createRail({ viewer, camera, strings, overlay }: RailOptions): R
   };
   showBearing(camera.bearing());
   cleanups.push(camera.onBearing(showBearing));
-  listen(compass, (event) => camera.resetNorth(event));
+  listen(compass, (event) => {
+    const flyover = northUpToggle(viewer);
+    if (flyover) viewer.setNorthUp?.(!flyover.northUp);
+    else camera.resetNorth(event);
+  });
 
   const zoomIn = iconButton('kart3d-zoom kart3d-zoom-in', strings.zoomIn, 'plus');
   const zoomOut = iconButton('kart3d-zoom kart3d-zoom-out', strings.zoomOut, 'minus');
@@ -101,6 +118,12 @@ export function createRail({ viewer, camera, strings, overlay }: RailOptions): R
     update(state, disabled) {
       const threeD = state.mode === '3d';
       mode.setAttribute('aria-pressed', String(threeD));
+      // Pressed: north up is the flyover's choice in 2D (it lasts through pause and a new route, and in 3D it does nothing).
+      // The name says what a press does now.
+      const flyover = (state as RouteViewerState).flyover;
+      if (typeof viewer.setNorthUp === 'function' && flyover) compass.setAttribute('aria-pressed', String(flyover.northUp && !threeD));
+      else compass.removeAttribute('aria-pressed');
+      setLabel(compass, northUpToggle(viewer, state)?.northUp ? strings.compassTurnLabel : strings.compassLabel);
       basemaps.setValue(state.basemap);
       for (const button of buttons) button.disabled = disabled;
       if (disabled) basemaps.close();

@@ -1337,3 +1337,242 @@ describe('destroy', () => {
     expect(() => controller.destroy()).not.toThrow();
   });
 });
+
+describe('north up in a 2D flyover', () => {
+  /** A line going east from (lon0, lat), `metres` long, a point every 10 m: the route's heading is 90 degrees. */
+  const east = (lon0: number, lat: number, metres: number): Coord[] =>
+    Array.from({ length: Math.round(metres / 10) + 1 }, (_, i): Coord => [lon0 + (i * 10) / (METRES_PER_DEG * Math.cos((lat * Math.PI) / 180)), lat, null]);
+  const EAST = doc([east(10, 60, 3000)]);
+  const jumpsOf = (map: FakeMap) => map.calls.filter(([n]) => n === 'jumpTo').map(([, o]) => o as { center: [number, number]; bearing: number; pitch: number; zoom: number });
+  const lastBearing = (map: FakeMap) => (jumpsOf(map).at(-1) as { bearing: number }).bearing;
+  /** The distance between two bearings, 0 to 180. */
+  const apart = (a: number, b: number) => Math.abs((((a - b) % 360) + 540) % 360 - 180);
+
+  it('turns with the route by default, and the state says north up is off', () => {
+    const { controller, frames, map } = setup({ route: EAST, mode: '2d', easeMs: 800 });
+    expect(controller.getState().northUp).toBe(false);
+    controller.play();
+    frames.run(2000);
+    expect(apart(lastBearing(map), 90)).toBeLessThan(1);
+    expect(controller.getProgress().heading).toBeCloseTo(90, 0);
+  });
+
+  it('a press while playing turns the map to north over the ease, the centre still follows, the playhead never stops', () => {
+    const { controller, frames, map, states } = setup({ route: EAST, mode: '2d', easeMs: 800 });
+    controller.play();
+    frames.run(2000);
+    const before = controller.getState().progress_m;
+    const clockBefore = states.length;
+    controller.setNorthUp(true);
+    expect(controller.getState().northUp).toBe(true);
+    expect(states.length).toBe(clockBefore + 1);
+    // No snap: the first frame after the press is still near the route's heading.
+    frames.frame();
+    expect(apart(lastBearing(map), 90)).toBeLessThan(10);
+    // Half way through the ease it is between the two; the bearing never leaves the short arc from 90 to 0.
+    frames.run(400);
+    const mid = lastBearing(map);
+    expect(mid).toBeGreaterThan(5);
+    expect(mid).toBeLessThan(85);
+    expect(controller.getState().progress_m).toBeGreaterThan(before);
+    frames.run(600);
+    const jumps = jumpsOf(map);
+    expect(jumps.at(-1)?.bearing).toBe(0);
+    expect(jumps.at(-1)?.pitch).toBe(0);
+    // The centre is the marker's, as before: at about 50 m a second along the route.
+    const centre = jumps.at(-1)?.center as [number, number];
+    expect(haversine([10, 60], centre)).toBeCloseTo(controller.getState().progress_m, -1);
+    expect(controller.getState().playing).toBe(true);
+    expect(controller.getState().following).toBe(true);
+    expect(controller.getProgress().heading).toBeCloseTo(90, 0);
+    // It goes on: another second later the bearing is still exactly 0 and the playhead has moved.
+    const at = controller.getState().progress_m;
+    frames.run(1000);
+    expect(lastBearing(map)).toBe(0);
+    expect(controller.getState().progress_m).toBeGreaterThan(at + 40);
+  });
+
+  it('the turn is monotonic: every frame is nearer north than the one before', () => {
+    const { controller, frames, map } = setup({ route: EAST, mode: '2d', easeMs: 800 });
+    controller.play();
+    frames.run(2000);
+    controller.setNorthUp(true);
+    let previous = apart(lastBearing(map), 0);
+    for (let i = 0; i < 60; i++) {
+      frames.frame();
+      const now = apart(lastBearing(map), 0);
+      expect(now).toBeLessThanOrEqual(previous + 1e-9);
+      previous = now;
+    }
+    expect(previous).toBe(0);
+  });
+
+  it('a second press turns back to the route\'s heading over the ease, and the marker\'s heading is the route\'s throughout', () => {
+    const { controller, frames, map } = setup({ route: EAST, mode: '2d', easeMs: 800 });
+    controller.play();
+    frames.run(2000);
+    controller.setNorthUp(true);
+    frames.run(1500);
+    expect(lastBearing(map)).toBe(0);
+    controller.setNorthUp(false);
+    expect(controller.getState().northUp).toBe(false);
+    frames.frame();
+    expect(apart(lastBearing(map), 0)).toBeLessThan(10);
+    frames.run(400);
+    expect(apart(lastBearing(map), 0)).toBeGreaterThan(5);
+    expect(apart(lastBearing(map), 90)).toBeGreaterThan(5);
+    frames.run(600);
+    expect(apart(lastBearing(map), 90)).toBeLessThan(1);
+    expect(controller.getProgress().heading).toBeCloseTo(90, 0);
+  });
+
+  it('reversing half way turns back from where the map is, with no jump', () => {
+    const { controller, frames, map } = setup({ route: EAST, mode: '2d', easeMs: 800 });
+    controller.play();
+    frames.run(2000);
+    controller.setNorthUp(true);
+    frames.run(300);
+    const turned = lastBearing(map);
+    controller.setNorthUp(false);
+    frames.frame();
+    expect(apart(lastBearing(map), turned)).toBeLessThan(8);
+  });
+
+  it('with no ease (easeMs 0) it is north from the next frame', () => {
+    const { controller, frames, map } = setup({ route: EAST, mode: '2d' });
+    controller.play();
+    frames.run(500);
+    controller.setNorthUp(true);
+    frames.frame();
+    expect(lastBearing(map)).toBe(0);
+  });
+
+  it('does not touch the playhead\'s clock: the same progress with and without a press', () => {
+    const a = setup({ route: EAST, mode: '2d', easeMs: 800 });
+    const b = setup({ route: EAST, mode: '2d', easeMs: 800 });
+    for (const s of [a, b]) {
+      s.controller.play();
+      s.frames.run(2000);
+    }
+    b.controller.setNorthUp(true);
+    for (const s of [a, b]) s.frames.run(3000);
+    expect(b.controller.getState().progress_m).toBeCloseTo(a.controller.getState().progress_m, 6);
+  });
+
+  it('survives a pause and play, a stop, a seek and a new route; the camera of the next play is north up at once', () => {
+    const { controller, frames, map } = setup({ route: EAST, mode: '2d', easeMs: 800 });
+    controller.play();
+    frames.run(2000);
+    controller.setNorthUp(true);
+    frames.run(1500);
+    controller.pause();
+    expect(controller.getState().northUp).toBe(true);
+    controller.play();
+    frames.run(1500);
+    expect(lastBearing(map)).toBe(0);
+    controller.seek(1000);
+    frames.run(500);
+    expect(controller.getState().northUp).toBe(true);
+    expect(lastBearing(map)).toBe(0);
+    controller.stop();
+    expect(controller.getState().northUp).toBe(true);
+    controller.setRoute(EAST);
+    expect(controller.getState().northUp).toBe(true);
+    expect(controller.getSnapshot().northUp).toBe(true);
+    map.calls.length = 0;
+    controller.play();
+    frames.run(2000);
+    const eased = map.calls.filter(([n]) => n === 'easeTo').map(([, o]) => o as { bearing: number });
+    expect(eased.at(0)?.bearing).toBe(0);
+    expect(lastBearing(map)).toBe(0);
+  });
+
+  it('a choice made while paused or idle is taken at once and the next play is north up', () => {
+    const { controller, frames, map } = setup({ route: EAST, mode: '2d', easeMs: 800 });
+    controller.setNorthUp(true);
+    map.calls.length = 0;
+    controller.play();
+    frames.run(2000);
+    expect(map.calls.filter(([n]) => n === 'easeTo').map(([, o]) => (o as { bearing: number }).bearing)).toEqual([0]);
+    expect(lastBearing(map)).toBe(0);
+    controller.pause();
+    controller.setNorthUp(false);
+    controller.play();
+    frames.run(2000);
+    expect(apart(lastBearing(map), 90)).toBeLessThan(1);
+  });
+
+  it('survives 2D to 3D to 2D, has no effect on the 3D camera, and is north up again in 2D', () => {
+    const { controller, frames, map, setMode, cameraCalls } = setup({ route: EAST, mode: '2d', easeMs: 800 });
+    controller.play();
+    frames.run(2000);
+    controller.setNorthUp(true);
+    frames.run(1500);
+    setMode('3d');
+    frames.run(500);
+    expect(controller.getState().northUp).toBe(true);
+    // In 3D the camera is the rig's own, aimed along the route; changing the choice there is allowed and shows nothing.
+    expect(cameraCalls().length).toBeGreaterThan(0);
+    controller.setNorthUp(false);
+    controller.setNorthUp(true);
+    frames.run(200);
+    expect(controller.getState().northUp).toBe(true);
+    setMode('2d');
+    frames.run(200);
+    expect(lastBearing(map)).toBe(0);
+  });
+
+  it('a 3D flyover\'s camera is the same with north up on and off', () => {
+    const run = (northUp: boolean) => {
+      const s = setup({ route: EAST, mode: '3d', easeMs: 800 });
+      s.controller.setNorthUp(northUp);
+      s.controller.play();
+      s.frames.run(3000);
+      return s.cameraCalls().slice(-1)[0];
+    };
+    expect(run(true)).toEqual(run(false));
+  });
+
+  it('detached: the camera is left alone, the choice is taken, and «Følg» comes back to the camera it chose', () => {
+    const { controller, frames, map } = setup({ route: EAST, mode: '2d', easeMs: 800 });
+    controller.play();
+    frames.run(2000);
+    map.fireUserMove();
+    const jumps = jumpsOf(map).length;
+    controller.setNorthUp(true);
+    frames.run(500);
+    expect(jumpsOf(map).length).toBe(jumps);
+    expect(controller.getState().northUp).toBe(true);
+    controller.follow();
+    frames.run(1500);
+    expect(lastBearing(map)).toBe(0);
+  });
+
+  it('is ignored when it does not change anything: no state event', () => {
+    const { controller, states } = setup({ route: EAST, mode: '2d' });
+    const count = states.length;
+    controller.setNorthUp(false);
+    expect(states.length).toBe(count);
+    controller.setNorthUp(true);
+    controller.setNorthUp(true);
+    expect(states.length).toBe(count + 1);
+  });
+
+  it('after destroy it does nothing', () => {
+    const { controller, states } = setup({ route: EAST, mode: '2d' });
+    controller.destroy();
+    const count = states.length;
+    controller.setNorthUp(true);
+    expect(states.length).toBe(count);
+  });
+
+  it('the compass press: in a 3D flyover it detaches the camera (the user\'s own move), as before', () => {
+    const { controller, frames, map } = setup({ route: EAST, mode: '3d', easeMs: 800 });
+    controller.play();
+    frames.run(2000);
+    map.resetNorth({}, { originalEvent: 'click' });
+    expect(controller.getState().following).toBe(false);
+    expect(controller.getState().playing).toBe(true);
+    expect(controller.getState().northUp).toBe(false);
+  });
+});
