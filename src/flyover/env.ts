@@ -1,5 +1,5 @@
 /**
- * The page's own frame loop, clock, visibility and motion preference, for when a viewer is made
+ * The page's own frame loop, clock, visibility, motion preference and colour scheme, for when a viewer is made
  * without them in its deps. Everything is looked up when called, never at import, so importing the
  * package in plain Node touches nothing.
  */
@@ -8,6 +8,7 @@ import type { ViewerDeps } from '../map/viewer.js';
 
 type Frames = NonNullable<ViewerDeps['frames']>;
 type Visibility = NonNullable<ViewerDeps['visibility']>;
+type SystemTheme = NonNullable<ViewerDeps['systemTheme']>;
 
 interface PageGlobals {
   requestAnimationFrame?: (cb: (now: number) => void) => number;
@@ -18,7 +19,11 @@ interface PageGlobals {
     addEventListener(type: string, listener: () => void): void;
     removeEventListener(type: string, listener: () => void): void;
   };
-  matchMedia?: (query: string) => { matches: boolean };
+  matchMedia?: (query: string) => {
+    matches: boolean;
+    addEventListener?(type: 'change', listener: () => void): void;
+    removeEventListener?(type: 'change', listener: () => void): void;
+  };
 }
 
 const page = (): PageGlobals => globalThis as unknown as PageGlobals;
@@ -52,6 +57,27 @@ export function pageVisibility(): Visibility {
       if (!doc) return () => {};
       doc.addEventListener('visibilitychange', listener);
       return () => doc.removeEventListener('visibilitychange', listener);
+    },
+  };
+}
+
+const DARK_QUERY = '(prefers-color-scheme: dark)';
+
+/** The visitor's system theme, live: the `prefers-color-scheme` media query. Light where the page has none (plain Node). */
+export function pageSystemTheme(): SystemTheme {
+  const query = () => {
+    try {
+      return page().matchMedia?.(DARK_QUERY);
+    } catch {
+      return undefined;
+    }
+  };
+  return {
+    current: () => (query()?.matches ? 'dark' : 'light'),
+    subscribe: (listener) => {
+      const list = query();
+      list?.addEventListener?.('change', listener);
+      return () => list?.removeEventListener?.('change', listener);
     },
   };
 }

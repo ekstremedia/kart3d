@@ -6,7 +6,7 @@ A toolkit for 3D maps on the web, on top of [MapLibre GL JS](https://maplibre.or
 - **A flyover.** One camera path along the route: speeds, pause and resume, gaps in the route as cuts, an elevation profile that doubles as the timeline.
 - **A GPX parser** that runs in a worker for big files.
 - **A Vue 3 component**, and **a command**, `kart3d prepare`, that gives a route honest heights from the terrain on a server.
-- **A demo app** (`demo/`) that you can drop a GPX file on; see Development below.
+- **A demo app** (`demo/`) that opens on the map, and a GPX file can be opened or dropped on; see Development below.
 
 It is one npm package with separate entry points, so you load only what you use:
 
@@ -89,9 +89,10 @@ const route = shallowRef<RouteDocument | null>(null); // from your API, or from 
 
 - **The container needs a height.** Give the component `:height` (a number is pixels, a string is any CSS length) or size it in your own CSS (`class="map"`). The width is 100 percent.
 - **Use `shallowRef` for the route.** A `ref` makes the whole route (thousands of points) reactive for nothing.
-- **The props are one way.** `route`, `basemap` and `mode` update the viewer when they change; the others are read once, when the viewer is made (give the component a new `:key` to make a new one). The viewer can change its own mode and basemap with its toolbar, and the props do not follow. To force a state, call the exposed `viewer`: `const map = ref<Kart3dViewerInstance>(); map.value?.viewer?.play()` (null until `ready`).
+- **The props are one way.** `route`, `basemap`, `mode` and `theme` update the viewer when they change (`theme` is how your own theme switch reaches it); the others are read once, when the viewer is made (give the component a new `:key` to make a new one). The viewer can change its own mode and basemap with its rail, and the props do not follow. To force a state, call the exposed `viewer`: `const map = ref<Kart3dViewerInstance>(); map.value?.viewer?.play()` (null until `ready`).
 - **Server rendering is safe.** The component renders a plain `<div>` on the server and loads the engine in `onMounted`, so nothing touches `window` or MapLibre during a server render. A server render with `vue/server-renderer` is in the tests, and the component was run in a Vite app in a browser. **Not tried:** a real Nuxt app or an Inertia app with SSR; test it in yours.
 - All props, events and the exposed viewer are in [`docs/api.md`](docs/api.md#the-vue-component).
+- **A site with a strict Content Security Policy, its own theme switch, its own words and a rule against showing times** should read [`docs/hosting.md`](docs/hosting.md): the smallest policy that runs, what a tile request sends as Referer, and how to theme and translate the viewer.
 
 ## The route format
 
@@ -109,7 +110,7 @@ const route = shallowRef<RouteDocument | null>(null); // from your API, or from 
 }
 ```
 
-`segments` is a list: a gap between two segments is a gap, never a straight line, and the flyover cuts across it. `activity` (`'walk'`, `'bike'`, `'drive'` ...) chooses the flyover's camera; a GPX file does not say what kind of trip it was, so set it yourself. The viewer draws and flies `segments` only: `stats`, `times`, `points`, `startedAt`, `title` and `eleSource` are validated and carried for your own page, and are not shown. `parseGpx(text)` makes a route from GPX (it ignores extensions and refuses files over 20 MiB; check `file.size` before `file.text()`, and use `parseGpxInWorker` for big files). A route is validated when it is set, and a bad one throws a `RouteError` that names the point. Every field and error code is in [`docs/api.md`](docs/api.md#routes-and-gpx).
+`segments` is a list: a gap between two segments is a gap, never a straight line, and the flyover cuts across it. `activity` (`'walk'`, `'bike'`, `'drive'` ...) chooses the flyover's camera; a GPX file does not say what kind of trip it was, so set it yourself. The viewer draws and flies `segments`, and shows `title` and the `stats` you supply (`distance_m`, `ascent_m`, `descent_m`, `max_alt_m`) in a small card; `duration_s`, `times`, `startedAt`, `points` and `eleSource` are validated and carried for your own page, and are never shown. `parseGpx(text)` makes a route from GPX (it ignores extensions and refuses files over 20 MiB; check `file.size` before `file.text()`, and use `parseGpxInWorker` for big files). A route is validated when it is set, and a bad one throws a `RouteError` that names the point. Every field and error code is in [`docs/api.md`](docs/api.md#routes-and-gpx).
 
 ## kart3d prepare: honest heights on a server
 
@@ -138,7 +139,34 @@ The summary goes to stderr; **only the route goes to stdout** (or to `--out file
 
 `play()`, `pause()`, `resume()`, `stop()`, `seek(metres)` and `setSpeed(0.5 | 1 | 2 | 4)` drive the flyover. It is one camera path, so the walked line, the marker and the elevation profile follow the same clock. `viewer.on('progress', ...)` gives `progress_m`, `fraction`, position and heading, `'cut'` fires when a gap in the route is crossed, `'profile'` when the elevation profile is ready (`getProfile()` for the data).
 
-**Headless mode:** pass `controls: false` for no toolbar, no play buttons and no profile, and draw your own from `viewer.getState()`, `getFlyover()`, `getProfile()` and the events. Credits and the status messages («terrain unavailable») stay: they are not part of `controls`.
+**The built-in controls** are made for a phone first and follow the size of the viewer's own box, not the window:
+
+- **A rail** at the top, on the right: map layers (a list), one 2D/3D toggle, «Vis hele ruta» (route viewers only), a compass, with a mouse (a fine pointer or hover) zoom in and out, and «?» last. The compass needle shows the bearing all the time, also during a flyover; a press turns north up and keeps the tilt. In a short box (under about 420 px high, or 540 where the mouse's zoom buttons make the rail longer) the rail wraps into a second column before it could reach the controls below.
+- **Help** («?», or the `?` key): a modal sheet inside the viewer's own box (a bottom sheet in a narrow box, a centred panel in a wide one, scrollable, resting above the credits line, which stays on screen). It explains the gestures (the group that fits the device first: touch where a finger is the main input, otherwise the mouse), the flyover, the elevation profile, the view buttons, a legend of the route line, the part already flown, start, end and the position dot (each next to a swatch in the colour drawn on the map in the current theme, your `--kart3d-route` and `--kart3d-walked` included), the keyboard (left out on a device with no keyboard to speak of: no mouse, trackpad or hover, such as a phone) and the map data as links. What it says is read when it opens: a profile with no data, or a route viewer with no route yet, is left out, and the map data follow the basemap. Focus moves in and stays in, and the rest of the viewer (the rail, the dock, the map) is inert while it is open, but the credits line stays live; Escape, the close button and a press outside close it and focus goes back to «?». A wheel or a finger on the dim part does not scroll your page. Opening it never changes the flyover. Every word is a `Strings` key (`help…`, `key…`).
+- **A route card** at the top left (route viewers only): the route's title and the totals you supplied in `route.stats`, each with an icon: distance, ascent, descent and highest point, in whole metres or kilometres with the language's decimal separator («5,0 km», «173 m»). Without `stats.distance_m` the distance is the length along the drawn route. A missing or negative figure is left out, a long title is cut with an ellipsis (whole in its tooltip), and the duration, times and start are never shown. A route with no title and no figure has no card.
+- **A dock** at the bottom (route viewers only): the elevation profile, and under it play/pause, stop, how far along you are («0,4 km / 5,0 km»: metres along the route over its length, never a time), the speed (a list of 0.5×, 1×, 2×, 4×) and a button that shows or hides the profile. The profile is a filled graph with the part behind the playhead tinted, a dot on the curve at the playhead's height, and the lowest and highest heights labelled; press or drag on it to seek, and a small readout gives the distance and height under your finger or (with a mouse) pointer. It starts shown, except in a viewer lower than 420 px, and `profile: false` starts it hidden. Hidden, while its heights load or when they cannot be had, a slim scrub bar stands in with the same keys and drag, so seeking never goes away. Zoom, compass and «Vis hele ruta» pressed during playback pause the flyover as your own pause, and a «Fortsett» button above the dock carries on from the same metre.
+- **A status line** for «terrain unavailable» and the like, and the credits at the very bottom.
+
+**Keyboard shortcuts** work only while focus is inside the viewer (on the map or on a control in it): never from the page, never with Ctrl, Meta or Alt held, never during an input-method composition, never while a text field, a list or the help has the key. Each one presses the button that does the same thing, so it works only where that button is there and enabled. None of them is a key MapLibre's own keyboard handler uses (the arrow keys, `+`, `-`, `=`, and Shift with the arrows, which still move, zoom, turn and (in 3D) tilt the map, while the map itself has focus). One case is shared: on a Nordic layout (nb, sv, da) `?` is Shift and the `+` key, which MapLibre zooms on, so there the `?` press that opens the help is kept from the map (it does not also zoom).
+
+| Key | What it does |
+|---|---|
+| Space | Play and pause, only while the map itself has focus (on a button, Space presses that button) |
+| K | Play and pause |
+| S | Stop, back to the start |
+| F | Show the whole route |
+| 3 | Switch between 2D and 3D |
+| H | Show or hide the elevation profile |
+| L | Open the map layers list |
+| `,` and `.` | Slower and faster, one step along 0.5×, 1×, 2×, 4× |
+| `?` | Open the help |
+| Esc | Close the open list or the help |
+
+Play, stop and the speed keys need a route viewer with a route; F is a route viewer's; H needs the profile's button to be there. A plain map viewer has only 3, L and `?`.
+
+On a touch screen every target is at least 44 × 44 px, and there are no zoom buttons: pinching zooms. The lists close on a choice, on Escape (the focus goes back to the button) and on a press outside; the arrow keys move in them. The surfaces are translucent with a blur, and solid for a visitor who asks for reduced transparency (or in a browser without `backdrop-filter`). Motion is off under reduced motion. The overlay never blocks a map gesture outside its buttons. «Vis hele ruta» and the opening view put the route in the part of the map the controls do not cover.
+
+**Headless mode:** pass `controls: false` for none of this (no rail, no dock, no route card, no zoom or compass), and draw your own from `viewer.getState()`, `getFlyover()`, `getProfile()` and the events. Credits and the status messages («terrain unavailable») stay: they are not part of `controls`.
 
 ```ts
 const viewer = createRouteViewer(el, { route, controls: false });
@@ -157,7 +185,7 @@ const offProfile = viewer.on('profile', ({ status, data }) => drawMyProfile(stat
 
 **Strings.** The interface is Norwegian by default (`nb`); `en` ships too. Pass `strings: { ...en }` or a few keys: `strings: { play: 'Spill', basemap_topo: 'Kart' }`. A label for a basemap you add is `basemap_<id>`.
 
-**Theming.** Set CSS variables on the map element or any ancestor: `--kart3d-accent`, `--kart3d-bg`, `--kart3d-fg`, `--kart3d-radius`, `--kart3d-font` and the rest (the full list with defaults is in [`docs/api.md`](docs/api.md#theming)). `--kart3d-fade` is the colour of the fade over a cut where the flyover jumps a gap in the route (default black).
+**Theming.** `theme: 'auto' | 'light' | 'dark'` (default `'auto'`, which follows the visitor's system setting) and `viewer.setTheme(theme)` switch the interface and the map between a light and a dark look; your page owns the switch, the library draws none. Set CSS variables on the map element or any ancestor to use your own colours (`oklch()` and `color-mix()` work): `--kart3d-accent`, `--kart3d-bg`, `--kart3d-fg`, `--kart3d-route`, `--kart3d-radius`, `--kart3d-font` and the rest win in both themes (the full list with light and dark defaults is in [`docs/api.md`](docs/api.md#theming)). `--kart3d-fade` is the colour of the fade over a cut where the flyover jumps a gap in the route.
 
 ## Data sources and credits
 
@@ -199,7 +227,19 @@ npm run demo:build     # the demo app (also: npm run demo:dev)
 npm --prefix demo run verify   # checks in headless Chrome, needs network (see the script header)
 ```
 
-Layout, decisions and hosting notes are in [`docs/architecture.md`](docs/architecture.md). GPX files are ignored by git everywhere except `test/fixtures/`, which holds synthetic files only: never commit a real activity track. The demo is a Vite app in `demo/`; drop a GPX file on it, and it is read in the browser and not uploaded.
+Layout, decisions and hosting notes are in [`docs/architecture.md`](docs/architecture.md). GPX files are ignored by git everywhere except `test/fixtures/`, which holds synthetic files only: never commit a real activity track.
+
+The demo is a Vite app in `demo/` that opens on the map. «Åpne rute» in its bar opens a dialog with a file picker, the example route and the trip type; you can also drop a GPX file anywhere on the page. The file is read in the browser and not uploaded. Its bar has a theme switch (Auto, Lys, Mørk, remembered by the demo; `?theme=dark` or `?theme=light` forces one for a visit), and `?controls=0` and `?hud=1` (frame times, see `docs/performance.md`) work as before. `DEMO_STRICT=1` makes the demo's preview server (`vite preview`) send a strict Content-Security-Policy and a no-referrer meta, for the checks in `docs/hosting.md`; it is off by default.
+
+To work on the library with the demo open, keep a dev server running and rebuild the library as you go; the page reloads itself and shows the new build, with no restart and no `--force`:
+
+```sh
+npm run build                                           # once, the demo reads dist/
+npm --prefix demo run dev -- --port 4323 --strictPort   # http://localhost:4323/kart3d/
+npm run build                                           # after each change to src/
+```
+
+(Vite 8 refuses a second dev server for the same project; `--bypass-lock` starts one anyway on its own port.)
 
 ### Trying a local build
 

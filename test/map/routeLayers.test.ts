@@ -1,4 +1,8 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { MAP_COLOR_DEFAULTS } from '../../src/map/mapTheme.js';
+import type { MapColors } from '../../src/map/mapTheme.js';
 import { FakeMap } from '../helpers/fakeMap.js';
 import { RouteLayers, ROUTE_LAYER_IDS, ROUTE_SOURCE_IDS } from '../../src/map/routeLayers.js';
 import { buildRouteFeatures } from '../../src/map/routeFeatures.js';
@@ -9,20 +13,88 @@ const route = (lon: number): RouteDocument => ({
   segments: [{ coords: [[lon, 60, 0], [lon + 0.1, 60.1, 0]] }, { coords: [[lon + 1, 61, 0], [lon + 1.1, 61, 0]] }],
 });
 
+const COLORS: MapColors = { ...MAP_COLOR_DEFAULTS.light, route: 'rgb(10, 20, 30)', walked: 'rgb(40, 50, 60)' };
+
+describe('RouteLayers: colours', () => {
+  const paintOf = (map: FakeMap, id: string, name = 'line-color') => (map.getLayer(id) as unknown as { paint: Record<string, unknown> }).paint[name];
+
+  it('draws every layer in the colours it is given: the host\'s for the lines, the theme\'s for the rest', () => {
+    const map = new FakeMap();
+    new RouteLayers(map, () => COLORS).set(buildRouteFeatures(route(10)));
+    expect(paintOf(map, ROUTE_LAYER_IDS.line)).toBe('rgb(10, 20, 30)');
+    expect(paintOf(map, ROUTE_LAYER_IDS.walked)).toBe('rgb(40, 50, 60)');
+    expect(paintOf(map, ROUTE_LAYER_IDS.casing)).toBe(MAP_COLOR_DEFAULTS.light.casing);
+    expect(paintOf(map, ROUTE_LAYER_IDS.start, 'circle-color')).toBe(MAP_COLOR_DEFAULTS.light.start);
+    expect(paintOf(map, ROUTE_LAYER_IDS.end, 'circle-color')).toBe(MAP_COLOR_DEFAULTS.light.end);
+    expect(paintOf(map, ROUTE_LAYER_IDS.start, 'circle-stroke-color')).toBe(MAP_COLOR_DEFAULTS.light.markerStroke);
+    expect(paintOf(map, ROUTE_LAYER_IDS.end, 'circle-stroke-color')).toBe(MAP_COLOR_DEFAULTS.light.markerStroke);
+    expect(paintOf(map, ROUTE_LAYER_IDS.position, 'circle-color')).toBe(MAP_COLOR_DEFAULTS.light.position);
+    expect(paintOf(map, ROUTE_LAYER_IDS.position, 'circle-stroke-color')).toBe(MAP_COLOR_DEFAULTS.light.positionStroke);
+  });
+
+  it('has no colour of its own: no colour literal in routeLayers.ts, everything comes from the colours it is given (mapTheme.ts)', () => {
+    const source = readFileSync(fileURLToPath(new URL('../../src/map/routeLayers.ts', import.meta.url)), 'utf8');
+    const code = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+    expect(code.match(/#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?|oklch|oklab|lab|lch|hwb|color|color-mix)\(/g) ?? []).toEqual([]);
+    expect(code).not.toMatch(/'(?:white|black|transparent|red|green|blue|yellow)'/);
+  });
+
+  it('the theme\'s own map colours are plain hex colours the same parser reads, and are not shared between the themes by reference', () => {
+    for (const theme of ['light', 'dark'] as const) {
+      for (const value of Object.values(MAP_COLOR_DEFAULTS[theme])) expect(value).toMatch(/^#[0-9a-f]{6}$/);
+    }
+    expect(MAP_COLOR_DEFAULTS.light).not.toBe(MAP_COLOR_DEFAULTS.dark);
+  });
+
+  it('refreshColors() repaints every layer with the colours it is given now, and adds nothing', () => {
+    const map = new FakeMap();
+    map.finishLoad();
+    let colors = COLORS;
+    const layers = new RouteLayers(map, () => colors);
+    layers.set(buildRouteFeatures(route(10)));
+    const counts = { ...map.counts };
+    colors = { ...MAP_COLOR_DEFAULTS.dark, route: 'rgb(1, 1, 1)', walked: 'rgb(2, 2, 2)', casing: 'rgb(3, 3, 3)', start: 'rgb(4, 4, 4)', end: 'rgb(5, 5, 5)', markerStroke: 'rgb(6, 6, 6)', position: 'rgb(7, 7, 7)', positionStroke: 'rgb(8, 8, 8)' };
+    layers.refreshColors();
+    expect(map.paintProps.get(`${ROUTE_LAYER_IDS.line}.line-color`)).toBe('rgb(1, 1, 1)');
+    expect(map.paintProps.get(`${ROUTE_LAYER_IDS.walked}.line-color`)).toBe('rgb(2, 2, 2)');
+    expect(map.paintProps.get(`${ROUTE_LAYER_IDS.casing}.line-color`)).toBe('rgb(3, 3, 3)');
+    expect(map.paintProps.get(`${ROUTE_LAYER_IDS.start}.circle-color`)).toBe('rgb(4, 4, 4)');
+    expect(map.paintProps.get(`${ROUTE_LAYER_IDS.end}.circle-color`)).toBe('rgb(5, 5, 5)');
+    expect(map.paintProps.get(`${ROUTE_LAYER_IDS.start}.circle-stroke-color`)).toBe('rgb(6, 6, 6)');
+    expect(map.paintProps.get(`${ROUTE_LAYER_IDS.end}.circle-stroke-color`)).toBe('rgb(6, 6, 6)');
+    expect(map.paintProps.get(`${ROUTE_LAYER_IDS.position}.circle-color`)).toBe('rgb(7, 7, 7)');
+    expect(map.paintProps.get(`${ROUTE_LAYER_IDS.position}.circle-stroke-color`)).toBe('rgb(8, 8, 8)');
+    expect(map.counts).toEqual(counts);
+    expect(map.rejected).toEqual([]);
+  });
+
+  it('refreshColors() does nothing before the layers exist (MapLibre would reject the layer) and after destroy()', () => {
+    const map = new FakeMap();
+    map.finishLoad();
+    const layers = new RouteLayers(map, () => COLORS);
+    layers.refreshColors();
+    expect(map.calls.map(([n]) => n)).not.toContain('setPaintProperty');
+    layers.set(buildRouteFeatures(route(10)));
+    layers.destroy();
+    layers.refreshColors();
+    expect(map.calls.map(([n]) => n)).not.toContain('setPaintProperty');
+  });
+});
+
 describe('RouteLayers', () => {
   it('adds the sources and layers once, with a white casing under the route line', () => {
     const map = new FakeMap();
-    const layers = new RouteLayers(map);
+    const layers = new RouteLayers(map, () => COLORS);
     layers.set(buildRouteFeatures(route(10)));
     const ids = map.layers.map((l) => l.id);
     expect(ids.indexOf(ROUTE_LAYER_IDS.casing)).toBeLessThan(ids.indexOf(ROUTE_LAYER_IDS.line));
-    expect(map.layers.find((l) => l.id === ROUTE_LAYER_IDS.casing)?.paint).toMatchObject({ 'line-color': '#ffffff' });
+    expect(map.layers.find((l) => l.id === ROUTE_LAYER_IDS.casing)?.paint).toMatchObject({ 'line-color': MAP_COLOR_DEFAULTS.light.casing });
     for (const id of Object.values(ROUTE_SOURCE_IDS)) expect(map.getSource(id)).toBeDefined();
   });
 
   it('has start and end marker layers, and empty hooks for the walked line and the position', () => {
     const map = new FakeMap();
-    new RouteLayers(map).set(buildRouteFeatures(route(10)));
+    new RouteLayers(map, () => COLORS).set(buildRouteFeatures(route(10)));
     for (const id of [ROUTE_LAYER_IDS.start, ROUTE_LAYER_IDS.end, ROUTE_LAYER_IDS.walked, ROUTE_LAYER_IDS.position]) {
       expect(map.getLayer(id), id).toBeDefined();
     }
@@ -32,14 +104,14 @@ describe('RouteLayers', () => {
 
   it('feeds the route line the MultiLineString, one line per segment', () => {
     const map = new FakeMap();
-    new RouteLayers(map).set(buildRouteFeatures(route(10)));
+    new RouteLayers(map, () => COLORS).set(buildRouteFeatures(route(10)));
     const data = (map.getSource(ROUTE_SOURCE_IDS.line) as { data: { features: Array<{ geometry: { coordinates: unknown[] } }> } }).data;
     expect(data.features[0]?.geometry.coordinates).toHaveLength(2);
   });
 
   it('replacing the route many times leaks no layers, sources or listeners', () => {
     const map = new FakeMap();
-    const layers = new RouteLayers(map);
+    const layers = new RouteLayers(map, () => COLORS);
     layers.set(buildRouteFeatures(route(10)));
     const layerCount = map.layers.length;
     const sourceCount = map.sources.size;
@@ -54,7 +126,7 @@ describe('RouteLayers', () => {
 
   it('the data shown is the latest route', () => {
     const map = new FakeMap();
-    const layers = new RouteLayers(map);
+    const layers = new RouteLayers(map, () => COLORS);
     layers.set(buildRouteFeatures(route(10)));
     layers.set(buildRouteFeatures(route(20)));
     const data = (map.getSource(ROUTE_SOURCE_IDS.line) as { data: { features: Array<{ geometry: { coordinates: number[][][] } }> } }).data;
@@ -63,7 +135,7 @@ describe('RouteLayers', () => {
 
   it('set with no route empties the data but keeps the layers for the next route', () => {
     const map = new FakeMap();
-    const layers = new RouteLayers(map);
+    const layers = new RouteLayers(map, () => COLORS);
     layers.set(buildRouteFeatures(route(10)));
     layers.set(buildRouteFeatures(null));
     expect((map.getSource(ROUTE_SOURCE_IDS.line) as { data: { features: unknown[] } }).data.features).toEqual([]);
@@ -72,7 +144,7 @@ describe('RouteLayers', () => {
 
   it('setPosition moves the position marker, and null hides it', () => {
     const map = new FakeMap();
-    const layers = new RouteLayers(map);
+    const layers = new RouteLayers(map, () => COLORS);
     layers.set(buildRouteFeatures(route(10)));
     layers.setPosition([10.5, 60.5]);
     const src = map.getSource(ROUTE_SOURCE_IDS.position) as { data: { features: Array<{ geometry: { coordinates: number[] } }> } };
@@ -83,7 +155,7 @@ describe('RouteLayers', () => {
 
   it('setPosition and setWalked before the route is drawn do nothing and do not throw (the style may not be loaded)', () => {
     const map = new FakeMap();
-    const layers = new RouteLayers(map);
+    const layers = new RouteLayers(map, () => COLORS);
     expect(() => layers.setPosition([10, 60])).not.toThrow();
     expect(() => layers.setWalked({ type: 'FeatureCollection', features: [] })).not.toThrow();
     expect(map.calls).toEqual([]);
@@ -93,7 +165,7 @@ describe('RouteLayers', () => {
 
   it('while the map has no style (the graphics context is lost) the hooks do nothing and do not throw, and work again when the sources are back', () => {
     const map = new FakeMap();
-    const layers = new RouteLayers(map);
+    const layers = new RouteLayers(map, () => COLORS);
     layers.set(buildRouteFeatures(route(10)));
     const saved = new Map(map.sources);
     map.sources.clear();
@@ -107,7 +179,7 @@ describe('RouteLayers', () => {
     const map = new FakeMap();
     map.addSource('basemap', { type: 'raster' });
     map.addLayer({ id: 'basemap', type: 'raster', source: 'basemap' });
-    const layers = new RouteLayers(map);
+    const layers = new RouteLayers(map, () => COLORS);
     layers.set(buildRouteFeatures(route(10)));
     layers.destroy();
     expect(map.layers.map((l) => l.id)).toEqual(['basemap']);

@@ -4,7 +4,7 @@ import { FakeFrames, FakeVisibility } from '../helpers/fakeFrames.js';
 import { RouteViewer } from '../../src/route/routeViewer.js';
 import { encodeTerrarium } from '../helpers/encodeTerrarium.js';
 import type { TileId, TileImage } from '../../src/core/terrain.js';
-import type { RouteViewerState, ViewerDeps } from '../../src/map/viewer.js';
+import type { MountOptions, RouteViewerState, ViewerDeps } from '../../src/map/viewer.js';
 import type { Coord, RouteDocument } from '../../src/core/route.js';
 import type { FlyoverProgress } from '../../src/flyover/types.js';
 
@@ -31,7 +31,6 @@ function setup(options: ConstructorParameters<typeof RouteViewer>[1] = {}, extra
   const deps: ViewerDeps = {
     hasWebGl: () => true,
     createMap: () => map,
-    createNavigationControl: () => ({}),
     mountUi: () => () => {},
     frames: { raf: frames.raf, cancelRaf: frames.cancel, now: frames.nowFn },
     visibility,
@@ -57,7 +56,7 @@ describe('RouteViewer: the flyover on the viewer', () => {
     expect(f).not.toHaveProperty('altitude');
     expect(viewer.getFlyover()?.progress_m).toBe(0);
     expect(viewer.getFlyover()?.preset).toBe('foot');
-    const none = new RouteViewer({} as HTMLElement, { route: WITH_ELE }, { hasWebGl: () => false, createMap: () => new FakeMap(), createNavigationControl: () => ({}), mountUi: () => () => {} });
+    const none = new RouteViewer({} as HTMLElement, { route: WITH_ELE }, { hasWebGl: () => false, createMap: () => new FakeMap(), mountUi: () => () => {} });
     expect(none.getState().flyover).toBeUndefined();
     expect(() => {
       none.play();
@@ -318,7 +317,7 @@ describe('RouteViewer: the profile loads terrain tiles only when someone needs i
 
   it('not without WebGL: no map, nothing to fetch for', async () => {
     const fetchTerrainTile = tile();
-    const none = new RouteViewer({} as HTMLElement, { route: NO_ELE }, { hasWebGl: () => false, createMap: () => new FakeMap(), createNavigationControl: () => ({}), mountUi: () => () => {}, fetchTerrainTile });
+    const none = new RouteViewer({} as HTMLElement, { route: NO_ELE }, { hasWebGl: () => false, createMap: () => new FakeMap(), mountUi: () => () => {}, fetchTerrainTile });
     expect(none.getProfile().status).toBe('none');
     none.on('profile', () => {});
     await new Promise((r) => setTimeout(r, 20));
@@ -393,6 +392,60 @@ describe('RouteViewer: «Vis hele ruta» during a flight', () => {
     viewer.stop();
     expect(viewer.getFlyover()?.pausedByUser).toBe(false);
     expect(viewer.getFlyover()?.progress_m).toBe(0);
+  });
+});
+
+describe('RouteViewer: the rail\'s zoom and compass during a flight (the user\'s own moves)', () => {
+  /** The camera the viewer hands the interface, taken from the `mountUi` it was made with. */
+  function withCamera(route: RouteDocument = WITH_ELE) {
+    let camera: MountOptions['camera'] | undefined;
+    const mountUi: ViewerDeps['mountUi'] = (_viewer, _element, _strings, options) => {
+      camera = options.camera;
+      return () => {};
+    };
+    const s = setup({ route }, { mountUi });
+    s.map.finishLoad();
+    return { ...s, camera: camera as MountOptions['camera'] };
+  }
+  const press = { type: 'click' };
+
+  it.each(['zoomIn', 'zoomOut', 'resetNorth'] as const)('%s pauses a flyover as the user\'s pause («Fortsett»), and the flyover does not pull the camera back', (name) => {
+    const { viewer, frames, map, camera } = withCamera();
+    viewer.play();
+    frames.run(1000);
+    expect(viewer.getFlyover()?.playing).toBe(true);
+    camera[name](press);
+    expect(viewer.getFlyover()?.playing).toBe(false);
+    expect(viewer.getFlyover()?.pausedByUser).toBe(true);
+    expect(viewer.getState().flyover?.pausedByUser).toBe(true);
+    expect(frames.pendingCount).toBe(0);
+    const jumps = map.calls.filter(([n]) => n === 'jumpTo').length;
+    frames.run(1000);
+    expect(map.calls.filter(([n]) => n === 'jumpTo').length).toBe(jumps);
+    // «Fortsett» picks it up at the same metre.
+    const at = viewer.getFlyover()?.progress_m ?? 0;
+    viewer.resume();
+    expect(viewer.getFlyover()?.playing).toBe(true);
+    expect(viewer.getFlyover()?.progress_m).toBe(at);
+  });
+
+  it('the compass follows the bearing the flyover itself turns the camera to', () => {
+    // A route that runs east, so the camera does not look north.
+    const east = doc([Array.from({ length: 301 }, (_, i): Coord => [10 + (i * 10) / (METRES_PER_DEG * Math.cos((60 * Math.PI) / 180)), 60, 200])]);
+    const { viewer, frames, map, camera } = withCamera(east);
+    const heard: number[] = [];
+    camera.onBearing((b) => heard.push(b));
+    viewer.play();
+    frames.run(2000);
+    expect(heard.length).toBeGreaterThan(0);
+    expect(heard.at(-1)).toBe(map.bearing);
+  });
+
+  it('a zoom while the flyover is not running starts nothing', () => {
+    const { viewer, frames, camera } = withCamera();
+    camera.zoomIn(press);
+    expect(viewer.getFlyover()?.playing).toBe(false);
+    expect(frames.pendingCount).toBe(0);
   });
 });
 

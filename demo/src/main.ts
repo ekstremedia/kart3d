@@ -1,39 +1,49 @@
 // The kart3d demo. It shows what a host does: give MapLibre its worker URL (Vite dev needs it),
-// load kart3d/route with a dynamic import(), make a viewer, and hand it routes.
+// load kart3d/route with a dynamic import(), make a viewer in a box of the page (below an app bar, not the whole window), hand
+// it routes, and give it the page's theme. The page's own chrome (demo.css) follows the same choice.
 import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import 'kart3d/style.css';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
+import { watchDrops } from './dropFiles';
+import { createErrorReporter } from './errors';
 import { EXAMPLE_ROUTE_URL } from './example';
 import { startHud } from './hud';
+import { setupRouteDialog } from './routeDialog';
+import { parseQuery, readTheme } from './settings';
+import { browserStorage, startThemeSwitch } from './themeSwitch';
 
 // Under Vite's dev dependency pre-bundling MapLibre cannot find its own worker. See docs/architecture.md, "Hosting".
 maplibregl.setWorkerUrl(workerUrl);
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 
+// The options of the address: ?controls=0 hides the built-in controls (credits and messages stay), for checking the headless
+// mode; ?hud=1 shows rolling frame times (for reading the numbers off a phone, docs/performance.md); ?theme=light|dark|auto
+// forces a theme for this visit (for checks and screenshots; it is not remembered).
+const query = parseQuery(location.search);
+const storage = browserStorage();
+// The page's chrome gets its theme at once; the viewer gets the same one when it is made, and each later choice.
+const themeSwitch = startThemeSwitch({ button: $('demo-theme'), word: $('demo-theme-word'), root: document.documentElement, storage }, readTheme(storage, query));
+if (query.hud) startHud(document.querySelector('.demo-bar') as Element);
+
 async function main(): Promise<void> {
   const { createRouteViewer, parseGpxInWorker, MAX_GPX_SIZE, GpxError, RouteError } = await import('kart3d/route');
-  // ?controls=0 hides the built-in toolbar (credits and messages stay), for checking the headless mode.
-  const query = new URLSearchParams(location.search);
-  const controls = query.get('controls') !== '0';
-  // ?hud=1 shows rolling frame times (for reading the numbers off a phone). See docs/performance.md.
-  if (query.get('hud') === '1') startHud();
-  const viewer = createRouteViewer($('map'), { basemap: 'topo', mode: '3d', controls });
+  const viewer = createRouteViewer($('map'), { basemap: 'topo', mode: '3d', controls: query.controls, theme: themeSwitch.choice });
+  themeSwitch.onChange((choice) => viewer.setTheme(choice));
   // For the browser checks in demo/scripts/verify.mjs.
   // (`createRouteViewer` too, so the checks can open and close viewers on their own elements.)
   (window as unknown as { kart3dDemo: unknown }).kart3dDemo = { viewer, createRouteViewer };
 
-  const errorBox = $('demo-error');
-  const showError = (heading: string, detail: string): void => {
-    $('demo-error-heading').textContent = heading;
-    $('demo-error-detail').textContent = detail;
-    errorBox.hidden = false;
-  };
-  const clearError = (): void => {
-    errorBox.hidden = true;
-  };
-  $('demo-error-close').addEventListener('click', clearError);
+  // An error is shown where the visitor is looking: in the dialog while it is open, in the page's box otherwise.
+  const dialogElement = $<HTMLDialogElement>('demo-dialog');
+  const errors = createErrorReporter(
+    { box: $('demo-error'), heading: $('demo-error-heading'), detail: $('demo-error-detail') },
+    { box: $('demo-dialog-error'), heading: $('demo-dialog-error-heading'), detail: $('demo-dialog-error-detail') },
+    () => dialogElement.open,
+  );
+  $('demo-error-close').addEventListener('click', errors.clear);
+  const routeDialog = setupRouteDialog({ dialog: dialogElement, opener: $('demo-open'), closeButton: $('demo-dialog-close'), onToggle: errors.refresh });
 
   /**
    * One route at a time, in the order asked for: a file dropped while the example is still loading
@@ -57,19 +67,21 @@ async function main(): Promise<void> {
   };
   // A new choice applies to the route on show, as if it had been loaded with it.
   let loaded: Route = null;
+  // A route on show closes the dialog: the visitor came to see it.
   const show = (route: NonNullable<Route>): void => {
     loaded = route;
     viewer.setRoute(withActivity(route));
+    routeDialog.close();
   };
   activitySelect.addEventListener('change', () => {
     if (loaded) viewer.setRoute(withActivity(loaded));
   });
 
   async function readFile(file: File): Promise<void> {
-    clearError();
+    errors.clear();
     // Check the size BEFORE reading the file into memory.
     if (file.size > MAX_GPX_SIZE) {
-      showError('Kunne ikke vise filen', `${file.name} er ${(file.size / 1048576).toFixed(1)} MB. Grensen er ${MAX_GPX_SIZE / 1048576} MB.`);
+      errors.show('Kunne ikke vise filen', `${file.name} er ${(file.size / 1048576).toFixed(1)} MB. Grensen er ${MAX_GPX_SIZE / 1048576} MB.`);
       return;
     }
     try {
@@ -77,21 +89,21 @@ async function main(): Promise<void> {
       show(await parseGpxInWorker(text));
     } catch (error) {
       if (error instanceof GpxError || error instanceof RouteError) {
-        showError('Kunne ikke vise filen', error.message); // the core's messages are English; the heading is ours
+        errors.show('Kunne ikke vise filen', error.message); // the core's messages are English; the heading is ours
       } else {
-        showError('Noe gikk galt', error instanceof Error ? error.message : String(error));
+        errors.show('Noe gikk galt', error instanceof Error ? error.message : String(error));
       }
     }
   }
 
   async function loadExample(): Promise<void> {
-    clearError();
+    errors.clear();
     try {
       const response = await fetch(EXAMPLE_ROUTE_URL);
       if (!response.ok) throw new Error(`HTTP ${response.status} ${response.statusText}`.trim());
       show(await parseGpxInWorker(await response.text()));
     } catch (error) {
-      showError('Kunne ikke laste eksempelruta', error instanceof Error ? error.message : String(error));
+      errors.show('Kunne ikke laste eksempelruta', error instanceof Error ? error.message : String(error));
     }
   }
 
@@ -104,32 +116,13 @@ async function main(): Promise<void> {
   });
   $('example').addEventListener('click', () => void enqueue(loadExample));
 
-  // Drag and drop on the whole page.
-  const overlay = $('demo-drop');
-  let depth = 0;
-  const hasFiles = (e: DragEvent): boolean => Array.from(e.dataTransfer?.types ?? []).includes('Files');
-  window.addEventListener('dragenter', (e) => {
-    if (!hasFiles(e)) return;
-    e.preventDefault();
-    depth++;
-    overlay.hidden = false;
-  });
-  window.addEventListener('dragover', (e) => {
-    if (hasFiles(e)) e.preventDefault();
-  });
-  window.addEventListener('dragleave', () => {
-    depth = Math.max(0, depth - 1);
-    if (depth === 0) overlay.hidden = true;
-  });
-  window.addEventListener('drop', (e) => {
-    e.preventDefault();
-    depth = 0;
-    overlay.hidden = true;
-    const file = e.dataTransfer?.files[0];
-    if (file) void openFile(file);
-  });
+  // Drag and drop on the whole page, with the dialog closed (as before) or open.
+  watchDrops({ overlay: $('demo-drop'), dialogIsOpen: () => dialogElement.open, onFile: (file) => void openFile(file) });
 
   await enqueue(loadExample);
+  // The dialog opens by itself only when there is nothing to show: the example did not load, and no file was dropped meanwhile.
+  await queue;
+  if (viewer.getRoute() === null) routeDialog.open();
 }
 
 void main();

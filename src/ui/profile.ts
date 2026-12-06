@@ -1,21 +1,32 @@
 /**
- * The elevation profile under the map, on a canvas: the timeline of the flyover. A marker follows
- * the playhead; a tap or a drag on it moves the camera to that place (pointer events, so it works
- * with a finger; `touch-action: none` keeps the page from scrolling instead). It is also a
- * keyboard slider (`role="slider"`, arrow keys, Home and End).
+ * The elevation profile in the dock, on a canvas: the timeline of the flyover. A marker on the curve follows the playhead; a
+ * press or a drag moves the camera to that place (pointer events, so it works with a finger; `touch-action: none` keeps the page
+ * from scrolling instead). While scrubbing, and on hover with a fine pointer, a small readout says the distance and the height at
+ * that place. It is also a keyboard slider (`role="slider"`, arrow keys, Page Up and Page Down, Home and End).
  *
- * While the user drags, the flyover is paused; if it was playing it plays on from where the finger
- * was lifted. A profile that cannot be made (the terrain tiles were not reachable) shows one small
- * note and nothing else: flying does not depend on it.
+ * There is always exactly one slider for the playhead while a route is shown, and it is this element. It has two faces: the
+ * graph, and, where there is no graph (the visitor hid it with the button in the dock, its heights are on their way, or they
+ * could not be had), a slim scrub bar with a thumb. Pointer, keyboard and value text are the same in both. A route has a length
+ * without heights, so seeking never depends on the profile.
  *
- * The geometry is in `profileLayout.ts` and the data in `core/profile.ts`; this file only draws
- * and wires events.
+ * While the user drags, the flyover is paused; if it was playing it plays on from where the finger was lifted.
+ *
+ * The geometry is in `profileLayout.ts`, the drawing in `profileDraw.ts`, the bar in `scrubBar.ts` and the data in
+ * `core/profile.ts`; this file wires events, state and the DOM.
  */
 
+import { profileHeightAt } from '../core/profile.js';
 import type { FlyoverProgress, FlyoverState } from '../flyover/types.js';
+import type { Theme } from '../map/mapTheme.js';
 import type { ProfileInfo } from '../terrain/profileLoader.js';
-import { distanceAtX, formatKm, keyboardDelta, layoutProfile } from './profileLayout.js';
-import type { ProfileLayout } from './profileLayout.js';
+import { iconButton, setLabel } from './buttons.js';
+import { el } from './dom.js';
+import { drawProfile, labelRoom, readProfileColors } from './profileDraw.js';
+import type { ProfileColors } from './profileDraw.js';
+import { distanceAtX, keyboardDelta, layoutProfile, profileHeight, readoutText, valueText } from './profileLayout.js';
+import type { ProfileLayout, Span } from './profileLayout.js';
+import { createReadout } from './profileReadout.js';
+import { SCRUB_PAD_PX, createScrubBar } from './scrubBar.js';
 import type { Strings } from './strings.js';
 
 /** The part of a route viewer the profile uses. */
@@ -34,62 +45,71 @@ export function hasProfile(viewer: object): viewer is ProfileHost {
   return typeof v.getProfile === 'function' && typeof v.seek === 'function' && typeof v.getFlyover === 'function';
 }
 
-const PAD = { left: 38, right: 10, top: 8, bottom: 18 };
-const HEIGHT_PX = 84;
-/** The top strip where the «m» unit is drawn (11 px text at y 0): height labels stay below it. */
-const UNIT_BAND = 12;
-/** The profile is not drawn narrower than this (px): there is nothing to read in less. */
+/** The room (px) round the plot. `left` is the least: it grows to fit the height labels (a four-digit height is wider), up to `MAX_PAD_LEFT` and this share of the width. */
+const PAD = { left: 44, right: 10, top: 8, bottom: 18 };
+const MAX_PAD_LEFT = 96;
+const MAX_PAD_LEFT_SHARE = 0.4;
+/** The profile is not drawn narrower than this (px): there is nothing to read in less. The scrub bar stands in. */
 const MIN_WIDTH_PX = 40;
 /** The profile canvas is drawn at the screen's pixel ratio, at most this. */
 const MAX_DEVICE_PIXEL_RATIO = 3;
 
-/**
- * The colours the canvas uses when the host has not set the matching CSS variable. A canvas cannot
- * use `var(--x, fallback)`, so they are written here, and they are the same values as the
- * fallbacks in `kart3d.css` (a test compares the two files).
- */
-export const THEME_FALLBACKS = {
-  accent: '#1d4ed8',
-  fg: '#1b1f23',
-  muted: '#4b5563',
-  border: 'rgba(0, 0, 0, 0.18)',
-} as const;
-
-/** A theme colour from the element's CSS variables, or the fallback. */
-function themeColor(element: Element, name: string, fallback: string): string {
-  const value = getComputedStyle(element).getPropertyValue(name).trim();
-  return value || fallback;
+/** What the profile needs to follow the theme: which one is on screen, and when to read its colours again. */
+export interface ProfileTheme {
+  theme(): Theme;
+  /** Calls the listener when the theme changes or is set again with the same value. Returns the unsubscribe function. */
+  onThemeRefresh(listener: () => void): () => void;
 }
 
-export function mountProfile(viewer: ProfileHost, parent: HTMLElement, strings: Strings): () => void {
-  const root = document.createElement('div');
-  root.className = 'kart3d-profile';
+export interface ProfileMountOptions {
+  /** Whether the graph starts shown (the visitor can change it with the toggle). */
+  shown: boolean;
+}
+
+export interface ProfileControl {
+  /** The dock's button that shows and hides the graph: `aria-expanded`, named for what a press does. Hidden while there is no route. */
+  toggle: HTMLButtonElement;
+  dispose(): void;
+}
+
+/** Pointers that hover without pressing: a mouse and a pen. A finger has no hover. */
+const isFinePointer = (event: PointerEvent): boolean => event.pointerType === 'mouse' || event.pointerType === 'pen';
+
+export function mountProfile(viewer: ProfileHost, parent: HTMLElement, strings: Strings, themeHost: ProfileTheme, options: ProfileMountOptions): ProfileControl {
+  const root = el('div', 'kart3d-profile');
   root.tabIndex = 0;
   root.setAttribute('role', 'slider');
-  root.setAttribute('aria-label', strings.profileLabel);
   root.setAttribute('aria-valuemin', '0');
   root.setAttribute('aria-orientation', 'horizontal');
-  const canvas = document.createElement('canvas');
-  canvas.className = 'kart3d-profile-canvas';
+  const canvas = el('canvas', 'kart3d-profile-canvas');
   canvas.style.touchAction = 'none';
-  const note = document.createElement('div');
-  note.className = 'kart3d-profile-note';
+  const bar = createScrubBar();
+  const note = el('div', 'kart3d-profile-note');
   note.setAttribute('role', 'status');
-  root.append(canvas, note);
+  const readout = createReadout();
+  root.append(canvas, bar.element, note, readout.element);
   parent.append(root);
 
+  const toggle = iconButton('kart3d-profile-toggle', '', 'profile');
+
   let info: ProfileInfo = viewer.getProfile();
+  let shown = options.shown;
   let layout: ProfileLayout | null = null;
   let progress_m = viewer.getFlyover()?.progress_m ?? 0;
+  /** The route's length: the profile's, or the flyover's where the profile has no data. Changes with the route, which always sends a `profile` event. */
+  let length_m = 0;
   let width = 0;
   let scrubbing: { pointerId: number; wasPlaying: boolean } | null = null;
+  /** The distance under a hovering pointer, drawn on the graph, or null. */
+  let hover_m: number | null = null;
   const cleanups: Array<() => void> = [];
 
-  // What only changes with the data or the size is made once per change, not once per progress event: the layout, the
-  // canvas size (setting it clears the canvas) and the theme (each read is a getComputedStyle). `dirty` says to redo them.
+  // What only changes with the data, the size or the theme is made once per change, not once per progress event: the layout, the
+  // canvas size (setting it clears the canvas) and the colours (each read is a getComputedStyle). `dirty` says to redo them.
   let dirty = true;
   let dpr = 1;
-  let theme: { accent: string; fg: string; muted: string; grid: string; font: string } | null = null;
+  let canvasHeight = profileHeight(0);
+  let colors: ProfileColors | null = null;
   const attributes = new Map<string, string>();
   const setAttr = (name: string, value: string): void => {
     if (attributes.get(name) === value) return;
@@ -97,41 +117,58 @@ export function mountProfile(viewer: ProfileHost, parent: HTMLElement, strings: 
     root.setAttribute(name, value);
   };
 
-  const valueText = (): string => {
-    const length = info.data?.length_m ?? 0;
-    return `${formatKm(progress_m)} ${strings.unitKm} / ${formatKm(length)} ${strings.unitKm}`;
+  const refreshLength = (): void => {
+    length_m = info.data?.length_m ?? viewer.getFlyover()?.length_m ?? 0;
+  };
+
+  /** Where a pixel position (from the profile's left edge) means a place on the route, in the face that is showing. */
+  const currentSpan = (): Span | null => {
+    if (length_m <= 0) return null;
+    if (layout && !canvas.hidden) return layout;
+    return { plot: { left: SCRUB_PAD_PX, width: Math.max(1, width - 2 * SCRUB_PAD_PX) }, length_m };
+  };
+
+  const syncToggle = (): void => {
+    setLabel(toggle, shown ? strings.profileHide : strings.profileShow);
+    toggle.setAttribute('aria-expanded', String(shown));
   };
 
   const draw = (): void => {
     const data = info.data;
-    root.hidden = info.status === 'none';
-    note.hidden = info.status === 'ready' || info.status === 'none';
-    note.textContent = info.status === 'loading' ? strings.profileLoading : info.status === 'unavailable' ? strings.profileUnavailable : '';
-    canvas.hidden = !data;
-    setAttr('aria-valuemax', String(Math.round(data?.length_m ?? 0)));
+    const none = info.status === 'none';
+    root.hidden = none;
+    toggle.hidden = none;
+    // Not measured yet (it was hidden, so it had no width): measure now, so the canvas has its size in this very call.
+    if (!root.hidden && width === 0) {
+      width = Math.round(root.getBoundingClientRect().width || 0);
+      dirty = true;
+    }
+    const graph = shown && !!data && width >= MIN_WIDTH_PX;
+    if (canvas.hidden === graph) dirty = true; // the face changed: the canvas is made again when it comes back
+    canvas.hidden = !graph;
+    bar.element.hidden = graph || none;
+    const waiting = shown && (info.status === 'loading' || info.status === 'unavailable');
+    note.hidden = !waiting;
+    note.textContent = !waiting ? '' : info.status === 'loading' ? strings.profileLoading : strings.profileUnavailable;
+    // While the heights are on their way the graph is not there yet, but its place is kept (its whole height, not just the
+    // note's line and the bar): the dock is as tall as it will be, so the part of the map it covers is the same when the opening
+    // view is fitted, and the route does not end up under the profile when it arrives. With no profile to come (`unavailable`,
+    // `none`) or with it hidden nothing is reserved.
+    canvasHeight = profileHeight(width);
+    const reserved = shown && info.status === 'loading' ? `${canvasHeight}px` : '';
+    if (root.style.minHeight !== reserved) root.style.minHeight = reserved;
+
+    const height_m = profileHeightAt(data, progress_m);
+    setAttr('aria-label', graph ? strings.profileLabel : strings.scrubLabel);
+    setAttr('aria-valuemax', String(Math.round(length_m)));
     setAttr('aria-valuenow', String(Math.round(progress_m)));
-    setAttr('aria-valuetext', valueText());
-    setAttr('aria-disabled', String(!data));
-    if (!data || width < MIN_WIDTH_PX) {
+    setAttr('aria-valuetext', valueText(strings, progress_m, length_m, height_m));
+    setAttr('aria-disabled', String(length_m <= 0));
+    bar.update(length_m > 0 ? progress_m / length_m : 0);
+    if (!graph || !data) {
       layout = null;
       dirty = true;
       return;
-    }
-    if (dirty || !layout) {
-      dirty = false;
-      dpr = Math.max(1, Math.min(MAX_DEVICE_PIXEL_RATIO, globalThis.devicePixelRatio || 1));
-      canvas.width = Math.round(width * dpr);
-      canvas.height = Math.round(HEIGHT_PX * dpr);
-      canvas.style.width = `${width}px`;
-      canvas.style.height = `${HEIGHT_PX}px`;
-      layout = layoutProfile(data, { width, height: HEIGHT_PX, padLeft: PAD.left, padRight: PAD.right, padTop: PAD.top, padBottom: PAD.bottom, unitBand: UNIT_BAND });
-      theme = {
-        accent: themeColor(root, '--kart3d-accent', THEME_FALLBACKS.accent),
-        fg: themeColor(root, '--kart3d-fg', THEME_FALLBACKS.fg),
-        muted: themeColor(root, '--kart3d-muted', THEME_FALLBACKS.muted),
-        grid: themeColor(root, '--kart3d-border', THEME_FALLBACKS.border),
-        font: `11px ${themeColor(root, '--kart3d-font', 'system-ui, sans-serif')}`,
-      };
     }
     let ctx: CanvasRenderingContext2D | null = null;
     try {
@@ -139,59 +176,28 @@ export function mountProfile(viewer: ProfileHost, parent: HTMLElement, strings: 
     } catch {
       ctx = null;
     }
-    if (!ctx || !layout || !theme) return;
-    const { accent, fg, muted, grid } = theme;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, width, HEIGHT_PX);
-    ctx.font = theme.font;
-    ctx.lineWidth = 1;
-    // Grid and labels.
-    ctx.fillStyle = muted;
-    ctx.strokeStyle = grid;
-    ctx.textAlign = 'right';
-    ctx.textBaseline = 'middle';
-    for (const t of layout.yTicks) {
-      ctx.beginPath();
-      ctx.moveTo(layout.plot.left, t.y);
-      ctx.lineTo(layout.plot.left + layout.plot.width, t.y);
-      ctx.stroke();
-      ctx.fillText(t.label, layout.plot.left - 4, t.y);
-    }
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'top';
-    for (const t of layout.xTicks) ctx.fillText(t.label, t.x, layout.plot.top + layout.plot.height + 3);
-    // The units, in the corner left of the axes: «m» above the height labels, «km» under them.
-    ctx.textAlign = 'right';
-    ctx.textBaseline = 'top';
-    ctx.fillText(strings.unitKm, PAD.left - 10, layout.plot.top + layout.plot.height + 3);
-    ctx.fillText(strings.unitM, PAD.left - 4, 0); // the band the height ticks keep clear of (UNIT_BAND)
-    // The profile: one line per stretch, with a break at every gap.
-    ctx.strokeStyle = fg;
-    ctx.lineWidth = 1.5;
-    ctx.lineJoin = 'round';
-    for (const path of layout.paths) {
-      if (path.length === 1) {
-        const [px, py] = path[0] as [number, number];
-        ctx.fillStyle = fg;
-        ctx.fillRect(px - 1, py - 1, 2, 2);
-        continue;
+    if (dirty || !layout) {
+      dirty = false;
+      dpr = Math.max(1, Math.min(MAX_DEVICE_PIXEL_RATIO, globalThis.devicePixelRatio || 1));
+      canvas.width = Math.round(width * dpr);
+      canvas.height = Math.round(canvasHeight * dpr);
+      canvas.style.width = `${width}px`;
+      canvas.style.height = `${canvasHeight}px`;
+      colors = readProfileColors(root, themeHost.theme());
+      const box = { width, height: canvasHeight, padLeft: PAD.left, padRight: PAD.right, padTop: PAD.top, padBottom: PAD.bottom, decimalSeparator: strings.decimalSeparator };
+      layout = layoutProfile(data, box);
+      // The height labels are measured in the host's font: where they are wider than the room at the left, the plot starts further in.
+      if (ctx) {
+        const room = labelRoom(ctx, layout.yTicks.map((t) => `${t.label} ${strings.unitM}`), colors.font);
+        const padLeft = Math.max(PAD.left, Math.min(room, MAX_PAD_LEFT, Math.floor(width * MAX_PAD_LEFT_SHARE)));
+        if (padLeft !== PAD.left) layout = layoutProfile(data, { ...box, padLeft });
       }
-      ctx.beginPath();
-      path.forEach(([px, py], i) => (i === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py)));
-      ctx.stroke();
     }
-    // The marker at the playhead.
-    const mx = layout.x(progress_m);
-    ctx.strokeStyle = accent;
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(mx, layout.plot.top);
-    ctx.lineTo(mx, layout.plot.top + layout.plot.height);
-    ctx.stroke();
-    ctx.fillStyle = accent;
-    ctx.beginPath();
-    ctx.arc(mx, layout.plot.top + layout.plot.height, 4, 0, Math.PI * 2);
-    ctx.fill();
+    if (!ctx || !layout || !colors) return;
+    const plot = layout;
+    const markAt = (metres: number, h: number | null) => ({ x: plot.x(metres), y: h === null ? null : plot.y(h) });
+    const hover = hover_m === null ? null : markAt(hover_m, profileHeightAt(data, hover_m));
+    drawProfile(ctx, { layout: plot, width, height: canvasHeight, dpr, marker: markAt(progress_m, height_m), hover }, colors, strings);
   };
 
   const measure = (): void => {
@@ -203,9 +209,34 @@ export function mountProfile(viewer: ProfileHost, parent: HTMLElement, strings: 
     }
   };
 
+  /** Hides the readout and the hairline under the pointer. */
+  const hideReadout = (): void => {
+    readout.hide();
+    if (hover_m !== null) {
+      hover_m = null;
+      draw();
+    }
+  };
+
+  const setShown = (next: boolean): void => {
+    if (next === shown) return;
+    shown = next;
+    dirty = true;
+    hideReadout();
+    syncToggle();
+    draw();
+  };
+  const onToggle = (): void => setShown(!shown);
+  toggle.addEventListener('click', onToggle);
+  cleanups.push(() => toggle.removeEventListener('click', onToggle));
+
   const offProfile = viewer.on('profile', (next) => {
     info = next;
     dirty = true;
+    refreshLength();
+    // A new route or none: a place the pointer pointed at on the old one means nothing on this.
+    readout.hide();
+    hover_m = null;
     draw();
   });
   const offProgress = viewer.on('progress', (p) => {
@@ -213,16 +244,37 @@ export function mountProfile(viewer: ProfileHost, parent: HTMLElement, strings: 
     // Only the marker and the slider value change: redraw.
     draw();
   });
-  cleanups.push(offProfile, offProgress);
+  // A theme change: the colours are read again (the variables may have changed with it), and the canvas is drawn from scratch.
+  const offTheme = themeHost.onThemeRefresh(() => {
+    dirty = true;
+    draw();
+  });
+  cleanups.push(offProfile, offProgress, offTheme);
 
-  // Pointer: tap or drag moves the camera to that place.
+  // Pointer: a press or a drag moves the camera to that place; a fine pointer over it only shows the readout.
+  const distanceOf = (event: PointerEvent): { x: number; metres: number } | null => {
+    const span = currentSpan();
+    if (!span) return null;
+    const x = event.clientX - root.getBoundingClientRect().left;
+    return { x, metres: distanceAtX(span, x) };
+  };
+  const showReadout = (x: number, metres: number): void => readout.show(x, readoutText(strings, metres, profileHeightAt(info.data, metres)));
+  const hoverAt = (event: PointerEvent): void => {
+    const at = distanceOf(event);
+    if (!at) return;
+    hover_m = at.metres;
+    showReadout(at.x, at.metres);
+    draw();
+  };
   const seekTo = (event: PointerEvent): void => {
-    if (!layout) return;
-    const rect = canvas.getBoundingClientRect();
-    viewer.seek(distanceAtX(layout, event.clientX - rect.left));
+    const at = distanceOf(event);
+    if (!at) return;
+    viewer.seek(at.metres);
+    showReadout(at.x, at.metres);
   };
   const onDown = (event: PointerEvent): void => {
-    if (!layout || (event.pointerType === 'mouse' && event.button !== 0)) return;
+    // A second finger while one is dragging: the first keeps the drag (its lift is what plays on).
+    if (scrubbing || !currentSpan() || (event.pointerType === 'mouse' && event.button !== 0)) return;
     event.preventDefault();
     root.focus({ preventScroll: true });
     const wasPlaying = !!viewer.getFlyover()?.playing;
@@ -233,10 +285,19 @@ export function mountProfile(viewer: ProfileHost, parent: HTMLElement, strings: 
     } catch {
       // A synthetic event has no pointer to capture: dragging still works while the pointer stays over the profile.
     }
+    hover_m = null; // the playhead is under the pointer now
     seekTo(event);
   };
+  const isInside = (event: PointerEvent): boolean => {
+    const box = root.getBoundingClientRect();
+    return event.clientX >= box.left && event.clientX <= box.right && event.clientY >= box.top && event.clientY <= box.bottom;
+  };
   const onMove = (event: PointerEvent): void => {
-    if (scrubbing && event.pointerId === scrubbing.pointerId) seekTo(event);
+    if (scrubbing) {
+      if (event.pointerId === scrubbing.pointerId) seekTo(event);
+    } else if (isFinePointer(event)) {
+      hoverAt(event);
+    }
   };
   const onUp = (event: PointerEvent): void => {
     if (!scrubbing || event.pointerId !== scrubbing.pointerId) return;
@@ -248,29 +309,55 @@ export function mountProfile(viewer: ProfileHost, parent: HTMLElement, strings: 
       // Not captured.
     }
     if (wasPlaying) viewer.play();
+    // A finger lifts and is gone; a mouse that is still over the profile goes on hovering (one lifted outside it is not hovering).
+    if (event.type === 'pointerup' && isFinePointer(event) && isInside(event)) hoverAt(event);
+    else hideReadout();
+  };
+  const onLeave = (): void => {
+    if (!scrubbing) hideReadout();
   };
   root.addEventListener('pointerdown', onDown);
   root.addEventListener('pointermove', onMove);
   root.addEventListener('pointerup', onUp);
   root.addEventListener('pointercancel', onUp);
+  root.addEventListener('pointerleave', onLeave);
   cleanups.push(
     () => root.removeEventListener('pointerdown', onDown),
     () => root.removeEventListener('pointermove', onMove),
     () => root.removeEventListener('pointerup', onUp),
     () => root.removeEventListener('pointercancel', onUp),
+    () => root.removeEventListener('pointerleave', onLeave),
   );
 
   // Keyboard: arrows, page keys, Home and End.
   const onKey = (event: KeyboardEvent): void => {
-    const length = info.data?.length_m ?? 0;
-    const delta = length > 0 ? keyboardDelta(event.key, event.shiftKey, length) : null;
+    const delta = length_m > 0 ? keyboardDelta(event.key, event.shiftKey, length_m) : null;
     if (delta === null) return;
     event.preventDefault();
-    const target = delta === Infinity ? length : delta === -Infinity ? 0 : progress_m + delta;
-    viewer.seek(Math.min(length, Math.max(0, target)));
+    const target = delta === Infinity ? length_m : delta === -Infinity ? 0 : progress_m + delta;
+    viewer.seek(Math.min(length_m, Math.max(0, target)));
   };
   root.addEventListener('keydown', onKey);
   cleanups.push(() => root.removeEventListener('keydown', onKey));
+
+  // The pixel ratio changes when the window moves to another screen or the page is zoomed: the canvas is made again at the new one.
+  // A media query for the ratio holds only until the ratio changes, so it is set up again after each change.
+  if (typeof globalThis.matchMedia === 'function') {
+    let stop = (): void => {};
+    const watchRatio = (): void => {
+      const query = globalThis.matchMedia(`(resolution: ${globalThis.devicePixelRatio || 1}dppx)`);
+      const onChange = (): void => {
+        stop();
+        dirty = true;
+        draw();
+        watchRatio();
+      };
+      query.addEventListener('change', onChange);
+      stop = () => query.removeEventListener('change', onChange);
+    };
+    watchRatio();
+    cleanups.push(() => stop());
+  }
 
   // Size: follows the element.
   if (typeof ResizeObserver !== 'undefined') {
@@ -282,11 +369,17 @@ export function mountProfile(viewer: ProfileHost, parent: HTMLElement, strings: 
     window.addEventListener('resize', onResize);
     cleanups.push(() => window.removeEventListener('resize', onResize));
   }
+  refreshLength();
+  syncToggle();
   measure();
   draw();
 
-  return () => {
-    for (const cleanup of cleanups.splice(0)) cleanup();
-    root.remove();
+  return {
+    toggle,
+    dispose() {
+      for (const cleanup of cleanups.splice(0)) cleanup();
+      root.remove();
+      toggle.remove();
+    },
   };
 }

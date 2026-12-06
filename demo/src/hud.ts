@@ -1,7 +1,8 @@
 // An optional frame-time readout for the demo: open the page with ?hud=1. It is how the phone numbers in
 // docs/performance.md are read off a real phone. It measures requestAnimationFrame intervals over the last
 // few seconds (a rolling window), so it says what the page does now, not an average since it opened.
-// It is off by default and not part of the library.
+// It is off by default and not part of the library. Its strip sits between the app bar and the viewer, so it takes a few
+// pixels of the viewer's height and nothing is drawn over the viewer.
 
 const WINDOW_MS = 5000;
 const SLOW_MS = 33.4; // a missed frame at 30 fps
@@ -26,11 +27,12 @@ export function frameStats(intervals: readonly number[]): FrameStats {
   };
 }
 
-export function startHud(): void {
+/** Show the readout as a strip right after `anchor` (the app bar): outside the viewer, so it covers nothing of it. */
+export function startHud(anchor: Element): void {
   const box = document.createElement('div');
   box.id = 'demo-hud';
   box.setAttribute('aria-hidden', 'true');
-  document.body.append(box);
+  anchor.after(box);
 
   const samples: { at: number; dt: number }[] = [];
   let last = performance.now();

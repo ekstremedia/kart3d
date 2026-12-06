@@ -94,6 +94,16 @@ describe('buildCredits', () => {
     expect(buildCredits(undefined, 'topo', 'Terrain')[1]).toMatch(/^Terrain: /);
   });
 
+  it('escapes the host\'s label: it is text, and only the credit strings of the sources are HTML', () => {
+    const label = `<img src=x onerror="alert(1)"> & "Terreng" 'x'`;
+    expect(buildCredits(undefined, 'topo', label)[1]).toBe(
+      '&lt;img src=x onerror=&quot;alert(1)&quot;&gt; &amp; &quot;Terreng&quot; &#39;x&#39;: <a href="https://mapterhorn.com/attribution">Mapterhorn</a>, © Kartverket',
+    );
+    // The sources' own credit strings are HTML by contract, whatever they hold.
+    const custom: SourcesConfig = { basemaps: { topo: { ...BASEMAPS.topo, attribution: '<b>Mine</b>' } }, terrain: { ...TERRAIN, attribution: '<i>Theirs</i>' } };
+    expect(buildCredits(custom, 'topo', '<u>L</u>')).toEqual(['<b>Mine</b>', '&lt;u&gt;L&lt;/u&gt;: <i>Theirs</i>']);
+  });
+
   it('skips the basemap credit for an id that is not its own property (no toString)', () => {
     expect(buildCredits(undefined, 'toString')).toEqual([TERRAIN.attribution]);
   });

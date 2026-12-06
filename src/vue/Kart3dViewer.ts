@@ -10,9 +10,9 @@
  * It is a `defineComponent` in a `.ts` file, not a `.vue` file: a single-file component would
  * need Vue's compiler in the library build, for a component that is one `<div>`.
  *
- * Only `route`, `basemap` and `mode` are followed after the viewer exists. `strings`, `controls`,
- * `autoplay`, `sources` and `drawBudget` are read once, when the viewer is made; give the
- * component a new `:key` to make a new viewer with new values.
+ * Only `route`, `basemap`, `mode` and `theme` are followed after the viewer exists. `strings`,
+ * `profile`, `controls`, `autoplay`, `sources` and `drawBudget` are read once, when the viewer is
+ * made; give the component a new `:key` to make a new viewer with new values.
  */
 
 import { defineComponent, getCurrentInstance, h, onBeforeUnmount, onMounted, shallowRef, toRaw, watch } from 'vue';
@@ -21,6 +21,7 @@ import type { RouteDocument } from '../core/route.js';
 import type { CutEvent, FlyoverProgress } from '../flyover/types.js';
 import type { RouteViewer, RouteViewerOptions } from '../route/routeViewer.js';
 import type { SourcesConfig } from '../map/sources.js';
+import type { ThemeSetting } from '../map/mapTheme.js';
 import type { ViewMode } from '../map/style.js';
 import type { RouteViewerState, ViewerError } from '../map/viewer.js';
 import type { ProfileInfo } from '../terrain/profileLoader.js';
@@ -31,7 +32,7 @@ export interface RouteEngine {
   createRouteViewer(element: HTMLElement, options?: RouteViewerOptions): RouteViewer;
 }
 
-/** The props of `<Kart3dViewer>`. Only `route`, `basemap` and `mode` are followed after the viewer exists; the others are read once. */
+/** The props of `<Kart3dViewer>`. Only `route`, `basemap`, `mode` and `theme` are followed after the viewer exists; the others are read once. */
 export interface Kart3dViewerProps {
   /** The route to show; null for none. Changing it calls `setRoute` on the viewer. */
   route?: RouteDocument | null;
@@ -41,7 +42,16 @@ export interface Kart3dViewerProps {
   basemap?: string;
   /** '3d' (the default) or '2d'. Changing it calls `setMode`. */
   mode?: ViewMode;
-  /** The built-in controls: toolbar, flyover buttons and elevation profile. Default true. */
+  /**
+   * 'light', 'dark' or 'auto' (the default: the visitor's system setting). Changing it calls `setTheme`, after the render, so that
+   * an attribute of an ancestor that changes in the same render (`:data-theme`) is already on the page when the viewer reads your CSS
+   * variables. Set it to the value it already has and Vue sees no change, so to make the viewer read them again call
+   * `viewer.setTheme(theme)` on the exposed viewer.
+   */
+  theme?: 'auto' | 'light' | 'dark';
+  /** Whether the elevation profile starts shown. Unset: shown, but hidden in a box under 420 px high. Read once. */
+  profile?: boolean;
+  /** The built-in controls: the rail, the flyover buttons and the elevation profile. Default true. */
   controls?: boolean;
   /** Start the flyover as soon as the route is drawn. Default false; it never starts for a visitor who has asked for reduced motion. */
   autoplay?: boolean;
@@ -79,6 +89,9 @@ export function defineKart3dViewer(loadEngine: () => Promise<RouteEngine>) {
       strings: { type: Object as PropType<Partial<Strings>>, default: undefined },
       basemap: { type: String, default: undefined },
       mode: { type: String as PropType<ViewMode>, default: undefined },
+      theme: { type: String as PropType<ThemeSetting>, default: undefined },
+      // `default: undefined` keeps the viewer's own default (a Boolean prop would otherwise be false when left out).
+      profile: { type: Boolean, default: undefined },
       controls: { type: Boolean, default: true },
       autoplay: { type: Boolean, default: false },
       sources: { type: Object as PropType<SourcesConfig>, default: undefined },
@@ -124,6 +137,8 @@ export function defineKart3dViewer(loadEngine: () => Promise<RouteEngine>) {
         if (props.strings) options.strings = props.strings;
         if (props.basemap !== undefined) options.basemap = props.basemap;
         if (props.mode !== undefined) options.mode = props.mode;
+        if (props.theme !== undefined) options.theme = props.theme;
+        if (props.profile !== undefined) options.profile = props.profile;
         if (props.sources) options.sources = props.sources;
         if (props.drawBudget !== undefined) options.drawBudget = props.drawBudget;
 
@@ -170,6 +185,10 @@ export function defineKart3dViewer(loadEngine: () => Promise<RouteEngine>) {
       watch(() => props.route, (route) => guarded((v) => v.setRoute(route ? toRaw(route) : null)));
       watch(() => props.basemap, (basemap) => basemap !== undefined && guarded((v) => v.setBasemap(basemap)));
       watch(() => props.mode, (mode) => mode !== undefined && guarded((v) => v.setMode(mode)));
+      // After the render (`flush: 'post'`): `setTheme` reads the CSS variables at once, and a host that sets its own attribute from the
+      // same state (`<div :data-theme="t"><Kart3dViewer :theme="t" />`) has it patched on the ancestor only after this component's
+      // pre-flush watchers have run, so before the render the viewer would read the old tokens.
+      watch(() => props.theme, (theme) => theme !== undefined && guarded((v) => v.setTheme(theme)), { flush: 'post' });
 
       expose({ viewer });
 

@@ -33,6 +33,10 @@ describe('<Kart3dViewer> event payloads are typed', () => {
 describe('the exported prop and instance types', () => {
   it('the component accepts the documented props', () => {
     expectTypeOf<Kart3dViewerProps['mode']>().toEqualTypeOf<'2d' | '3d' | undefined>();
+    expectTypeOf<Kart3dViewerProps['theme']>().toEqualTypeOf<'auto' | 'light' | 'dark' | undefined>();
+    expectTypeOf<Kart3dViewerProps['profile']>().toEqualTypeOf<boolean | undefined>();
+    expectTypeOf<Props['theme']>().toExtend<Kart3dViewerProps['theme']>();
+    expectTypeOf<Props['profile']>().toExtend<Kart3dViewerProps['profile']>();
     expectTypeOf<Props['route']>().toExtend<Kart3dViewerProps['route']>();
   });
 

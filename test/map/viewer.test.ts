@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { FakeMap } from '../helpers/fakeMap.js';
 import { FakeTimers } from '../helpers/fakeTimers.js';
-import { MapViewer, DEFAULT_PITCH, type ViewerDeps, type ViewerState } from '../../src/map/viewer.js';
+import { MapViewer, DEFAULT_PITCH, type MountOptions, type ViewerDeps, type ViewerState } from '../../src/map/viewer.js';
 import { HILLSHADE_LAYER, TERRAIN_SOURCE, basemapIds } from '../../src/map/style.js';
 import { nb } from '../../src/ui/strings.js';
 
@@ -11,14 +11,16 @@ function setup(overrides: Partial<ViewerDeps> = {}, options: ConstructorParamete
   const unmount = vi.fn();
   const mountUi = vi.fn(() => unmount);
   const timers = new FakeTimers();
-  const createNavigationControl = vi.fn(() => ({ nav: true }));
-  const deps: ViewerDeps = { hasWebGl: () => true, createMap, createNavigationControl, mountUi, timers, ...overrides };
+  const deps: ViewerDeps = { hasWebGl: () => true, createMap, mountUi, timers, ...overrides };
   const element = {} as HTMLElement;
   const viewer = new MapViewer(element, options, deps);
   const states: ViewerState[] = [];
   viewer.on('state', (s) => states.push(s));
-  return { map, viewer, createMap, createNavigationControl, mountUi, unmount, states, element, timers };
+  return { map, viewer, createMap, mountUi, unmount, states, element, timers };
 }
+
+/** What the viewer handed `mountUi` besides itself (the interface's camera and coverage hooks). */
+const uiOptions = (mountUi: ReturnType<typeof setup>['mountUi']): MountOptions => (mountUi.mock.calls[0] as unknown as [unknown, unknown, unknown, MountOptions])[3];
 
 const terrainError = (map: FakeMap, n = 1) => {
   for (let i = 0; i < n; i++) map.fire('error', { sourceId: TERRAIN_SOURCE, error: new Error('Failed to fetch') });
@@ -30,7 +32,7 @@ const basemapError = (map: FakeMap, id = 'topo', n = 1) => {
 describe('MapViewer: start', () => {
   it('opens in 3D on the Kartverket topo map with terrain loading and no error', () => {
     const { viewer } = setup();
-    expect(viewer.getState()).toEqual({ basemap: 'topo', mode: '3d', terrain: 'loading', ready: false });
+    expect(viewer.getState()).toEqual({ basemap: 'topo', mode: '3d', theme: 'light', terrain: 'loading', ready: false });
   });
 
   it('builds a tilted 3D map: terrain in the style, pitch ~60, maxPitch 85, centre clamped to ground', () => {
@@ -64,12 +66,12 @@ describe('MapViewer: start', () => {
     const args = mountUi.mock.calls[0] as unknown as [MapViewer, HTMLElement, typeof nb, { controls: boolean }];
     expect(args[0]).toBe(viewer);
     expect(args[2]).toEqual({ ...nb, fitRoute: 'Zoom' });
-    expect(args[3]).toEqual({ controls: false });
+    expect(args[3]).toEqual({ controls: false, camera: expect.any(Object), coverage: expect.any(Function), onThemeRefresh: expect.any(Function), onRouteChange: expect.any(Function) });
   });
 
   it('controls default to on', () => {
     const { mountUi } = setup();
-    expect((mountUi.mock.calls[0] as unknown as unknown[])[3]).toEqual({ controls: true });
+    expect(uiOptions(mountUi).controls).toBe(true);
   });
 });
 
@@ -80,6 +82,7 @@ describe('MapViewer: WebGL missing', () => {
     expect(viewer.getState()).toEqual({
       basemap: 'topo',
       mode: '2d',
+      theme: 'light',
       terrain: 'unavailable',
       ready: false,
       error: { code: 'webgl_missing', message: nb.webglMissing },
@@ -342,14 +345,14 @@ describe('MapViewer: the starting basemap is checked before anything is made', (
     const map = new FakeMap();
     const createMap = vi.fn(() => map);
     const mountUi = vi.fn(() => () => {});
-    const deps: ViewerDeps = { hasWebGl: () => true, createMap, createNavigationControl: () => ({}), mountUi };
+    const deps: ViewerDeps = { hasWebGl: () => true, createMap, mountUi };
     expect(() => new MapViewer({} as HTMLElement, { basemap: 'osm' }, deps)).toThrow(RangeError);
     expect(createMap).not.toHaveBeenCalled();
     expect(mountUi).not.toHaveBeenCalled();
   });
 
   it.each(['toString', 'constructor', '__proto__', 'hasOwnProperty'])('rejects the inherited name %s, in the constructor and in setBasemap', (name) => {
-    const deps: ViewerDeps = { hasWebGl: () => true, createMap: () => new FakeMap(), createNavigationControl: () => ({}), mountUi: () => () => {} };
+    const deps: ViewerDeps = { hasWebGl: () => true, createMap: () => new FakeMap(), mountUi: () => () => {} };
     expect(() => new MapViewer({} as HTMLElement, { basemap: name }, deps)).toThrow(RangeError);
     const { viewer } = setup();
     expect(() => viewer.setBasemap(name)).toThrow(RangeError);
@@ -357,29 +360,195 @@ describe('MapViewer: the starting basemap is checked before anything is made', (
 
   it('custom sources without a topo and no basemap option: a RangeError, not a crash later', () => {
     const { basemaps, terrain } = { basemaps: { mine: { tiles: 'https://x/{z}/{x}/{y}.png', tileSize: 256, maxzoom: 17, attribution: 'x' } }, terrain: setup().viewer.getSources().terrain };
-    const deps: ViewerDeps = { hasWebGl: () => true, createMap: () => new FakeMap(), createNavigationControl: () => ({}), mountUi: () => () => {} };
+    const deps: ViewerDeps = { hasWebGl: () => true, createMap: () => new FakeMap(), mountUi: () => () => {} };
     expect(() => new MapViewer({} as HTMLElement, { sources: { basemaps, terrain } }, deps)).toThrow(RangeError);
     const viewer = new MapViewer({} as HTMLElement, { sources: { basemaps, terrain }, basemap: 'mine' }, deps);
     expect(viewer.getState().basemap).toBe('mine');
   });
 
   it('is checked even when WebGL is missing', () => {
-    const deps: ViewerDeps = { hasWebGl: () => false, createMap: () => new FakeMap(), createNavigationControl: () => ({}), mountUi: () => () => {} };
+    const deps: ViewerDeps = { hasWebGl: () => false, createMap: () => new FakeMap(), mountUi: () => () => {} };
     expect(() => new MapViewer({} as HTMLElement, { basemap: 'osm' }, deps)).toThrow(RangeError);
   });
 });
 
-describe('MapViewer: the navigation control', () => {
-  it('is added bottom-right with controls on', () => {
-    const { map, createNavigationControl } = setup();
-    expect(createNavigationControl).toHaveBeenCalledOnce();
-    expect(map.controls).toEqual([{ control: { nav: true }, position: 'bottom-right' }]);
+describe('MapViewer: the camera the interface is given (zoom and compass of the rail)', () => {
+  const click = { type: 'click' };
+
+  it('zooms one level in or out, as the user\'s own move (the move carries the event that asked)', () => {
+    const { map, mountUi } = setup();
+    const { camera } = uiOptions(mountUi);
+    const starts: unknown[] = [];
+    map.on('movestart', (e: { originalEvent?: unknown }) => starts.push(e.originalEvent));
+    map.zoom = 9;
+    camera.zoomIn(click);
+    expect(map.zoom).toBe(10);
+    camera.zoomOut(click);
+    camera.zoomOut(click);
+    expect(map.zoom).toBe(8);
+    expect(starts).toEqual([click, click, click]);
   });
 
-  it('is left out with controls: false', () => {
-    const { map, createNavigationControl } = setup({}, { controls: false });
-    expect(createNavigationControl).not.toHaveBeenCalled();
-    expect(map.controls).toEqual([]);
+  it('turns north up and keeps the tilt', () => {
+    const { map, mountUi } = setup();
+    const { camera } = uiOptions(mountUi);
+    map.bearing = 70;
+    map.pitch = 55;
+    camera.resetNorth(click);
+    expect(map.bearing).toBe(0);
+    expect(map.pitch).toBe(55);
+  });
+
+  it('says the bearing, and tells a listener when it changes (the flyover\'s own turns too), until it lets go', () => {
+    const { map, mountUi } = setup();
+    const { camera } = uiOptions(mountUi);
+    expect(camera.bearing()).toBe(0);
+    const heard: number[] = [];
+    const off = camera.onBearing((b) => heard.push(b));
+    map.jumpTo({ bearing: 40 });
+    map.jumpTo({ bearing: 40 }); // no change, no event (as on the real map)
+    map.easeTo({ bearing: 10 });
+    expect(heard).toEqual([40, 10]);
+    expect(camera.bearing()).toBe(10);
+    off();
+    map.jumpTo({ bearing: 90 });
+    expect(heard).toEqual([40, 10]);
+    expect(map.listeners.has('rotate')).toBe(false); // the listener is gone from the map, not just ignored
+  });
+
+  it('reaches the map during a lost graphics context, throws nothing, and the real map starts the move and finishes it when the context is back', () => {
+    const { map, mountUi } = setup();
+    const { camera } = uiOptions(mountUi);
+    const seen: string[] = [];
+    for (const type of ['movestart', 'zoomstart', 'rotatestart', 'move', 'zoomend', 'rotateend', 'moveend']) map.on(type, () => seen.push(type));
+    map.zoom = 9;
+    map.bearing = 20;
+    map.loseContext();
+    expect(() => {
+      camera.zoomIn(click);
+    }).not.toThrow();
+    expect(map.zoom).toBe(9);
+    expect(seen).toEqual(['movestart', 'zoomstart']); // started, not finished
+    seen.length = 0;
+    expect(() => camera.resetNorth(click)).not.toThrow();
+    expect(map.bearing).toBe(20);
+    expect(seen).toEqual(['movestart', 'rotatestart']);
+  });
+
+  it('finishes a zoom and a turn that began in a lost context when the context is back', () => {
+    const { map, mountUi } = setup();
+    const { camera } = uiOptions(mountUi);
+    const seen: string[] = [];
+    for (const type of ['move', 'zoomend', 'rotateend', 'moveend']) map.on(type, () => seen.push(type));
+    map.zoom = 9;
+    map.loseContext();
+    camera.zoomIn(click);
+    map.restoreContext();
+    expect(map.zoom).toBe(10);
+    expect(seen).toEqual(['move', 'zoomend', 'moveend']);
+    seen.length = 0;
+    map.bearing = 20;
+    map.loseContext();
+    camera.resetNorth(click);
+    expect(map.bearing).toBe(20);
+    map.restoreContext();
+    expect(map.bearing).toBe(0);
+    expect(seen).toEqual(['move', 'rotateend', 'moveend']);
+  });
+
+  it('turning north with the bearing already 0 is a move that changes nothing: no rotate events, as on the real map', () => {
+    const { map, mountUi } = setup();
+    const { camera } = uiOptions(mountUi);
+    const seen: string[] = [];
+    for (const type of ['movestart', 'rotatestart', 'move', 'rotateend', 'moveend']) map.on(type, () => seen.push(type));
+    camera.resetNorth(click);
+    expect(seen).toEqual(['movestart', 'move', 'moveend']);
+  });
+
+  it('is inert without a map (no WebGL) and after destroy', () => {
+    const mountUi = vi.fn(() => () => {});
+    const none = new MapViewer({} as HTMLElement, {}, { hasWebGl: () => false, createMap: () => new FakeMap(), mountUi });
+    const camera = (mountUi.mock.calls[0] as unknown as [unknown, unknown, unknown, MountOptions])[3].camera;
+    expect(() => {
+      camera.zoomIn(click);
+      camera.zoomOut(click);
+      camera.resetNorth(click);
+      camera.onBearing(() => {})();
+    }).not.toThrow();
+    expect(camera.bearing()).toBe(0);
+    none.destroy();
+
+    const { map, viewer, mountUi: mount2 } = setup();
+    const live = uiOptions(mount2).camera;
+    viewer.destroy();
+    map.callsAfterRemove.length = 0;
+    live.zoomIn(click);
+    live.resetNorth(click);
+    expect(map.callsAfterRemove).toEqual([]);
+  });
+
+  it('is there with controls: false too, and no control is added to the map either way', () => {
+    const off = setup({}, { controls: false });
+    expect(uiOptions(off.mountUi).controls).toBe(false);
+    expect(uiOptions(off.mountUi).camera).toBeDefined();
+    const on = setup({}, { controls: true });
+    off.viewer.destroy();
+    on.viewer.destroy();
+    // MapLibre's own zoom and compass control is not used: no call on the map ever mentions a control, with or without ours.
+    for (const { map } of [off, on]) {
+      expect(map.calls.map(([name]) => name).filter((name) => /control/i.test(name))).toEqual([]);
+      expect(map.calls.length).toBeGreaterThan(0); // the map was used, so the check above looked at something
+    }
+  });
+});
+
+describe('MapViewer: fit leaves room for the interface', () => {
+  const padding = (map: FakeMap) => (map.calls.find(([n]) => n === 'fitBounds') as unknown as [string, unknown, { padding?: unknown }])[2].padding;
+
+  it('without an interface that reports what it covers, the padding is the same 60 px as before (headless)', () => {
+    const { map, viewer } = setup({}, { controls: false });
+    viewer.fit([10, 60, 11, 61]);
+    expect(padding(map)).toBe(60);
+  });
+
+  it('pads each side by what the interface covers there, plus a margin, read at the time of the fit', () => {
+    const { map, viewer, mountUi } = setup();
+    let covered = { top: 0, right: 56, bottom: 190, left: 0 };
+    uiOptions(mountUi).coverage(() => covered);
+    viewer.fit([10, 60, 11, 61]);
+    expect(padding(map)).toEqual({ top: 24, right: 80, bottom: 214, left: 24 });
+    covered = { top: 40, right: 0, bottom: 100, left: 0 };
+    viewer.fit([10, 60, 11, 61]);
+    expect((map.calls.filter(([n]) => n === 'fitBounds')[1] as unknown as [string, unknown, { padding: unknown }])[2].padding).toEqual({ top: 64, right: 24, bottom: 124, left: 24 });
+  });
+
+  it('never asks for more than the map has: the room left is at least 40 % of each side', () => {
+    const { map, viewer, mountUi } = setup();
+    map.containerSize = { clientWidth: 400, clientHeight: 300 };
+    uiOptions(mountUi).coverage(() => ({ top: 100, right: 300, bottom: 400, left: 0 }));
+    viewer.fit([10, 60, 11, 61]);
+    const p = padding(map) as { top: number; right: number; bottom: number; left: number };
+    expect(p.left + p.right).toBeLessThanOrEqual(400 * 0.6 + 1e-6);
+    expect(p.top + p.bottom).toBeLessThanOrEqual(300 * 0.6 + 1e-6);
+    expect(Math.min(p.top, p.right, p.bottom, p.left)).toBeGreaterThanOrEqual(0);
+  });
+
+  it('a padding the caller asked for wins over the interface\'s, and keeps its clamp', () => {
+    const { map, viewer, mountUi } = setup();
+    uiOptions(mountUi).coverage(() => ({ top: 0, right: 56, bottom: 190, left: 0 }));
+    viewer.fit([10, 60, 11, 61], { padding: 10 });
+    expect(padding(map)).toBe(10);
+  });
+
+  it('stops asking the interface once it is gone (unmount hands null back)', () => {
+    const { map, viewer, mountUi } = setup();
+    const { coverage } = uiOptions(mountUi);
+    const read = vi.fn(() => ({ top: 0, right: 56, bottom: 190, left: 0 }));
+    coverage(read);
+    coverage(null);
+    viewer.fit([10, 60, 11, 61]);
+    expect(read).not.toHaveBeenCalled();
+    expect(padding(map)).toBe(60);
   });
 });
 

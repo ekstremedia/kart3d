@@ -18,6 +18,7 @@ function fakeViewer(initialState: Record<string, unknown> = { mode: '3d', ready:
     setRoute: vi.fn(),
     setBasemap: vi.fn(),
     setMode: vi.fn(),
+    setTheme: vi.fn(),
     destroy: vi.fn(),
     play: vi.fn(),
     getState: () => state,
@@ -81,10 +82,10 @@ describe('Kart3dViewer', () => {
     const s = setup();
     const strings = { play: 'Play' };
     const sources = { basemaps: {}, terrain: {} } as never;
-    mountIt(s, { route: routeA, strings, basemap: 'toporaster', mode: '2d', controls: false, autoplay: true, sources, drawBudget: 500 });
+    mountIt(s, { route: routeA, strings, basemap: 'toporaster', mode: '2d', theme: 'dark', profile: false, controls: false, autoplay: true, sources, drawBudget: 500 });
     s.release();
     await flushPromises();
-    expect(s.createRouteViewer.mock.calls[0]?.[1]).toEqual({ route: routeA, strings, basemap: 'toporaster', mode: '2d', controls: false, autoplay: true, sources, drawBudget: 500 });
+    expect(s.createRouteViewer.mock.calls[0]?.[1]).toEqual({ route: routeA, strings, basemap: 'toporaster', mode: '2d', theme: 'dark', profile: false, controls: false, autoplay: true, sources, drawBudget: 500 });
 
     const bare = setup();
     mountIt(bare);
@@ -118,6 +119,84 @@ describe('Kart3dViewer', () => {
     await wrapper.setProps({ mode: '2d' });
     expect(s.fake.viewer.setMode).toHaveBeenCalledWith('2d');
     expect(s.createRouteViewer).toHaveBeenCalledTimes(1);
+  });
+
+  it('follows the theme prop live through setTheme, and a changed value only once', async () => {
+    const s = setup();
+    const wrapper = mountIt(s, { theme: 'dark' });
+    s.release();
+    await flushPromises();
+    expect(s.createRouteViewer.mock.calls[0]?.[1]).toMatchObject({ theme: 'dark' });
+    expect(s.fake.viewer.setTheme).not.toHaveBeenCalled();
+    await wrapper.setProps({ theme: 'light' });
+    expect(s.fake.viewer.setTheme).toHaveBeenLastCalledWith('light');
+    await wrapper.setProps({ theme: 'auto' });
+    expect(s.fake.viewer.setTheme).toHaveBeenLastCalledWith('auto');
+    await wrapper.setProps({ theme: 'auto' });
+    expect(s.fake.viewer.setTheme).toHaveBeenCalledTimes(2);
+    expect(s.createRouteViewer).toHaveBeenCalledTimes(1);
+  });
+
+  it('reads the NEW tokens when an ancestor\'s attribute changes in the same render as the theme prop', async () => {
+    // A host's `<div :data-theme="t"><Kart3dViewer :theme="t" /></div>`: both change from one state. `setTheme` reads the CSS variables
+    // at once, so it must run after the ancestor's attribute is patched (a pre-flush watcher runs before it).
+    const style = document.createElement('style');
+    style.textContent = '.host[data-theme="light"] { --kart3d-accent: #111111 } .host[data-theme="dark"] { --kart3d-accent: #eeeeee }';
+    document.head.append(style);
+    const s = setup();
+    const seen: string[] = [];
+    let container: HTMLElement | undefined;
+    s.createRouteViewer.mockImplementation((el: HTMLElement) => {
+      container = el;
+      return s.fake.viewer;
+    });
+    // (happy-dom does not inherit custom properties, so the variable is read where the stylesheet puts it, on the ancestor.)
+    const token = () => getComputedStyle((container as HTMLElement).closest('.host') as HTMLElement).getPropertyValue('--kart3d-accent').trim();
+    s.fake.viewer.setTheme.mockImplementation(() => seen.push(token()));
+    const t = ref<'light' | 'dark'>('light');
+    const Host = defineComponent({ render: () => h('div', { class: 'host', 'data-theme': t.value }, [h(s.Component, { theme: t.value })]) });
+    const wrapper = mount(Host, { attachTo: document.body });
+    mounted.push(wrapper);
+    s.release();
+    await flushPromises();
+    expect(token()).toBe('#111111'); // the stylesheet is read at all
+    t.value = 'dark';
+    await nextTick();
+    expect(seen).toEqual(['#eeeeee']);
+    style.remove();
+  });
+
+  it('does not lose a theme that changes while the engine loads, and a theme removed is left alone', async () => {
+    const s = setup();
+    const wrapper = mountIt(s, { theme: 'dark' });
+    await wrapper.setProps({ theme: 'light' });
+    s.release();
+    await flushPromises();
+    expect(s.createRouteViewer.mock.calls[0]?.[1]).toMatchObject({ theme: 'light' });
+    expect(s.fake.viewer.setTheme).not.toHaveBeenCalled();
+    // Left out again: the viewer keeps what it has (there is no value to give it).
+    await wrapper.setProps({ theme: undefined });
+    expect(s.fake.viewer.setTheme).not.toHaveBeenCalled();
+  });
+
+  it('reads profile once: a change after the viewer exists does nothing', async () => {
+    const s = setup();
+    const wrapper = mountIt(s, { profile: true });
+    s.release();
+    await flushPromises();
+    expect(s.createRouteViewer.mock.calls[0]?.[1]).toMatchObject({ profile: true });
+    await wrapper.setProps({ profile: false });
+    expect(s.createRouteViewer).toHaveBeenCalledTimes(1);
+    for (const call of [s.fake.viewer.setRoute, s.fake.viewer.setBasemap, s.fake.viewer.setMode, s.fake.viewer.setTheme, s.fake.viewer.destroy]) expect(call).not.toHaveBeenCalled();
+  });
+
+  it('leaves profile to the viewer\'s own default (a box under 420 px starts it hidden) when it is not given', async () => {
+    const s = setup();
+    mountIt(s);
+    s.release();
+    await flushPromises();
+    expect(s.createRouteViewer.mock.calls[0]?.[1]).not.toHaveProperty('profile');
+    expect(s.createRouteViewer.mock.calls[0]?.[1]).not.toHaveProperty('theme');
   });
 
   it('gives the viewer the plain route object, not the reactive proxy of a ref', async () => {
