@@ -1801,7 +1801,7 @@ for (const { name, size, mobile, dpr, box } of SHELL_SIZES) {
     check('north up: the playhead never stops, the camera stays on the flyover (no «Følg»), and the flyover plays on', turn.every((t) => t.playing && t.following) && turn.at(-1).p > turn[0].p + 20 && (await page.getByRole('button', { name: 'Følg', exact: true }).count()) === 0, JSON.stringify({ from: turn[0].p.toFixed(0), to: turn.at(-1).p.toFixed(0) }));
     const pressed = await northButton('Snu kartet med ruta').getAttribute('aria-pressed');
     const needle0 = await page.evaluate(() => document.querySelector('.kart3d-needle').style.transform);
-    check('north up: the button is pressed and its name says what a press does now; the needle points up', pressed === 'true' && Math.abs(parseFloat(needle0.replace(/[^0-9.-]/g, ''))) < 1 && (await flyoverOf(page)).northUp === true, `${pressed} ${needle0}`);
+    check('north up: the button is pressed and its name says what a press does now; the needle points up', pressed === 'true' && Math.abs(parseFloat(/rotate\(([^d]+)deg\)/.exec(needle0)?.[1] ?? 'NaN')) < 1 && (await flyoverOf(page)).northUp === true, `${pressed} ${needle0}`);
     // The centre still follows the marker, and the marker's heading is the route's whatever the map's bearing.
     await sleep(page, 600);
     const follow2d = await page.evaluate(`(() => { const c = ${MAP}.getCenter(); const f = ${V}.getFlyover(); return { off: Math.hypot((c.lng - f.position[0]) * 111195 * Math.cos(f.position[1] * Math.PI / 180), (c.lat - f.position[1]) * 111195), bearing: ${MAP}.getBearing(), heading: window.__heading }; })()`);
