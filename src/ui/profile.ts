@@ -279,7 +279,7 @@ export function mountProfile(viewer: ProfileHost, parent: HTMLElement, strings: 
     event.preventDefault();
     root.focus({ preventScroll: true });
     // Holding the playhead for the drag is for a flyover whose camera follows. When the user has the camera, a pause and the play
-    // after it would bring the camera back to the car (play always does): the playhead goes on under the finger instead, and only
+    // after it would bring the camera back to the rig (play always does): the playhead goes on under the finger instead, and only
     // the marker moves.
     const flyover = viewer.getFlyover();
     const wasPlaying = !!flyover?.playing && flyover.following !== false;

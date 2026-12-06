@@ -1031,9 +1031,9 @@ console.log('\n== 6. The flyover and the elevation profile (real tiles) ==');
   check('and the flyover does not touch the camera: the centre is where the drag left it', metresBetween(detachedCentre, await centreAt()) < 1, `${metresBetween(detachedCentre, await centreAt()).toFixed(2)} m`);
   await page.screenshot({ path: join(OUT, '12-after-manual.png') });
 
-  // «Følg»: the camera comes back to the car in about a second while the playhead goes on, and no frame jumps.
-  const carFromCentre = async () => metresBetween(await centreAt(), (await flyoverOf(page)).position);
-  const away = await carFromCentre();
+  // «Følg»: the camera comes back to the marker in about a second while the playhead goes on, and no frame jumps.
+  const markerFromCentre = async () => metresBetween(await centreAt(), (await flyoverOf(page)).position);
+  const away = await markerFromCentre();
   const trackP = page.evaluate(`new Promise((resolve) => { const out = []; const t0 = performance.now(); const m = ${MAP}; const tick = () => { const c = m.getCenter(); out.push([performance.now(), c.lng, c.lat]); if (performance.now() - t0 < 2200) requestAnimationFrame(tick); else resolve(out); }; requestAnimationFrame(tick); })`);
   const beforeFollow = await flyoverOf(page);
   await followBtn.click();
@@ -1042,8 +1042,8 @@ console.log('\n== 6. The flyover and the elevation profile (real tiles) ==');
   check('«Følg» does not hold the playhead: it has moved on 350 ms later, and the flyover is following', fp.playing && fp.following === true && fp.progress_m > beforeFollow.progress_m + 10, `${beforeFollow.progress_m.toFixed(1)} -> ${fp.progress_m.toFixed(1)}`);
   const track = await trackP;
   const steps = track.slice(1).map((t, i) => metresBetween([track[i][1], track[i][2]], [t[1], t[2]]));
-  const stepLimit = away * 0.1 + 8; // a smoothstep blend moves at most about 3 % of the way a frame; the car itself, a metre or two
-  check(`the camera is back on the car after the blend (${away.toFixed(0)} m away to ${(await carFromCentre()).toFixed(0)} m)`, (await carFromCentre()) < 25 && !(await followBtn.isVisible()), `${(await carFromCentre()).toFixed(1)} m`);
+  const stepLimit = away * 0.1 + 8; // a smoothstep blend moves at most about 3 % of the way a frame; the marker itself, a metre or two
+  check(`the camera is back on the marker after the blend (${away.toFixed(0)} m away to ${(await markerFromCentre()).toFixed(0)} m)`, (await markerFromCentre()) < 25 && !(await followBtn.isVisible()), `${(await markerFromCentre()).toFixed(1)} m`);
   check(`no frame of the way back jumps: the largest step is ${Math.max(...steps).toFixed(1)} m, under ${stepLimit.toFixed(0)} m`, Math.max(...steps) < stepLimit, `frames ${steps.length}`);
   check('the flyover went on all through it', (await flyoverOf(page)).progress_m > fp.progress_m + 60);
 
@@ -1057,7 +1057,7 @@ console.log('\n== 6. The flyover and the elevation profile (real tiles) ==');
   await sleep(page, 1200);
   check('«Følg» again: following, and the pill is gone', (await flyoverOf(page)).following === true && !(await followBtn.isVisible()));
 
-  // Pause, move the map, play: nothing plays on the move, and the next play eases back to the car (the playhead held for the ease) and follows.
+  // Pause, move the map, play: nothing plays on the move, and the next play eases back to the rig (the playhead held for the ease) and follows.
   await page.getByRole('button', { name: 'Pause', exact: true }).click();
   await page.mouse.move(640, 330);
   await page.mouse.down();
@@ -1066,14 +1066,14 @@ console.log('\n== 6. The flyover and the elevation profile (real tiles) ==');
   await sleep(page, 300);
   const pm = await flyoverOf(page);
   check('a drag while paused plays nothing and detaches the camera, with no «Følg» (nothing is playing)', !pm.playing && pm.following === false && !(await followBtn.isVisible()), JSON.stringify({ playing: pm.playing, following: pm.following }));
-  const pausedAway = await carFromCentre();
+  const pausedAway = await markerFromCentre();
   await page.getByRole('button', { name: 'Spill av', exact: true }).click();
   await sleep(page, 350);
   const pe = await flyoverOf(page);
   check('play after it eases back first: following again, the playhead still at the same metre 350 ms later', pe.playing && pe.following === true && Math.abs(pe.progress_m - pm.progress_m) < 1, `${pm.progress_m.toFixed(1)} -> ${pe.progress_m.toFixed(1)}`);
   await sleep(page, 1800);
   const pf = await flyoverOf(page);
-  check(`then it plays on with the camera on the car again (${pausedAway.toFixed(0)} m away to ${(await carFromCentre()).toFixed(0)} m)`, pf.playing && pf.progress_m > pm.progress_m + 50 && (await carFromCentre()) < 25, `${pm.progress_m.toFixed(0)} -> ${pf.progress_m.toFixed(0)}`);
+  check(`then it plays on with the camera on the marker again (${pausedAway.toFixed(0)} m away to ${(await markerFromCentre()).toFixed(0)} m)`, pf.playing && pf.progress_m > pm.progress_m + 50 && (await markerFromCentre()) < 25, `${pm.progress_m.toFixed(0)} -> ${pf.progress_m.toFixed(0)}`);
 
   // The profile is the timeline: a tap seeks, a drag scrubs, the keys step.
   await page.getByRole('button', { name: 'Pause', exact: true }).click();

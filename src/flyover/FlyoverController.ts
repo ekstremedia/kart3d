@@ -14,7 +14,7 @@
  * - A move the user starts (a `movestart` with an `originalEvent`, a wheel notch, or the host's call
  *   to `userMoved`) DETACHES the camera: the flyover goes on (the playhead, the marker, the walked
  *   line, `progress`) and from then on does not touch the camera, so the user can look around while
- *   the car drives on. `following` says which it is; «Følg» (`follow()`) blends the camera back to
+ *   the marker moves on. `following` says which it is; «Følg» (`follow()`) blends the camera back to
  *   the rig WITHOUT holding the playhead (the rig moves while the camera comes back, so a plain
  *   ease would land behind it: see `cameraBlend.ts`). `play()` always returns to the rig, eased
  *   with the playhead held, whether or not the map moved while paused. Our own jumpTo raises
@@ -111,7 +111,7 @@ export class FlyoverController {
   /** The camera rides the rig; false from the user's move to `follow()` or `play()`. Whenever it is false `cameraOnRig` is too. */
   private following = true;
   /** «Følg» under way: the user's camera, mixed into the rig's over `easeMs` from the first frame that draws it. */
-  private blend: { from: BlendCamera; startedAt: number | null } | null = null;
+  private blend: { from: BlendCamera | null; startedAt: number | null } | null = null;
   /** `stop` fits the whole route through the host, which calls `userMoved`: that is not a detach. */
   private ignoreUserMoves = false;
   private loop: unknown = null;
@@ -250,14 +250,15 @@ export class FlyoverController {
 
   /**
    * «Følg»: while the flyover plays with the camera detached, brings the camera back to the rig in about `EASE_MS` and rides on.
-   * The playhead is not held: the camera is blended into the rig's own camera frame by frame, so it lands on the car where the
-   * car is, with no stop and no jump. Does nothing while following, or while nothing plays (`play()` returns to the rig itself).
+   * The playhead is not held: the camera is blended into the rig's own camera frame by frame, so it lands on the rig where the
+   * rig is, with no stop and no jump. The camera to blend from is read on the first blend frame, not here: a move of the user's
+   * that is still easing (a zoom button, the fit, inertia) has gone on until then, and the first frame must start from where it is.
+   * Does nothing while following, or while nothing plays (`play()` returns to the rig itself).
    */
   follow(): void {
     if (this.destroyed || !this.rig || !this.clock || this.following || !this.isActive()) return;
-    const from = this.readCamera();
     this.following = true;
-    this.blend = this.easeMs > 0 && from ? { from, startedAt: null } : null;
+    this.blend = this.easeMs > 0 ? { from: null, startedAt: null } : null;
     this.emitState();
   }
 
@@ -617,10 +618,13 @@ export class FlyoverController {
   private blended<T extends { center?: unknown; zoom?: number; bearing?: number; pitch?: number; elevation?: number }>(rigCamera: T, now: number): T {
     const blend = this.blend;
     if (!blend) return rigCamera;
-    blend.startedAt ??= now;
+    if (blend.startedAt === null) {
+      blend.startedAt = now;
+      blend.from = this.readCamera();
+    }
     const t = (now - blend.startedAt) / this.easeMs;
     const to = cameraFromOptions(rigCamera);
-    if (t >= 1 || !to) {
+    if (t >= 1 || !to || !blend.from) {
       this.blend = null;
       return rigCamera;
     }

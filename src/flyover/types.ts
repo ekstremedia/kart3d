@@ -33,9 +33,12 @@ export interface FlyoverState {
   /** Playing, including the ease at the start and a cut. */
   playing: boolean;
   /**
-   * The camera rides the rig (the flyover's own camera). True from the start; false from the moment the user moves the map
-   * (a drag, the wheel, a pinch, the zoom buttons, «Vis hele ruta», the compass) until `follow()` or the next `play()`. While
-   * it is false and the flyover plays, the playhead, the marker and the walked line go on and the camera is left alone: show «Følg».
+   * The camera rides the rig (the flyover's own camera). True from the start. It becomes false when the user moves the map (a
+   * drag, the wheel, a pinch, the zoom buttons, «Vis hele ruta», the compass), in any state, and when the flyover is paused part
+   * way through the return of `follow()` (the camera is then on neither). It becomes true again on `follow()`, on `play()`, on a
+   * `seek()` made in a state other than playing-and-detached (the camera jumps to the rig), on `stop()` and on `setRoute()`.
+   * While it is false and the flyover plays, the playhead, the marker and the walked line go on and the camera is left alone:
+   * show «Følg» when `playing && !following`.
    */
   following: boolean;
   /** The playhead reached the end. */

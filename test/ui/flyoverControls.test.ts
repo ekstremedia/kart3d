@@ -130,7 +130,7 @@ describe('the flyover buttons (the dock\'s row)', () => {
     const m = mount();
     const follow = m.q<HTMLButtonElement>('.kart3d-follow');
     m.push({ flyover: flyover({ playing: true, following: true }) });
-    expect(follow.hidden).toBe(true); // playing, the camera on the car: nothing to bring back
+    expect(follow.hidden).toBe(true); // playing, the camera on the rig: nothing to bring back
     m.push({ flyover: flyover({ playing: true, following: false }) });
     expect(follow.hidden).toBe(false);
     expect(follow.getAttribute('aria-label')).toBe('Følg');

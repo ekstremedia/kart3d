@@ -172,9 +172,9 @@ export class RouteViewer extends MapViewer {
   }
 
   /**
-   * «Følg»: the user moved the map during the flyover and it went on without them; this brings the camera back to the car in about
+   * «Følg»: the user moved the map during the flyover and it went on without them; this brings the camera back to the marker in about
    * a second, with the flyover still playing (nothing is held or skipped), and rides on. Does nothing while the camera already
-   * follows, or while the flyover is not playing (`play()` returns to the car itself).
+   * follows, or while the flyover is not playing (`play()` returns to the rig itself).
    */
   follow(): void {
     if (this.contextLost) return;

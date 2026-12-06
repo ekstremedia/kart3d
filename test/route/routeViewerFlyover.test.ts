@@ -382,7 +382,7 @@ describe('RouteViewer: «Vis hele ruta» during a flight', () => {
     frames.run(1000);
     expect(map.calls.filter(([n]) => n === 'jumpTo').length).toBe(jumps);
     expect(viewer.getFlyover()?.progress_m).toBeGreaterThan(at + 40);
-    // «Følg» brings the camera back to the car and nothing stops.
+    // «Følg» brings the camera back to the marker and nothing stops.
     viewer.follow();
     expect(viewer.getFlyover()?.playing).toBe(true);
     expect(viewer.getFlyover()?.following).toBe(true);

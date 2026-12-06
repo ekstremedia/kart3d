@@ -10,6 +10,10 @@ import type { ProfileInfo } from '../../src/terrain/profileLoader.js';
 import type { ProfileData } from '../../src/core/profile.js';
 import type { FlyoverProgress, FlyoverState } from '../../src/flyover/types.js';
 import { canvasSpy } from '../helpers/canvasSpy.js';
+import { FlyoverController } from '../../src/flyover/FlyoverController.js';
+import { FakeMap } from '../helpers/fakeMap.js';
+import { FakeFrames } from '../helpers/fakeFrames.js';
+import type { Coord } from '../../src/core/route.js';
 
 const DATA: ProfileData = {
   length_m: 10_000,
@@ -865,7 +869,7 @@ describe('mountProfile: a tap or a drag moves the camera', () => {
     expect(f.raw.seek).toHaveBeenCalledTimes(1);
   });
 
-  it('while the user has the camera, a drag leaves the flyover playing: pausing and playing again would bring the camera back to the car', () => {
+  it('while the user has the camera, a drag leaves the flyover playing: pausing and playing again would bring the camera back to the rig', () => {
     const f = fakeHost(undefined, { playing: true, following: false });
     const { root } = mount(f.host);
     root.dispatchEvent(pointer('pointerdown', 100));
@@ -874,6 +878,52 @@ describe('mountProfile: a tap or a drag moves the camera', () => {
     expect(f.raw.seek).toHaveBeenCalledTimes(2);
     expect(f.raw.pause).not.toHaveBeenCalled();
     expect(f.raw.play).not.toHaveBeenCalled();
+  });
+
+  it('known edge: scrubbing a detached flyover to the end and back snaps the camera to the rig and leaves playback paused', () => {
+    const map = new FakeMap();
+    map.emitMoveEvents = true;
+    map.terrainHeight = () => 100;
+    const frames = new FakeFrames();
+    const controller = new FlyoverController({
+      map,
+      raf: frames.raf,
+      cancelRaf: frames.cancel,
+      now: frames.nowFn,
+      sink: { setPosition: () => {}, setWalked: () => {} },
+      getMode: () => '3d',
+      showWholeRoute: () => {},
+      easeMs: 0,
+    });
+    controller.setRoute({ version: 1, segments: [{ coords: Array.from({ length: 991 }, (_, i): Coord => [10, 60 + (i * 10) / 111195.0802, null]) }] });
+    const host = {
+      getProfile: () => ({ status: 'ready', data: DATA }),
+      getFlyover: () => controller.getState(),
+      on: (event: string, fn: never) => (event === 'progress' ? controller.on('progress', fn) : () => {}),
+      play: () => controller.play(),
+      pause: () => controller.pause(),
+      seek: (metres: number) => controller.seek(metres),
+    } as unknown as ProfileHost;
+    const { root } = mount(host);
+    const jumps = () => map.calls.filter(([n]) => n === 'jumpTo').length;
+
+    controller.play();
+    frames.run(500);
+    map.fireUserMove();
+    expect(controller.getState().following).toBe(false);
+    const before = jumps();
+
+    root.dispatchEvent(pointer('pointerdown', 399)); // the end: the flyover was playing, detached, so it is not paused first
+    expect(controller.getState().ended).toBe(true);
+    expect(controller.getState().playing).toBe(false);
+    expect(jumps()).toBe(before); // still detached: the camera was left alone
+    root.dispatchEvent(pointer('pointermove', 100)); // and back: the flyover is no longer playing, so a seek moves the camera
+    root.dispatchEvent(pointer('pointerup', 100));
+    expect(jumps()).toBe(before + 1);
+    expect(controller.getState().following).toBe(true);
+    expect(controller.getState().ended).toBe(false);
+    expect(controller.getState().playing).toBe(false); // the drag did not pause it, so nothing plays it on at the lift
+    expect(frames.pendingCount).toBe(0);
   });
 
   it('a hover that has not pressed does not seek, and a press does', () => {

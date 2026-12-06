@@ -440,6 +440,82 @@ describe('manual navigation', () => {
       for (const b of seen) expect(Math.min(b, 360 - b)).toBeLessThan(30); // 350, 355 ... never near 180
     });
 
+    const lastJump = (map: FakeMap) =>
+      map.calls.filter(([n]) => n === 'jumpTo').at(-1)?.[1] as { center: [number, number]; zoom: number; bearing: number; pitch: number; elevation?: number };
+
+    it('reads the camera to blend from on the first blend frame: a move of the user\'s that is still easing when «Følg» is pressed does not make frame one jump back', () => {
+      const { controller, frames, map } = detached();
+      controller.follow();
+      // The user's zoom button or fit goes on easing after the press, and has moved the camera by the time the first frame draws.
+      Object.assign(map, { center: [10.04, 60.05], zoom: 12.5 });
+      frames.frame();
+      const first = lastJump(map);
+      expect(first.center[0]).toBeCloseTo(10.04, 9);
+      expect(first.center[1]).toBeCloseTo(60.05, 9);
+      expect(first.zoom).toBeCloseTo(12.5, 9);
+    });
+
+    it('in 2D the blend goes to pitch 0 and the preset zoom with no elevation, and starts from the user\'s camera', () => {
+      const s = setup({ easeMs: 800, mode: '2d' });
+      s.controller.play();
+      s.frames.run(2000);
+      s.map.fireUserMove();
+      Object.assign(s.map, { center: [10.02, 60.03], zoom: 11.5, bearing: 200, pitch: 20, centerElevation: 300 });
+      s.controller.follow();
+      s.frames.frame();
+      const start = lastJump(s.map);
+      expect(start.pitch).toBeCloseTo(20, 9);
+      expect(start.zoom).toBeCloseTo(11.5, 9);
+      expect(start).not.toHaveProperty('elevation'); // the 2D rig has none, so the blend leaves it to the map
+      s.frames.run(400);
+      const mid = lastJump(s.map);
+      expect(mid.pitch).toBeGreaterThan(0);
+      expect(mid.pitch).toBeLessThan(20);
+      s.frames.run(1000);
+      const end = lastJump(s.map);
+      expect(end.pitch).toBe(0);
+      expect(end.zoom).toBe(15);
+      expect(end).not.toHaveProperty('elevation');
+      expect(end.center[0]).toBeCloseTo(10, 9);
+      expect(Math.min(end.bearing, 360 - end.bearing)).toBeLessThan(1);
+      expect(s.controller.getState().following).toBe(true);
+      expect(s.controller.getState().playing).toBe(true);
+    });
+
+    it('during a cut: following again blends into the camera of the cut, which goes on to the second segment', () => {
+      const gapped = doc([north(10, 60, 1500), north(10.5, 61, 1500)]);
+      const { controller, frames, map, cuts } = setup({ route: gapped, easeMs: 800 });
+      controller.play();
+      frames.run(30_900); // the 800 ms ease, then 30 s to 1500 m: the fade has begun
+      expect(cuts).toHaveLength(1);
+      map.fireUserMove();
+      expect(controller.getState().following).toBe(false);
+      Object.assign(map, { center: [10.02, 60.03], zoom: 11.5, bearing: 200, pitch: 20, centerElevation: 300 });
+      controller.follow();
+      expect(controller.getState().following).toBe(true);
+      expect(controller.getState().playing).toBe(true);
+      frames.run(3000);
+      expect(controller.getState().playing).toBe(true);
+      expect(controller.getState().progress_m).toBeGreaterThan(1500);
+      expect(lastJump(map).center[0]).toBeCloseTo(10.5, 6);
+      expect(cuts).toHaveLength(1);
+    });
+
+    it('a seek during the blend snaps the camera to the rig and ends the blend', () => {
+      const { controller, frames, map } = detached();
+      controller.follow();
+      frames.run(300);
+      expect(lastJump(map).center[0]).toBeGreaterThan(10.001); // still on its way from the user's camera
+      controller.seek(1000);
+      const snapped = lastJump(map);
+      expect(snapped.center[0]).toBeCloseTo(10, 9);
+      expect(snapped.center[1]).toBeCloseTo(60 + 1000 / METRES_PER_DEG, 6);
+      frames.frame();
+      expect(lastJump(map).center[0]).toBeCloseTo(10, 9); // no blend any more: the camera is the rig's
+      expect(controller.getState().following).toBe(true);
+      expect(controller.getState().playing).toBe(true);
+    });
+
     it('does nothing while the camera already follows, and nothing while nothing plays', () => {
       const { controller, frames, map, states } = setup({ easeMs: 800 });
       controller.follow(); // idle
