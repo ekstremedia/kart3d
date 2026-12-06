@@ -1,9 +1,9 @@
 // Frame times of the flyover in headless Chrome on this machine (real GPU), for docs/performance.md.
 //
 //   npm run build && npm --prefix demo run build
-//   npm --prefix demo run frametime            (about 6 minutes: it plays the routes to the end)
+//   npm --prefix demo run frametime            (about 6 minutes: it plays the routes to the end; at 2x the 5 km walk takes 40 s, the 20 km bike ride and the 60 km drive 150 s each, and at 8x a quarter of that)
 //
-// For each of the 5 km walk, the 20 km bike and the 60 km drive (with the drive preset), at 1x and at 4x, it opens the demo, drops the route's
+// For each of the 5 km walk, the 20 km bike and the 60 km drive (with the drive preset), at 2x and at 8x (the ground speeds the numbers in docs/performance.md were measured at, when they were called 1x and 4x), it opens the demo, drops the route's
 // GPX file, waits for the map to settle, plays the flyover to the end, and records the interval between
 // requestAnimationFrame callbacks (a loop of its own, started with the playback). It prints the
 // median, 95th and 99th percentile, the longest, and the share of frames over 33.4 ms (a missed
@@ -11,8 +11,10 @@
 //
 // This measures the page on a desktop GPU. It says nothing about a phone.
 //
-// Env: CHROME (default macOS Google Chrome), W, H, DPR (viewport, default 1280x800 @1),
-//      ONLY (a case name, e.g. "bike20 4x", to run one), BASE (a running dev server).
+// Env: CHROME (a Chromium or Chrome to run; unset, Playwright's own browser), W, H, DPR (viewport, default 1280x800 @1),
+//      ONLY (a case name, e.g. "bike20 8x", to run one), BASE (a running dev server),
+//      MARKER (e.g. "arrow": the demo's ?marker= value, to measure with a marker of the page's own),
+//      THROTTLE (a CPU slowdown factor such as 4; default 1).
 import { chromium } from 'playwright-core';
 import { preview } from 'vite';
 import { readFileSync } from 'node:fs';
@@ -22,21 +24,25 @@ import { cpus, totalmem, release } from 'node:os';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const demoDir = join(here, '..');
-const CHROME = process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+// Unset (or empty): no executablePath, so Playwright uses its own browser (npx playwright install chromium).
+const CHROME = process.env.CHROME || undefined;
 const W = Number(process.env.W ?? 1280), H = Number(process.env.H ?? 800), DPR = Number(process.env.DPR ?? 1);
 
 const server = process.env.BASE ? null : await preview({ root: demoDir, base: process.env.DEMO_BASE ?? '/kart3d/', preview: { port: 4175, strictPort: false, open: false } });
 const URL_ = process.env.BASE ?? server.resolvedUrls.local[0];
 const V = 'window.kart3dDemo.viewer';
+// MARKER=arrow opens the demo with ?marker=arrow (the page's own marker element in place of the round one), to measure what it costs.
+const MARKER = process.env.MARKER ?? '';
+const THROTTLE = Number(process.env.THROTTLE ?? 1);
 
 const cases = [
-  { name: 'walk5 1x', file: 'synthetic-walk-5km.gpx', speed: 1 },
-  { name: 'walk5 4x', file: 'synthetic-walk-5km.gpx', speed: 4 },
-  { name: 'bike20 1x', file: 'synthetic-bike-20km.gpx', speed: 1 },
-  { name: 'bike20 4x', file: 'synthetic-bike-20km.gpx', speed: 4 },
+  { name: 'walk5 2x', file: 'synthetic-walk-5km.gpx', speed: 2 },
+  { name: 'walk5 8x', file: 'synthetic-walk-5km.gpx', speed: 8 },
+  { name: 'bike20 2x', file: 'synthetic-bike-20km.gpx', speed: 2 },
+  { name: 'bike20 8x', file: 'synthetic-bike-20km.gpx', speed: 8 },
   // The drive preset (a GPX file carries no activity: the demo's «Type tur» selector sets it before the file is dropped).
-  { name: 'drive60 1x', file: 'synthetic-drive-60km.gpx', speed: 1, activity: 'drive' },
-  { name: 'drive60 4x', file: 'synthetic-drive-60km.gpx', speed: 4, activity: 'drive' },
+  { name: 'drive60 2x', file: 'synthetic-drive-60km.gpx', speed: 2, activity: 'drive' },
+  { name: 'drive60 8x', file: 'synthetic-drive-60km.gpx', speed: 8, activity: 'drive' },
 ].filter((c) => !process.env.ONLY || c.name === process.env.ONLY);
 
 const browser = await chromium.launch({ executablePath: CHROME, headless: true, args: ['--enable-webgl', '--ignore-gpu-blocklist'] });
@@ -53,13 +59,19 @@ const row = (name, st, extra = '') => `| ${name} | ${st.n} | ${f1(st.avg)} | ${f
 async function open() {
   const ctx = await browser.newContext({ viewport: { width: W, height: H }, deviceScaleFactor: DPR });
   const page = await ctx.newPage();
-  await page.goto(URL_, { waitUntil: 'domcontentloaded' });
+  // THROTTLE=4 slows the page's CPU four times (as docs/performance.md does), so a cost shows on a GPU and a CPU as fast as this one.
+  if (THROTTLE > 1) await (await ctx.newCDPSession(page)).send('Emulation.setCPUThrottlingRate', { rate: THROTTLE });
+  await page.goto(MARKER ? `${URL_}?marker=${MARKER}` : URL_, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction('window.kart3dDemo && window.kart3dDemo.viewer', null, { timeout: 30000 });
   await page.waitForFunction(`${V}.getState().terrain === 'ok' && ${V}.getRoute() !== null`, null, { timeout: 60000 });
   return { ctx, page };
 }
 async function dropGpx(page, file, activity = '') {
-  await page.locator('#activity').selectOption(activity);
+  // «Type tur» is in the dialog of «Åpne rute» (closed until it is opened), so only a case that sets one opens it.
+  if (activity) {
+    await page.locator('#demo-open').click();
+    await page.locator('#activity').selectOption(activity);
+  }
   const text = readFileSync(join(here, '../../test/fixtures', file), 'utf8');
   await page.evaluate(({ text }) => {
     const dt = new DataTransfer();

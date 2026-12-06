@@ -17,6 +17,7 @@ import { detectWebGl } from './webgl.js';
 import { fetchTileImage } from '../terrain/browserTiles.js';
 import type { MapInit, ViewerDeps } from './viewer.js';
 import type { MapLike } from './mapLike.js';
+import { markerFactory, type MarkerInit } from './hostMarker.js';
 
 /** How far a user may zoom in. Above the basemap's own maximum (z18), the tiles are scaled up. */
 const MAX_ZOOM = 20;
@@ -38,10 +39,26 @@ function createMap(container: HTMLElement, init: MapInit): MapLike {
   return map as unknown as MapLike;
 }
 
+/**
+ * A host's own marker is a MapLibre `Marker`: it places an element on the terrain, flat on the map, smoothly, and dims it where the
+ * terrain hides it. The factory keeps the map and the real class out of the rest of the code (`hostMarker.ts` knows `MarkerLike` only),
+ * and makes one marker per element however often it is given (see `markerFactory`).
+ */
+const createMarker = markerFactory((init: MarkerInit) => {
+  const marker = new maplibregl.Marker(init);
+  return {
+    setLngLat: (lngLat) => marker.setLngLat(lngLat),
+    setRotation: (degrees) => marker.setRotation(degrees),
+    addTo: (map) => marker.addTo(map as unknown as maplibregl.Map),
+    remove: () => marker.remove(),
+  };
+});
+
 // The frame loop, visibility, reduced-motion and system-theme lookups default to the page's own (src/flyover/env.ts).
 export const realDeps: ViewerDeps = {
   hasWebGl: () => detectWebGl(),
   createMap,
+  createMarker,
   mountUi,
   fetchTerrainTile: fetchTileImage,
   // The route's colours are the host's CSS variables, converted to what MapLibre parses (ui/colors.ts).

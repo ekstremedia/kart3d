@@ -1,5 +1,5 @@
-// Browser checks for the kart3d demo, in headless Chrome (playwright-core, your installed Chrome;
-// no browser download). Prints PASS or FAIL per check and exits 1 if any failed.
+// Browser checks for the kart3d demo, in headless Chrome (playwright-core: the Chrome or Chromium that CHROME names, or Playwright's
+// own browser when it is unset). Prints PASS or FAIL per check and exits 1 if any failed.
 //
 //   npm run build               (at the repository root: builds the library)
 //   npm --prefix demo run build (builds the demo)
@@ -18,12 +18,13 @@
 // (8) destroy, and ten opens and closes, leak nothing; (9) the flyover with the terrain host blocked
 // (flat); (10) a lost WebGL context; (11) the drive preset, chosen with the «Type tur» selector in the dialog of «Åpne rute»;
 // (12) a phone-sized screen (390 x 844 at DPR 3); (13) ?hud=1, the frame-time readout, on a desktop
-// and a phone screen; (14) the shell (rail, dock, status line, «Fortsett»): at six sizes (four screens and
+// and a phone screen; (14) the shell (rail, dock, status line, «Følg»): at six sizes (four screens and
 // two boxes) nothing overlaps or leaves the viewer, targets are 44 px on touch, the lists stay inside, and
 // every vertex of the route is clear of the interface in the untouched opening view (while the profile
 // loads and when it is ready) and after «Vis hele ruta»; then the lists (Escape, a press outside, a
 // choice, arrow keys), the compass (needle, north up keeping the tilt, also during a flyover), and zoom,
-// compass and «Vis hele ruta» pausing a flyover as the user's own pause, and the profile's button (one slider whether it is shown or
+// compass and «Vis hele ruta» letting go of a 3D flyover's camera, the compass of a 2D flyover switching north up instead (the map turns
+// north over a short ease, the marker keeps moving, another press turns it with the route again, the choice lasts), and the profile's button (one slider whether it is shown or
 // hidden, the dock's height following it, «Vis hele ruta» measuring the dock as it is then). Run 6 also covers the readout and the
 // scrub bar; run 9 the scrub bar with no heights; (15) the route card: the example's title and distance, a route with totals, a long
 // title, setRoute(null), the theme, English words and numbers, and nothing time-shaped anywhere in the interface for a route with
@@ -51,7 +52,15 @@
 // and a looser policy of the page's own; the server-rendered container's style attribute under style-src 'self'; the policy's header on
 // every kind of file; (19) a host-shaped route (2000 vertices, two segments, a drive, no times, some heights missing, four totals) in
 // a host-shaped page: the card, the profile's break, the host's colours, a full flyover with its one cut, nothing time-shaped, and
-// twenty theme flips while it plays.
+// twenty theme flips while it plays; (20) full screen: the rail's button, in and out with the button, with Escape (the CSS one) and with the
+// E key, in light and dark, on a desktop and on a phone, with the browser's Fullscreen API as it is and with it taken away (iPhone Safari's
+// case: the CSS fallback), the element and the canvas filling the window at once and the size they were afterwards, a flyover carrying on,
+// the host's --kart3d-accent still applying, the page not scrolling behind and put back, and destroy() while in full screen; and on a page
+// that scrolls (on <html>, or on <body>) the CSS full screen not moving it and leaving it exactly where it was (scrollY before == after).
+// In the case that has the API the browser's own path must run (or a NOTE says it was refused and was not exercised).
+// (21) a marker of the page's own (?marker=arrow); (22) a cursor the host moves (?cursor=1, `setCursor`): the second marker and the profile's
+// tick (and the scrub bar's) in both themes, a distance, a snapped coordinate, a far one, a clamped one, 2D and 3D, while the flyover plays and
+// with its camera let go (the camera exactly where it was), `stop()` and `setRoute()` clearing it, and with a host marker set.
 //
 // DEMO_STRICT=1 serves the demo of the first 17 runs with that policy and meta too (the runs then poll what they wait for, string or
 // function, from here, because a policy without 'unsafe-eval' stops Playwright polling in the page). Any other value is a policy to
@@ -63,8 +72,8 @@
 // run while it is rare (at most max(2, 0.5 % of the run's tile requests)) and the viewer did not report tiles failing; each run
 // prints its tile traffic. Everything else fails (see `judge`). Nothing is retried or cached.
 //
-// Env: CHROME (the Chrome to run; it defaults to the macOS path /Applications/Google Chrome.app/...,
-//      so set it on Linux and Windows), OUT (screenshots dir, default <tmp>/kart3d-verify),
+// Env: CHROME (the path of the Chromium or Chrome to run; unset, Playwright's own browser is used:
+//      `npx playwright install chromium`), OUT (screenshots dir, default <tmp>/kart3d-verify),
 //      BASE (a running dev server to check instead of the built demo),
 //      W, H, DPR (viewport, default 1280x800 @1). Screenshots never go in the repository.
 import { chromium } from 'playwright-core';
@@ -96,7 +105,8 @@ function generateGpx(points) {
 
 const here = dirname(fileURLToPath(import.meta.url));
 const demoDir = join(here, '..');
-const CHROME = process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+// Unset (or empty): no executablePath, so Playwright uses its own browser (npx playwright install chromium).
+const CHROME = process.env.CHROME || undefined;
 const OUT = process.env.OUT ?? join(tmpdir(), 'kart3d-verify');
 const W = Number(process.env.W ?? 1280), H = Number(process.env.H ?? 800), DPR = Number(process.env.DPR ?? 1);
 mkdirSync(OUT, { recursive: true });
@@ -313,7 +323,7 @@ const chooseSpeed = async (page, speed) => {
   await page.getByRole('menuitemradio', { name: `${String(speed).replace('.', ',')}×`, exact: true }).click();
 };
 // Where the built-in interface's parts are, as the page lays them out: the boxes of the rail, the dock, the status line, the credits,
-// the route card and «Fortsett»; every pair of those that overlaps; every button or list item smaller than 44 x 44 px; every part
+// the route card and «Følg»; every pair of those that overlaps; every button or list item smaller than 44 x 44 px; every part
 // outside the viewer's box; every control something else is on top of; the rail's columns; and the height of the dock's three buttons.
 const layoutProbe = (page) =>
   page.evaluate(() => {
@@ -341,11 +351,11 @@ const layoutProbe = (page) =>
       });
     };
     const rects = {};
-    for (const [name, sel] of Object.entries({ rail: '.kart3d-rail', dock: '.kart3d-dock', status: '.kart3d-status', credits: '.kart3d-credits', card: '.kart3d-card', resume: '.kart3d-resume', profile: '.kart3d-profile' })) {
+    for (const [name, sel] of Object.entries({ rail: '.kart3d-rail', dock: '.kart3d-dock', status: '.kart3d-status', credits: '.kart3d-credits', card: '.kart3d-card', follow: '.kart3d-follow', profile: '.kart3d-profile' })) {
       const b = box(sel);
       if (b) rects[name] = b;
     }
-    const zones = ['rail', 'dock', 'status', 'credits', 'card', 'resume'].filter((n) => rects[n]);
+    const zones = ['rail', 'dock', 'status', 'credits', 'card', 'follow'].filter((n) => rects[n]);
     const overlaps = [];
     for (let i = 0; i < zones.length; i++) for (let j = i + 1; j < zones.length; j++) {
       const a = rects[zones[i]], b = rects[zones[j]];
@@ -361,7 +371,7 @@ const layoutProbe = (page) =>
     return {
       rects, overlaps, small, outside, dockRow,
       railColumns: new Set(railButtons.map((b) => Math.round(b.getBoundingClientRect().x))).size,
-      coveredControls: [...document.querySelectorAll('.kart3d-rail button, .kart3d-dock button, .kart3d-resume')].filter(shown).filter((b) => !hit(b)).map((b) => b.className),
+      coveredControls: [...document.querySelectorAll('.kart3d-rail button, .kart3d-dock button, .kart3d-follow')].filter(shown).filter((b) => !hit(b)).map((b) => b.className),
       // The status line takes no pointer event: a press or a drag on it reaches whatever is under it (the map).
       statusInert: shown(status) ? getComputedStyle(status).pointerEvents === 'none' && (() => { const b = status.getBoundingClientRect(); const t = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2); return !!t && !status.contains(t); })() : null,
       profileFree: shown(profile) ? hit(profile) : null,
@@ -913,7 +923,7 @@ console.log('\n== 6. The flyover and the elevation profile (real tiles) ==');
   await readyWithRoute(page);
   await page.evaluate(`window.__prog = []; ${V}.on('progress', (p) => window.__prog.push(p))`);
   const fly = await flyoverOf(page);
-  check('the viewer opens still, on the whole route: not playing, progress 0, 5 km that take 40 s at 1x, foot preset', !fly.playing && fly.progress_m === 0 && Math.abs(fly.length_m - 5000) < 80 && Math.abs(fly.duration_s - 40) < 1 && fly.preset === 'foot' && !fly.pausedByUser, JSON.stringify(fly));
+  check('the viewer opens still, on the whole route: not playing, progress 0, 5 km that take 80 s at 1x, foot preset', !fly.playing && fly.progress_m === 0 && Math.abs(fly.length_m - 5000) < 80 && Math.abs(fly.duration_s - 80) < 1 && fly.preset === 'foot' && fly.following === true, JSON.stringify(fly));
   check('opening still: the whole route is in view and the camera is at the 3D start tilt', (await routeInView(page)) && Math.abs((await introspect(page)).pitch - 60) < 1.5);
 
   // The profile: ONE height source. The example route has no heights, so it comes from the terrain tiles.
@@ -956,7 +966,7 @@ console.log('\n== 6. The flyover and the elevation profile (real tiles) ==');
   const m1 = (await flyoverOf(page)).progress_m;
   await sleep(page, 4500);
   const f2 = await flyoverOf(page);
-  check('play moves the camera along the route: progress grows at about 125 m/s (5 km in 40 s)', f2.progress_m - m1 > 400 && f2.progress_m - m1 < 700, `${m1.toFixed(0)} -> ${f2.progress_m.toFixed(0)} m in 4.5 s`);
+  check('play moves the camera along the route: progress grows at about 62 m/s (5 km in 80 s)', f2.progress_m - m1 > 200 && f2.progress_m - m1 < 350, `${m1.toFixed(0)} -> ${f2.progress_m.toFixed(0)} m in 4.5 s`);
   const near = await distanceToRoute(page, f2.position);
   check('the playhead is on the route line (nearest route vertex within 25 m)', near < 25, `${near.toFixed(1)} m`);
   const cam = await page.evaluate(`(() => { const m = ${MAP}; const c = m.getCenter(); const f = ${V}.getFlyover(); return { centreOff: Math.hypot((c.lng - f.position[0]) * 111195 * Math.cos(f.position[1] * Math.PI / 180), (c.lat - f.position[1]) * 111195), pitch: m.getPitch(), terrain: !!m.getTerrain() }; })()`);
@@ -974,7 +984,7 @@ console.log('\n== 6. The flyover and the elevation profile (real tiles) ==');
   const v1 = Number(await page.locator('.kart3d-profile').getAttribute('aria-valuenow'));
   await sleep(page, 1500);
   const v2 = Number(await page.locator('.kart3d-profile').getAttribute('aria-valuenow'));
-  check('the profile marker follows the flyover (the slider value grows)', v2 > v1 + 100, `${v1} -> ${v2}`);
+  check('the profile marker follows the flyover (the slider value grows)', v2 > v1 + 50, `${v1} -> ${v2}`);
 
   // Pause and resume.
   await page.getByRole('button', { name: 'Pause', exact: true }).click();
@@ -985,19 +995,19 @@ console.log('\n== 6. The flyover and the elevation profile (real tiles) ==');
   await page.getByRole('button', { name: 'Spill av', exact: true }).click();
   await sleep(page, 2500);
   const pc = await flyoverOf(page);
-  check('resume continues from the same metre, not from zero', pc.playing && pc.progress_m > pa.progress_m + 150 && pc.progress_m < pa.progress_m + 500, `${pa.progress_m.toFixed(0)} -> ${pc.progress_m.toFixed(0)}`);
+  check('resume continues from the same metre, not from zero', pc.playing && pc.progress_m > pa.progress_m + 75 && pc.progress_m < pa.progress_m + 250, `${pa.progress_m.toFixed(0)} -> ${pc.progress_m.toFixed(0)}`);
 
   // Speeds.
   const rates = {};
-  for (const speed of [0.5, 1, 2, 4]) {
+  for (const speed of [0.5, 1, 2, 4, 8]) {
     await chooseSpeed(page, speed);
     await page.evaluate(`${V}.seek(300)`);
     await sleep(page, 400);
     rates[speed] = await measureRate(page, 2000);
   }
-  const base = 5000 / 40;
-  check('each speed changes the rate: 0.5x, 1x, 2x and 4x are 62, 125, 250 and 500 m/s within 20 %', [0.5, 1, 2, 4].every((sp) => Math.abs(rates[sp] / (base * sp) - 1) < 0.2), Object.entries(rates).map(([k, r]) => `${k}x=${r.toFixed(0)}`).join(' '));
-  check('speed ratios: 4x is about 8 times 0.5x', rates[4] / rates[0.5] > 6.4 && rates[4] / rates[0.5] < 9.6, (rates[4] / rates[0.5]).toFixed(2));
+  const base = 5000 / 80;
+  check('each speed changes the rate: 0.5x, 1x, 2x, 4x and 8x are 31, 62, 125, 250 and 500 m/s within 20 %', [0.5, 1, 2, 4, 8].every((sp) => Math.abs(rates[sp] / (base * sp) - 1) < 0.2), Object.entries(rates).map(([k, r]) => `${k}x=${r.toFixed(0)}`).join(' '));
+  check('speed ratios: 8x is about 16 times 0.5x', rates[8] / rates[0.5] > 12.8 && rates[8] / rates[0.5] < 19.2, (rates[8] / rates[0.5]).toFixed(2));
   await chooseSpeed(page, 1);
   const cont = await page.evaluate(`(() => { const v = ${V}; v.seek(1000); const a = v.getFlyover().progress_m; v.setSpeed(4); const b = v.getFlyover().progress_m; v.setSpeed(1); return [a, b, v.getFlyover().progress_m]; })()`);
   check('changing speed mid-flight keeps the position (no jump)', Math.abs(cont[1] - cont[0]) < 1 && Math.abs(cont[2] - cont[1]) < 1, `${cont.join(' ')} (a change of rate would show as a jump of metres; the 0.1 m is the frame's own time)`);
@@ -1011,7 +1021,7 @@ console.log('\n== 6. The flyover and the elevation profile (real tiles) ==');
   check('stop returns to 0, not playing, the marker and the walked line cleared', st.progress_m === 0 && !st.playing && markers.pos === 0 && markers.walked === 0, JSON.stringify({ st: st.progress_m, ...markers }));
   check('stop returns to the whole-route view: route in view, north up, 3D tilt', (await routeInView(page)) && Math.abs(stCam.bearing) < 2 && Math.abs(stCam.pitch - 60) < 1.5, `bearing ${stCam.bearing.toFixed(1)} pitch ${stCam.pitch.toFixed(1)}`);
 
-  // Manual navigation: a mouse drag on the map pauses; «Fortsett» picks up at the same metre.
+  // Free look: a mouse drag on the map lets go of the camera and the flyover plays on; «Følg» brings the camera back, with no stop.
   await page.getByRole('button', { name: 'Spill av', exact: true }).click();
   await sleep(page, 3000);
   await page.mouse.move(640, 330);
@@ -1020,26 +1030,60 @@ console.log('\n== 6. The flyover and the elevation profile (real tiles) ==');
   await page.mouse.up();
   await sleep(page, 300);
   const mp = await flyoverOf(page);
-  const resumeBtn = page.getByRole('button', { name: 'Fortsett', exact: true });
-  check('a drag on the map pauses the flyover, as the user\'s pause, and shows «Fortsett»', !mp.playing && mp.pausedByUser && (await resumeBtn.isVisible()), JSON.stringify({ playing: mp.playing, byUser: mp.pausedByUser }));
-  await sleep(page, 800);
-  check('while paused by the user the playhead does not move', Math.abs((await flyoverOf(page)).progress_m - mp.progress_m) < 0.5);
-  await resumeBtn.click();
-  await sleep(page, 350);
-  const rp = await flyoverOf(page);
-  check('«Fortsett» eases back first: the playhead has not moved from the same metre 350 ms later', rp.playing && Math.abs(rp.progress_m - mp.progress_m) < 1, `${mp.progress_m.toFixed(1)} -> ${rp.progress_m.toFixed(1)}`);
-  await sleep(page, 3000);
-  const rq = await flyoverOf(page);
-  check('then the flyover goes on from that metre, and «Fortsett» is gone', rq.progress_m > mp.progress_m + 150 && !rq.pausedByUser && !(await resumeBtn.isVisible()), `${mp.progress_m.toFixed(0)} -> ${rq.progress_m.toFixed(0)}`);
+  const followBtn = page.getByRole('button', { name: 'Følg', exact: true });
+  check('a drag on the map does not pause the flyover: it plays on with the camera let go, and shows «Følg»', mp.playing && mp.following === false && (await followBtn.isVisible()), JSON.stringify({ playing: mp.playing, following: mp.following }));
+  const centreAt = () => page.evaluate(`(() => { const c = ${MAP}.getCenter(); return [c.lng, c.lat]; })()`);
+  const metresBetween = (a, b) => Math.hypot((a[0] - b[0]) * 111195 * Math.cos((a[1] * Math.PI) / 180), (a[1] - b[1]) * 111195);
+  const detachedCentre = await centreAt();
+  await sleep(page, 1500);
+  const mq = await flyoverOf(page);
+  check('while the camera is let go the playhead keeps its rate (about 62 m/s at 1x) and the marker moves', mq.playing && mq.progress_m > mp.progress_m + 60 && mq.position[1] !== mp.position[1], `${mp.progress_m.toFixed(0)} -> ${mq.progress_m.toFixed(0)}`);
+  check('and the flyover does not touch the camera: the centre is where the drag left it', metresBetween(detachedCentre, await centreAt()) < 1, `${metresBetween(detachedCentre, await centreAt()).toFixed(2)} m`);
   await page.screenshot({ path: join(OUT, '12-after-manual.png') });
 
-  // Wheel zoom is a manual move too.
+  // «Følg»: the camera comes back to the marker in about a second while the playhead goes on, and no frame jumps.
+  const markerFromCentre = async () => metresBetween(await centreAt(), (await flyoverOf(page)).position);
+  const away = await markerFromCentre();
+  const trackP = page.evaluate(`new Promise((resolve) => { const out = []; const t0 = performance.now(); const m = ${MAP}; const tick = () => { const c = m.getCenter(); out.push([performance.now(), c.lng, c.lat]); if (performance.now() - t0 < 2200) requestAnimationFrame(tick); else resolve(out); }; requestAnimationFrame(tick); })`);
+  const beforeFollow = await flyoverOf(page);
+  await followBtn.click();
+  await sleep(page, 350);
+  const fp = await flyoverOf(page);
+  check('«Følg» does not hold the playhead: it has moved on 350 ms later, and the flyover is following', fp.playing && fp.following === true && fp.progress_m > beforeFollow.progress_m + 10, `${beforeFollow.progress_m.toFixed(1)} -> ${fp.progress_m.toFixed(1)}`);
+  const track = await trackP;
+  const steps = track.slice(1).map((t, i) => metresBetween([track[i][1], track[i][2]], [t[1], t[2]]));
+  const stepLimit = away * 0.1 + 8; // a smoothstep blend moves at most about 3 % of the way a frame; the marker itself, a metre or two
+  check(`the camera is back on the marker after the blend (${away.toFixed(0)} m away to ${(await markerFromCentre()).toFixed(0)} m)`, (await markerFromCentre()) < 25 && !(await followBtn.isVisible()), `${(await markerFromCentre()).toFixed(1)} m`);
+  check(`no frame of the way back jumps: the largest step is ${Math.max(...steps).toFixed(1)} m, under ${stepLimit.toFixed(0)} m`, Math.max(...steps) < stepLimit, `frames ${steps.length}`);
+  check('the flyover went on all through it', (await flyoverOf(page)).progress_m > fp.progress_m + 60);
+
+  // Wheel zoom is a manual move too: it lets go of the camera, and «Følg» brings it back.
   await page.mouse.move(640, 330);
   await page.mouse.wheel(0, -200);
   await sleep(page, 400);
-  check('a mouse wheel zoom on the map pauses it too', (await flyoverOf(page)).pausedByUser);
-  await resumeBtn.click();
+  const wheeled = await flyoverOf(page);
+  check('a mouse wheel zoom on the map lets go of the camera too, and the flyover plays on', wheeled.playing && wheeled.following === false && (await followBtn.isVisible()));
+  await followBtn.click();
   await sleep(page, 1200);
+  check('«Følg» again: following, and the pill is gone', (await flyoverOf(page)).following === true && !(await followBtn.isVisible()));
+
+  // Pause, move the map, play: nothing plays on the move, and the next play eases back to the rig (the playhead held for the ease) and follows.
+  await page.getByRole('button', { name: 'Pause', exact: true }).click();
+  await page.mouse.move(640, 330);
+  await page.mouse.down();
+  await page.mouse.move(700, 380, { steps: 6 });
+  await page.mouse.up();
+  await sleep(page, 300);
+  const pm = await flyoverOf(page);
+  check('a drag while paused plays nothing and detaches the camera, with no «Følg» (nothing is playing)', !pm.playing && pm.following === false && !(await followBtn.isVisible()), JSON.stringify({ playing: pm.playing, following: pm.following }));
+  const pausedAway = await markerFromCentre();
+  await page.getByRole('button', { name: 'Spill av', exact: true }).click();
+  await sleep(page, 350);
+  const pe = await flyoverOf(page);
+  check('play after it eases back first: following again, the playhead still at the same metre 350 ms later', pe.playing && pe.following === true && Math.abs(pe.progress_m - pm.progress_m) < 1, `${pm.progress_m.toFixed(1)} -> ${pe.progress_m.toFixed(1)}`);
+  await sleep(page, 1800);
+  const pf = await flyoverOf(page);
+  check(`then it plays on with the camera on the marker again (${pausedAway.toFixed(0)} m away to ${(await markerFromCentre()).toFixed(0)} m)`, pf.playing && pf.progress_m > pm.progress_m + 50 && (await markerFromCentre()) < 25, `${pm.progress_m.toFixed(0)} -> ${pf.progress_m.toFixed(0)}`);
 
   // The profile is the timeline: a tap seeks, a drag scrubs, the keys step.
   await page.getByRole('button', { name: 'Pause', exact: true }).click();
@@ -1151,20 +1195,20 @@ console.log('\n== 6. The flyover and the elevation profile (real tiles) ==');
   const hid = await flyoverOf(page);
   await sleep(page, 800);
   const hid2 = await flyoverOf(page);
-  check('a hidden tab pauses the flyover (not as the user\'s pause), and it stays paused when the tab comes back', !hid.playing && !hid.pausedByUser && hid2.progress_m === hid.progress_m, JSON.stringify({ playing: hid.playing, byUser: hid.pausedByUser }));
+  check('a hidden tab pauses the flyover, and it stays paused when the tab comes back', !hid.playing && hid2.progress_m === hid.progress_m, JSON.stringify({ playing: hid.playing }));
   await page.evaluate(() => { delete document.visibilityState; document.dispatchEvent(new Event('visibilitychange')); });
   await sleep(page, 500);
   check('...and it still stays paused until asked', !(await flyoverOf(page)).playing);
   await page.getByRole('button', { name: 'Stopp', exact: true }).click();
 
   // End: the playhead reaches the end and stops.
-  await page.evaluate(`${V}.setSpeed(4); ${V}.seek(${V}.getFlyover().length_m - 300); ${V}.play()`);
+  await page.evaluate(`${V}.setSpeed(8); ${V}.seek(${V}.getFlyover().length_m - 300); ${V}.play()`);
   await page.waitForFunction(`${V}.getFlyover().ended`, null, { timeout: 15000 });
   const end = await flyoverOf(page);
   check('playing to the end stops there: ended, not playing, progress = length', end.ended && !end.playing && Math.abs(end.progress_m - end.length_m) < 1, JSON.stringify({ ended: end.ended, p: end.progress_m }));
   await page.getByRole('button', { name: 'Stopp', exact: true }).click();
 
-  // «Vis hele ruta» while the flyover plays: it is the user moving the camera, so the flyover pauses (as the user's pause) and the whole route is shown.
+  // «Vis hele ruta» while the flyover plays: it is the user moving the camera, so the camera is let go (the flyover plays on) and the whole route is shown.
   await page.evaluate(`${V}.setSpeed(1); ${V}.seek(1500); ${V}.play()`);
   await sleep(page, 1200);
   check('before «Vis hele ruta»: the flyover is playing', (await flyoverOf(page)).playing);
@@ -1174,9 +1218,11 @@ console.log('\n== 6. The flyover and the elevation profile (real tiles) ==');
   const fitAt = fitted.progress_m;
   await settle(page).catch(() => {});
   const afterFit = await flyoverOf(page);
-  check('«Vis hele ruta» during playback pauses the flyover as the user\'s own pause: not playing, pausedByUser, and the playhead stays', !fitted.playing && fitted.pausedByUser && Math.abs(afterFit.progress_m - fitAt) < 0.5, JSON.stringify({ playing: fitted.playing, byUser: fitted.pausedByUser, moved: afterFit.progress_m - fitAt }));
+  check('«Vis hele ruta» during playback lets go of the camera and the flyover plays on: playing, not following, the playhead moves, the marker moves', fitted.playing && fitted.following === false && afterFit.progress_m > fitAt + 20, JSON.stringify({ playing: fitted.playing, following: fitted.following, moved: afterFit.progress_m - fitAt }));
   check('...and the camera is at the whole-route view (the flyover did not pull it back)', await routeInView(page));
-  check('...and the button says «Spill av» again (play continues from the same metre)', (await page.getByRole('button', { name: 'Spill av', exact: true }).count()) === 1);
+  check('...and «Følg» shows while the button says «Pause» (it is still playing)', (await page.getByRole('button', { name: 'Følg', exact: true }).count()) === 1 && (await page.getByRole('button', { name: 'Pause', exact: true }).count()) === 1);
+  await page.getByRole('button', { name: 'Stopp', exact: true }).click();
+  check('stop leaves the flyover following, and «Følg» gone', (await flyoverOf(page)).following === true && !(await page.getByRole('button', { name: 'Følg', exact: true }).isVisible()));
 
   // A second GPX dropped while the flyover plays: a clean start on the new route, nothing left over from the old one.
   await page.evaluate(`(() => {
@@ -1238,7 +1284,7 @@ console.log('\n== 7. A gap in the route is a cut, never a flight across it ==');
   check('the profile has a break at the gap (one segment ends, the next begins) and its heights come from the terrain', prof.breaks === 1 && prof.source === 'terrain', JSON.stringify(prof));
   const flyLen = (await flyoverOf(page)).length_m;
   check('the route length is the two stretches added: the gap has no length', Math.abs(flyLen - (1668 + 2224)) < 40, `${flyLen.toFixed(0)} m`);
-  await page.evaluate(`${V}.setSpeed(4); ${V}.play()`);
+  await page.evaluate(`${V}.setSpeed(8); ${V}.play()`);
   await page.waitForFunction(`${V}.getFlyover().ended`, null, { timeout: 40000 });
   const r = await page.evaluate(() => ({ cuts: window.__cuts, samples: window.__samples, fade: window.__fade, flyover: window.kart3dDemo.viewer.getFlyover() }));
   const onA = (p) => Math.abs(p[0] - A.lon) < 2e-4 && p[1] >= A.lat0 - 1e-4 && p[1] <= A.lat1 + 1e-4;
@@ -1363,7 +1409,7 @@ console.log('\n== 9. Terrain host blocked: the flyover still plays, flat ==');
   await sleep(page, 3500);
   const fly = await flyoverOf(page);
   const cam = await page.evaluate(`(() => { const m = ${MAP}; const c = m.getCenter(); const f = ${V}.getFlyover(); return { off: Math.hypot((c.lng - f.position[0]) * 111195 * Math.cos(f.position[1] * Math.PI / 180), (c.lat - f.position[1]) * 111195), pitch: m.getPitch(), zoom: m.getZoom(), mode: ${V}.getState().mode }; })()`);
-  check('flat flight: it plays (progress grows), the map is in 2D at pitch 0 centred on the playhead', fly.playing && fly.progress_m > 100 && cam.mode === '2d' && cam.pitch === 0 && cam.off < 40, JSON.stringify({ p: fly.progress_m, ...cam }));
+  check('flat flight: it plays (progress grows), the map is in 2D at pitch 0 centred on the playhead', fly.playing && fly.progress_m > 50 && cam.mode === '2d' && cam.pitch === 0 && cam.off < 40, JSON.stringify({ p: fly.progress_m, ...cam }));
   await page.screenshot({ path: join(OUT, '14-flat-flight.png') });
   await page.getByRole('button', { name: 'Pause', exact: true }).click();
   // A route that has heights gets its profile from them, even with the terrain host blocked.
@@ -1534,7 +1580,7 @@ for (const [label, size, mobile] of [['desktop', { width: W, height: H }, false]
     const e = document.getElementById('demo-hud');
     if (!e) return null;
     const b = e.getBoundingClientRect();
-    const overlaps = ['.kart3d-rail', '.kart3d-status', '.kart3d-dock', '.kart3d-resume', '.kart3d-credits', '.demo-bar', '#map'].flatMap((sel) =>
+    const overlaps = ['.kart3d-rail', '.kart3d-status', '.kart3d-dock', '.kart3d-follow', '.kart3d-credits', '.demo-bar', '#map'].flatMap((sel) =>
       [...document.querySelectorAll(sel)].filter((o) => !o.hidden && o.getBoundingClientRect().width > 0).filter((o) => {
         const r = o.getBoundingClientRect();
         return r.x < b.right && r.right > b.x && r.y < b.bottom && r.bottom > b.y;
@@ -1550,7 +1596,7 @@ for (const [label, size, mobile] of [['desktop', { width: W, height: H }, false]
   await browser.close();
 }
 // ------------------------------------------------------------------------------------------- run 14
-console.log('\n== 14. The shell (rail, dock, status line, «Fortsett»): nothing overlaps, targets are 44 px on touch, popovers stay inside ==');
+console.log('\n== 14. The shell (rail, dock, status line, «Følg»): nothing overlaps, targets are 44 px on touch, popovers stay inside ==');
 // Every vertex of the route, as the map projects it now: how many are off the viewer, how many are under the rail, the dock, the
 // credits or the route card (`bad` is the sum, 0 when the whole route is on the map and clear of the interface), and how many there are.
 const routeUnderShell = (page) =>
@@ -1615,7 +1661,7 @@ for (const { name, size, mobile, dpr, box } of SHELL_SIZES) {
   await page.evaluate(`${V}.fitRoute()`);
   await settle(page).catch(() => {});
   const still = await layoutProbe(page);
-  check(`${tag}: no two of rail, dock, status, credits, card slot and «Fortsett» overlap, and none is outside the viewer`, still.overlaps.length === 0 && still.outside.length === 0, JSON.stringify({ overlaps: still.overlaps, outside: still.outside, rects: still.rects }));
+  check(`${tag}: no two of rail, dock, status, credits, card slot and «Følg» overlap, and none is outside the viewer`, still.overlaps.length === 0 && still.outside.length === 0, JSON.stringify({ overlaps: still.overlaps, outside: still.outside, rects: still.rects }));
   check(`${tag}: ${mobile ? 'every button is at least 44 x 44 px on touch' : 'the buttons are laid out'} and none is covered`, (!mobile || still.small.length === 0) && still.coveredControls.length === 0, JSON.stringify({ small: still.small, covered: still.coveredControls }));
   check(`${tag}: zoom buttons ${mobile ? 'are not there on touch (a pinch zooms)' : 'are there with a mouse'}`, still.zoomShown === !mobile, String(still.zoomShown));
   const afterFit = await routeUnderShell(page);
@@ -1656,7 +1702,7 @@ for (const { name, size, mobile, dpr, box } of SHELL_SIZES) {
   await page.getByRole('button', { name: 'Nord opp', exact: true }).click();
   await sleep(page, 300);
   const paused = await layoutProbe(page);
-  check(`${tag}: paused by the user, «Fortsett» is shown and overlaps nothing`, !!paused.rects.resume && paused.overlaps.length === 0 && paused.outside.length === 0 && paused.coveredControls.length === 0, JSON.stringify({ resume: paused.rects.resume, overlaps: paused.overlaps, covered: paused.coveredControls }));
+  check(`${tag}: camera let go by the user, «Følg» is shown and overlaps nothing`, !!paused.rects.follow && paused.overlaps.length === 0 && paused.outside.length === 0 && paused.coveredControls.length === 0, JSON.stringify({ follow: paused.rects.follow, overlaps: paused.overlaps, covered: paused.coveredControls }));
   await noErrors(`${tag}: no page errors, no console errors`, page, log, { requests: false });
   await browser.close();
 }
@@ -1698,7 +1744,7 @@ for (const { name, size, mobile, dpr, box } of SHELL_SIZES) {
   const north = await introspect(page);
   check('compass: a press turns north up and keeps the tilt', Math.abs(north.bearing) < 0.5 && Math.abs(north.pitch - 55) < 1, `bearing ${north.bearing.toFixed(1)} pitch ${north.pitch.toFixed(1)}`);
   // The needle follows the bearing during a flyover too (the camera turns with the route).
-  await page.evaluate(`${V}.setSpeed(4); ${V}.seek(0); ${V}.play()`);
+  await page.evaluate(`${V}.setSpeed(8); ${V}.seek(0); ${V}.play()`); // 8x is the ground speed the old 4x had: the bearing turns as far in 4 s
   const samples = [];
   for (let i = 0; i < 8; i++) {
     await sleep(page, 500);
@@ -1709,7 +1755,7 @@ for (const { name, size, mobile, dpr, box } of SHELL_SIZES) {
   check('compass: during a flyover the needle keeps showing the camera\'s bearing (and the bearing did change)', Math.max(...bearings) - Math.min(...bearings) > 3 && samples.every((s) => Math.abs(s.shown + s.real) < 2), samples.map((s) => `${s.real.toFixed(0)}:${s.shown.toFixed(0)}`).join(' '));
   await page.evaluate(`${V}.stop()`);
   await settle(page).catch(() => {});
-  // Zoom, compass and «Vis hele ruta» during playback are the user's own pause.
+  // Zoom, compass and «Vis hele ruta» during playback are the user's own move: the camera is let go and the flyover plays on.
   // (Zoom has no button on a touch screen: it is checked with a mouse below.)
   for (const name of ['Nord opp', 'Vis hele ruta']) {
     await page.evaluate(`${V}.setSpeed(1); ${V}.seek(800); ${V}.play()`);
@@ -1718,22 +1764,88 @@ for (const { name, size, mobile, dpr, box } of SHELL_SIZES) {
     await page.getByRole('button', { name, exact: true }).click();
     await sleep(page, 400);
     const after = await flyoverOf(page);
-    const resume = await page.getByRole('button', { name: 'Fortsett', exact: true }).count();
-    check(`«${name}» during playback pauses the flyover as the user's own pause, and «Fortsett» appears`, before.playing && !after.playing && after.pausedByUser && resume === 1, JSON.stringify({ before: before.playing, playing: after.playing, pausedByUser: after.pausedByUser, resume }));
+    const follow = await page.getByRole('button', { name: 'Følg', exact: true }).count();
+    check(`«${name}» during playback lets go of the camera, the flyover plays on, and «Følg» appears`, before.playing && after.playing && after.following === false && after.progress_m > before.progress_m + 10 && follow === 1, JSON.stringify({ before: before.playing, playing: after.playing, following: after.following, follow }));
     if (name === 'Vis hele ruta') break;
     await page.evaluate(`${V}.stop()`);
     await settle(page).catch(() => {});
   }
   const metre = (await flyoverOf(page)).progress_m;
-  await page.getByRole('button', { name: 'Fortsett', exact: true }).click();
-  await sleep(page, 500);
-  const resumed = await flyoverOf(page);
-  check('«Fortsett» plays again from the same metre and goes away', resumed.playing && resumed.progress_m >= metre && (await page.getByRole('button', { name: 'Fortsett', exact: true }).count()) === 0, `${metre.toFixed(0)} -> ${resumed.progress_m.toFixed(0)}`);
+  await page.getByRole('button', { name: 'Følg', exact: true }).click();
+  await sleep(page, 1500);
+  const followed = await flyoverOf(page);
+  check('«Følg» brings the camera back with the flyover still playing from where it was, and goes away', followed.playing && followed.following === true && followed.progress_m > metre + 50 && (await page.getByRole('button', { name: 'Følg', exact: true }).count()) === 0, `${metre.toFixed(0)} -> ${followed.progress_m.toFixed(0)}`);
+  // North up in a 2D flyover: there the compass does not let go of the camera, it switches the map between turning with the route
+  // and north up, over a short ease, while the camera keeps following the marker and the playhead never stops.
+  await page.evaluate(`${V}.stop(); ${V}.setMode('2d'); window.__heading = null; window.__offHeading = ${V}.on('progress', (p) => { window.__heading = p.heading; })`);
+  await waitState(page, (s) => s.mode === '2d', 15000);
+  await settle(page).catch(() => {});
+  const norm = (d) => ((((d % 360) + 540) % 360) - 180);
+  const northButton = (name) => page.getByRole('button', { name, exact: true });
+  const bearingOf = () => page.evaluate(`${MAP}.getBearing()`);
+  // A place on the route where the heading is clearly not north, so that turning north up is something to see.
+  const place = await page.evaluate(`(() => {
+    const norm = (d) => ((((d % 360) + 540) % 360) - 180);
+    const length = ${V}.getFlyover().length_m;
+    for (let f = 0.05; f < 1; f += 0.05) { ${V}.seek(f * length); const b = norm(${MAP}.getBearing()); if (Math.abs(b) > 40 && Math.abs(b) < 150) return { metres: f * length, bearing: b }; }
+    return null;
+  })()`);
+  check('north up: the example route has a stretch whose heading is not north (a 2D flyover turns the map with the route)', place !== null, JSON.stringify(place));
+  if (place) {
+    await page.evaluate(`${V}.setSpeed(1); ${V}.seek(${place.metres}); ${V}.play()`);
+    await sleep(page, 1800); // past the ease to the rig
+    const before = await flyoverOf(page);
+    const b0 = norm(await bearingOf());
+    check('north up: before the press the 2D flyover plays turned with the route, the button is not pressed and says «Nord opp»', before.playing && before.following && !before.northUp && Math.abs(b0) > 30 && (await northButton('Nord opp').getAttribute('aria-pressed')) === 'false', JSON.stringify({ b0, playing: before.playing, following: before.following }));
+    await northButton('Nord opp').click();
+    const turn = [];
+    for (let i = 0; i < 30; i++) {
+      turn.push(await page.evaluate(`({ b: ${MAP}.getBearing(), p: ${V}.getFlyover().progress_m, playing: ${V}.getFlyover().playing, following: ${V}.getFlyover().following })`));
+      await sleep(page, 50);
+    }
+    const abs = turn.map((t) => Math.abs(norm(t.b)));
+    const steps = abs.slice(1).map((v, i) => Math.abs(v - abs[i]));
+    const between = abs.filter((v) => v > 1 && v < Math.abs(b0) - 1).length;
+    check('north up: a press turns the map north up over a short ease (no snap), and never the long way round', abs.at(-1) < 0.5 && between >= 3 && Math.max(...steps) < Math.abs(b0) * 0.6 && abs.every((v, i) => i === 0 || v <= abs[i - 1] + 2), JSON.stringify({ b0: b0.toFixed(0), between, maxStep: Math.max(...steps).toFixed(1), last: abs.at(-1).toFixed(2) }));
+    check('north up: the playhead never stops, the camera stays on the flyover (no «Følg»), and the flyover plays on', turn.every((t) => t.playing && t.following) && turn.at(-1).p > turn[0].p + 20 && (await page.getByRole('button', { name: 'Følg', exact: true }).count()) === 0, JSON.stringify({ from: turn[0].p.toFixed(0), to: turn.at(-1).p.toFixed(0) }));
+    const pressed = await northButton('Snu kartet med ruta').getAttribute('aria-pressed');
+    const needle0 = await page.evaluate(() => document.querySelector('.kart3d-needle').style.transform);
+    check('north up: the button is pressed and its name says what a press does now; the needle points up', pressed === 'true' && Math.abs(parseFloat(/rotate\(([^d]+)deg\)/.exec(needle0)?.[1] ?? 'NaN')) < 1 && (await flyoverOf(page)).northUp === true, `${pressed} ${needle0}`);
+    // The centre still follows the marker, and the marker's heading is the route's whatever the map's bearing.
+    await sleep(page, 600);
+    const follow2d = await page.evaluate(`(() => { const c = ${MAP}.getCenter(); const f = ${V}.getFlyover(); return { off: Math.hypot((c.lng - f.position[0]) * 111195 * Math.cos(f.position[1] * Math.PI / 180), (c.lat - f.position[1]) * 111195), bearing: ${MAP}.getBearing(), heading: window.__heading }; })()`);
+    check('north up: the map is centred on the marker, the bearing stays 0, and the marker\'s heading is still the route\'s', follow2d.off < 40 && Math.abs(norm(follow2d.bearing)) < 0.5 && follow2d.heading !== null && Math.abs(norm(follow2d.heading - b0)) < 40, JSON.stringify(follow2d));
+    // A second press turns back to the route's heading.
+    await northButton('Snu kartet med ruta').click();
+    await sleep(page, 1800);
+    const back = await page.evaluate(`({ bearing: ${MAP}.getBearing(), heading: window.__heading })`);
+    check('north up: another press turns the map with the route again (the bearing is the heading), unpressed, named «Nord opp»', Math.abs(norm(back.bearing - back.heading)) < 3 && (await northButton('Nord opp').getAttribute('aria-pressed')) === 'false' && (await flyoverOf(page)).northUp === false, JSON.stringify(back));
+    // The choice lasts: pause, 3D and back, a new route. In 3D the button is not pressed (it does nothing there).
+    await northButton('Nord opp').click();
+    await sleep(page, 1200);
+    await page.getByRole('button', { name: 'Pause', exact: true }).click();
+    const kept = [(await flyoverOf(page)).northUp];
+    await page.evaluate(`${V}.setMode('3d')`);
+    await waitState(page, (s) => s.mode === '3d', 45000);
+    kept.push((await page.locator('.kart3d-compass').getAttribute('aria-pressed')) === 'false', (await flyoverOf(page)).northUp);
+    await page.evaluate(`${V}.setMode('2d')`);
+    await waitState(page, (s) => s.mode === '2d', 15000);
+    kept.push((await page.locator('.kart3d-compass').getAttribute('aria-pressed')) === 'true');
+    await page.evaluate(`${V}.setRoute(${V}.getRoute())`);
+    kept.push((await flyoverOf(page)).northUp, (await page.locator('.kart3d-compass').getAttribute('aria-pressed')) === 'true');
+    check('north up: the choice lasts through pause, 2D to 3D to 2D (not pressed in 3D) and a new route', kept.every(Boolean), JSON.stringify(kept));
+    await page.evaluate(`${V}.setNorthUp(false); ${V}.stop()`);
+    await settle(page).catch(() => {});
+  }
+  // Take the check's own listener and global off again, so the rest of the run (and a run that follows in the same page) never sees them.
+  await page.evaluate(() => { window.__offHeading?.(); delete window.__offHeading; delete window.__heading; });
+  await page.evaluate(`${V}.setMode('3d')`);
+  await waitState(page, (s) => s.mode === '3d', 45000).catch(() => {});
   await noErrors('no page errors, no console errors', page, log, { requests: false });
   await browser.close();
 }
 {
-  // Zoom with a mouse: it moves the zoom by a step, and during playback it is the user's own pause.
+  // Zoom with a mouse: it moves the zoom by a step, and during playback it is the user's own move (the camera is let go).
   const { browser, page } = await launch();
   await page.goto(URL_, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction('window.kart3dDemo && window.kart3dDemo.viewer', null, { timeout: 30000 });
@@ -1754,7 +1866,7 @@ for (const { name, size, mobile, dpr, box } of SHELL_SIZES) {
     await page.getByRole('button', { name, exact: true }).click();
     await sleep(page, 400);
     const f = await flyoverOf(page);
-    check(`«${name}» during playback pauses the flyover as the user's own pause, and «Fortsett» appears`, !f.playing && f.pausedByUser && (await page.getByRole('button', { name: 'Fortsett', exact: true }).count()) === 1, JSON.stringify({ playing: f.playing, pausedByUser: f.pausedByUser }));
+    check(`«${name}» during playback lets go of the camera, the flyover plays on, and «Følg» appears`, f.playing && f.following === false && (await page.getByRole('button', { name: 'Følg', exact: true }).count()) === 1, JSON.stringify({ playing: f.playing, following: f.following }));
     await page.evaluate(`${V}.stop()`);
     await settle(page).catch(() => {});
   }
@@ -1943,7 +2055,7 @@ for (const { name, size, mobile, dpr, box } of HELP_SIZES) {
   check(`${tag}: «?» opens a modal dialog named «Slik bruker du kartet», and focus is inside it`, (await helpDialogOf(page).isVisible()) && (await helpDialogOf(page).getAttribute('aria-modal')) === 'true' && (await focusIn(page)).inHelp, JSON.stringify(await focusIn(page)));
   await page.waitForTimeout(700);
   const during = await flyoverOf(page);
-  check(`${tag}: opening it while playing does not pause or change the flyover (it went on: ${p0.toFixed(0)} -> ${during.progress_m.toFixed(0)} m)`, during.playing && !during.pausedByUser && during.progress_m > p0 + 20, JSON.stringify({ playing: during.playing, pausedByUser: during.pausedByUser }));
+  check(`${tag}: opening it while playing does not pause or change the flyover (it went on: ${p0.toFixed(0)} -> ${during.progress_m.toFixed(0)} m)`, during.playing && during.following === true && during.progress_m > p0 + 20, JSON.stringify({ playing: during.playing, following: during.following }));
 
   const panel = await page.locator('.kart3d-help-panel').boundingBox();
   // A bottom sheet below 600 px wide (the width of the viewer's box, not the device's), a centred panel from 600 px: the label says what the next check asserts.
@@ -2005,7 +2117,7 @@ for (const { name, size, mobile, dpr, box } of HELP_SIZES) {
   await page.mouse.click(root.x + 4, root.y + 4);
   check(`${tag}: a press outside closes it and focus is back on «?»`, !(await helpDialogOf(page).isVisible()) && (await focusIn(page)).label === 'Hjelp', JSON.stringify(await focusIn(page)));
   const after = await flyoverOf(page);
-  check(`${tag}: after three opens and closes the flyover is still playing, never paused`, after.playing && !after.pausedByUser && after.progress_m > during.progress_m, JSON.stringify({ playing: after.playing, pausedByUser: after.pausedByUser }));
+  check(`${tag}: after three opens and closes the flyover is still playing, never paused`, after.playing && after.following === true && after.progress_m > during.progress_m, JSON.stringify({ playing: after.playing, following: after.following }));
   await noErrors(`${tag}: no page errors, no console errors`, page, log, { requests: false });
   await browser.close();
 }
@@ -2044,7 +2156,7 @@ for (const { name, size, mobile, dpr, box } of HELP_SIZES) {
   const a = await fl();
   await key('Space');
   const b = await fl();
-  check('keyboard: Space on the map plays, and again pauses (not as the user\'s pause)', a.playing && !b.playing && !b.pausedByUser, JSON.stringify({ a: a.playing, b: b.playing }));
+  check('keyboard: Space on the map plays, and again pauses', a.playing && !b.playing, JSON.stringify({ a: a.playing, b: b.playing }));
   await key('k');
   const k1 = await fl();
   await key('k');
@@ -2059,12 +2171,13 @@ for (const { name, size, mobile, dpr, box } of HELP_SIZES) {
   const clampLow = (await fl()).speed;
   for (let i = 0; i < 5; i++) await key('.');
   const clampHigh = (await fl()).speed;
-  check('keyboard: `.` and `,` step the speeds 0.5, 1, 2, 4 and stop at the ends', fast === 2 && slow === 0.5 && clampLow === 0.5 && clampHigh === 4, JSON.stringify({ fast, slow, clampLow, clampHigh }));
+  check('keyboard: `.` and `,` step the speeds 0.5, 1, 2, 4, 8 and stop at the ends', fast === 2 && slow === 0.5 && clampLow === 0.5 && clampHigh === 8, JSON.stringify({ fast, slow, clampLow, clampHigh }));
+  await key(',');
   await key(',');
   await key(',');
   await key(',');
   await key('.');
-  check('keyboard: back to 1×', (await fl()).speed === 1);
+  check('keyboard: back to 1× (8 down to 0.5 in four steps, then one up)', (await fl()).speed === 1);
   await key('k');
   await page.waitForTimeout(500);
   await key('s');
@@ -2076,6 +2189,18 @@ for (const { name, size, mobile, dpr, box } of HELP_SIZES) {
   await key('f');
   await settle(page).catch(() => {});
   check('keyboard: F shows the whole route', await routeInView(page));
+  await key('c');
+  check('keyboard: C does nothing while there is nothing to follow (the flyover is not playing)', !(await fl()).playing);
+  await key('k');
+  await page.waitForTimeout(500);
+  await key('f');
+  const letGo = await fl();
+  check('keyboard: F during playback lets go of the camera and the flyover plays on', letGo.playing && letGo.following === false, JSON.stringify({ playing: letGo.playing, following: letGo.following }));
+  await key('c');
+  await page.waitForTimeout(600);
+  const brought = await fl();
+  check('keyboard: C brings the camera back: following, still playing, «Følg» gone', brought.playing && brought.following === true && !(await page.getByRole('button', { name: 'Følg', exact: true }).isVisible()), JSON.stringify({ playing: brought.playing, following: brought.following }));
+  await key('s');
   await key('3');
   const flat = await state(page);
   await key('3');
@@ -2115,7 +2240,7 @@ for (const { name, size, mobile, dpr, box } of HELP_SIZES) {
   await page.keyboard.press('Control+k');
   await page.waitForTimeout(400);
   const ctrl1 = await fl();
-  check('keyboard: Ctrl+K does not pause the flyover', ctrl1.playing && !ctrl1.pausedByUser && ctrl1.progress_m > ctrl0.progress_m, JSON.stringify({ before: ctrl0.progress_m, after: ctrl1.progress_m, playing: ctrl1.playing }));
+  check('keyboard: Ctrl+K does not pause the flyover', ctrl1.playing && ctrl1.following === true && ctrl1.progress_m > ctrl0.progress_m, JSON.stringify({ before: ctrl0.progress_m, after: ctrl1.progress_m, playing: ctrl1.playing }));
   await page.keyboard.press('Meta+s');
   await page.waitForTimeout(400);
   const meta = await fl();
@@ -2851,7 +2976,7 @@ console.log('\n== 19. A host-shaped route (2000 vertices, two segments, a drive,
   check('the host\'s tokens are worn: the oklch() accent (buttons and walked line), the color-mix() surface and the font', (await asRgb(wear.pressed)) === wantAccent && wear.walked === wantAccent && /color-mix|oklab|color\(/.test(wear.surface) && /Inter Variable/.test(wear.font) && wear.theme === 'dark', JSON.stringify({ ...wear, wantAccent }));
   await page.screenshot({ path: join(OUT, '23-host-shaped.png') });
   // The whole flight: one cut at the gap, and the playhead never between the two segments.
-  await page.evaluate(`${V}.setSpeed(4); ${V}.play()`);
+  await page.evaluate(`${V}.setSpeed(8); ${V}.play()`);
   const midFlight = await timeShapedIn(page);
   await page.waitForFunction(`${V}.getFlyover().ended`, null, { timeout: 60000 });
   const r = await page.evaluate(() => ({ cuts: window.__cuts, samples: window.__samples, flyover: window.kart3dDemo.viewer.getFlyover() }));
@@ -2894,6 +3019,685 @@ console.log('\n== 19. A host-shaped route (2000 vertices, two segments, a drive,
   check('twenty setTheme flips while playing: the map\'s listeners, layers and sources stay as they were, it is still playing, the flips fetch nothing, no loaded basemap tile is asked for again (eight elevation tiles at most), and the tile requests around the flips are within eight of those of the 1.5 s before them', playing && after.listeners === before.listeners && after.layers === before.layers && after.sources === before.sources && fetchesInFlips === 0 && basemapAgain.length === 0 && askedAgain.length <= 8 && withFlips <= withoutFlips + 8, JSON.stringify({ before: [before.listeners, before.layers, before.sources], after: [after.listeners, after.layers, after.sources], playing, fetchesInFlips, askedAgain: { basemap: basemapAgain.length, elevation: askedAgain.length - basemapAgain.length }, tileRequests: { withoutFlips, withFlips } }));
   await noErrors('host-shaped: no violation, no console error, no page error', page, log);
   await browser.close();
+}
+
+// ------------------------------------------------------------------------------------------- run 20
+console.log('\n== 20. Full screen: the button, the browser\'s API where it is there and the CSS fallback where it is not, light and dark, a phone, a flyover under way ==');
+// Where the browser has no element full screen (iPhone Safari): the page's own copy of the API, taken away before anything runs.
+const HIDE_FULLSCREEN_API = () => {
+  Object.defineProperty(Document.prototype, 'fullscreenEnabled', { get: () => false, configurable: true });
+  Element.prototype.requestFullscreen = undefined;
+};
+for (const { label, size, dpr, mobile, theme, hideApi } of [
+  { label: 'desktop, dark, the browser\'s API as it is', size: { width: W, height: H }, dpr: DPR, mobile: false, theme: 'dark', hideApi: false },
+  { label: 'desktop, light, no API', size: { width: W, height: H }, dpr: DPR, mobile: false, theme: 'light', hideApi: true },
+  { label: 'phone 390 x 844 at DPR 3, light, no API', size: { width: 390, height: 844 }, dpr: 3, mobile: true, theme: 'light', hideApi: true },
+  { label: 'phone 390 x 844 at DPR 3, dark, no API', size: { width: 390, height: 844 }, dpr: 3, mobile: true, theme: 'dark', hideApi: true },
+]) {
+  const { browser, page, log } = await startPage({ size, dpr, mobile, ...(hideApi ? { init: HIDE_FULLSCREEN_API } : {}) }, `${URL_}?theme=${theme}`);
+  await readyWithRoute(page);
+  const button = page.getByRole('button', { name: /^(Fullskjerm|Avslutt fullskjerm)$/ });
+  const probe = () =>
+    page.evaluate(() => {
+      const el = document.getElementById('map');
+      const root = el.classList.contains('kart3d-root') ? el : el.querySelector('.kart3d-root');
+      const rect = (e) => { const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height, r: r.right, b: r.bottom }; };
+      const canvas = root.querySelector('canvas');
+      const toggle = root.querySelector('.kart3d-fullscreen');
+      return {
+        native: document.fullscreenElement === root,
+        fallback: root.classList.contains('kart3d-fullscreen-fallback'),
+        pressed: toggle.getAttribute('aria-pressed'),
+        name: toggle.getAttribute('aria-label'),
+        icon: toggle.querySelector('svg').getAttribute('class'),
+        root: rect(root), rail: rect(root.querySelector('.kart3d-rail')), dock: rect(root.querySelector('.kart3d-dock')),
+        canvas: { w: canvas.clientWidth, h: canvas.clientHeight, bw: canvas.width, bh: canvas.height },
+        inner: { w: innerWidth, h: innerHeight }, dpr: devicePixelRatio,
+        theme: root.dataset.kart3dTheme, htmlStyle: document.documentElement.getAttribute('style'), htmlOverflow: getComputedStyle(document.documentElement).overflow,
+        accent: getComputedStyle(toggle).backgroundColor, api: document.fullscreenEnabled === true && typeof root.requestFullscreen === 'function',
+      };
+    });
+  const inFullScreen = (p) => p.native || p.fallback;
+  const at = label;
+  const before = await probe();
+  check(`full screen (${at}): the rail has the button, named «Fullskjerm», not pressed, with the enter icon; the page's own style is clean`, before.pressed === 'false' && before.name === 'Fullskjerm' && /icon-fullscreen$/.test(before.icon) && !inFullScreen(before) && before.htmlStyle === null, JSON.stringify(before));
+  check(`full screen (${at}): the page has the API only where it is meant to`, before.api === !hideApi, JSON.stringify({ api: before.api, hideApi }));
+  // A host's own accent on an ancestor must still colour the pressed button inside full screen.
+  await page.evaluate(() => document.body.style.setProperty('--kart3d-accent', '#0b6e4f'));
+  await page.getByRole('button', { name: 'Spill av', exact: true }).click();
+  await sleep(page, 800);
+  const progressBefore = (await flyoverOf(page)).progress_m;
+
+  await button.click();
+  await page.waitForFunction(() => document.querySelector('.kart3d-fullscreen').getAttribute('aria-pressed') === 'true', null, { timeout: 5000 }).catch(onTimeout(undefined));
+  await sleep(page, 1200);
+  const into = await probe();
+  const sized = Math.abs(into.root.w - into.inner.w) < 1 && Math.abs(into.root.h - into.inner.h) < 1 && into.root.x === 0 && into.root.y === 0;
+  const canvasFits = Math.abs(into.canvas.w - into.root.w) < 1 && Math.abs(into.canvas.h - into.root.h) < 1 && Math.abs(into.canvas.bw - Math.round(into.canvas.w * into.dpr)) <= 1 && Math.abs(into.canvas.bh - Math.round(into.canvas.h * into.dpr)) <= 1;
+  console.log(`      ${at}: full screen is ${into.native ? 'the browser\'s (Fullscreen API)' : into.fallback ? `the CSS fallback${hideApi ? '' : ' (the browser refused the request)'}` : 'NOT ON'}`);
+  check(`full screen (${at}): a press puts the viewer in full screen (the browser's or the CSS one), and the button, its name and its icon say so`, inFullScreen(into) && (hideApi ? into.fallback && !into.native : true) && into.pressed === 'true' && into.name === 'Avslutt fullskjerm' && /icon-fullscreenExit$/.test(into.icon), JSON.stringify(into));
+  // Where the browser has the API, the point of that case is to run the browser's own path: say so, or say that it did not run.
+  if (!hideApi) {
+    if (into.native) check(`full screen (${at}): the browser's own Fullscreen API ran (document.fullscreenElement is the viewer's element), not the CSS fallback`, true);
+    else console.log(`NOTE  full screen (${at}): the browser refused the request, so the CSS fallback ran and the browser's own path was NOT exercised in this run`);
+  }
+  check(`full screen (${at}): the element fills the window, and the canvas fills the element at its own pixel ratio (sharp, no stretching)`, sized && canvasFits, JSON.stringify({ root: into.root, inner: into.inner, canvas: into.canvas, dpr: into.dpr }));
+  check(`full screen (${at}): the rail is inside the window at the top, the dock sits at the bottom inside it, and nothing of the interface is cut off`, into.rail.r <= into.inner.w + 0.5 && into.rail.y >= 0 && into.rail.b <= into.inner.h && into.dock.b <= into.inner.h + 0.5 && into.dock.x >= 0 && into.dock.r <= into.inner.w + 0.5, JSON.stringify({ rail: into.rail, dock: into.dock, inner: into.inner }));
+  check(`full screen (${at}): the theme and the host's --kart3d-accent still apply (the pressed button is the host's green, the theme is ${theme})`, into.theme === theme && into.accent === 'rgb(11, 110, 79)', JSON.stringify({ theme: into.theme, accent: into.accent }));
+  if (into.fallback) check(`full screen (${at}): the page behind does not scroll while it lasts (overflow hidden on the page)`, into.htmlOverflow === 'hidden', into.htmlOverflow);
+  const flown = await flyoverOf(page);
+  check(`full screen (${at}): the flyover carried on through the change (playing, and the playhead moved on)`, flown.playing && flown.progress_m > progressBefore, JSON.stringify({ progressBefore, now: flown.progress_m, playing: flown.playing }));
+  await page.screenshot({ path: join(OUT, `20-fullscreen-${size.width}x${size.height}-${theme}${hideApi ? '-css' : ''}.png`) });
+
+  // Out with the button.
+  await button.click();
+  await page.waitForFunction(() => document.querySelector('.kart3d-fullscreen').getAttribute('aria-pressed') === 'false', null, { timeout: 5000 }).catch(onTimeout(undefined));
+  await sleep(page, 1200);
+  const out = await probe();
+  check(`full screen (${at}): the button leaves it, the name and icon are back, and the element and the canvas are the size they were`, !inFullScreen(out) && out.pressed === 'false' && out.name === 'Fullskjerm' && /icon-fullscreen$/.test(out.icon) && Math.abs(out.root.w - before.root.w) < 1 && Math.abs(out.root.h - before.root.h) < 1 && Math.abs(out.canvas.w - out.root.w) < 1 && Math.abs(out.canvas.h - out.root.h) < 1, JSON.stringify({ before: before.root, out: out.root, canvas: out.canvas }));
+  check(`full screen (${at}): the page is as it was (no inline style left, its scrolling back)`, out.htmlStyle === null && out.htmlOverflow === before.htmlOverflow, JSON.stringify({ style: out.htmlStyle, overflow: out.htmlOverflow, was: before.htmlOverflow }));
+
+  // In again, out with Escape (a browser's own full screen is left by the browser on Escape; the CSS one by us).
+  await button.click();
+  await page.waitForFunction(() => document.querySelector('.kart3d-fullscreen').getAttribute('aria-pressed') === 'true', null, { timeout: 5000 }).catch(onTimeout(undefined));
+  await sleep(page, 600);
+  const again = await probe();
+  if (again.fallback) {
+    await page.keyboard.press('Escape');
+    await sleep(page, 600);
+    const escaped = await probe();
+    check(`full screen (${at}): Escape leaves the CSS full screen, and puts the page back`, !inFullScreen(escaped) && escaped.pressed === 'false' && escaped.htmlStyle === null, JSON.stringify(escaped.htmlStyle));
+    await button.click();
+    await sleep(page, 400);
+  }
+  // The E key, from the map, leaves it too (and enters it): it presses the same button.
+  await page.locator('canvas.maplibregl-canvas').focus();
+  await page.keyboard.press('e');
+  await sleep(page, 600);
+  const afterKey = await probe();
+  check(`full screen (${at}): the E key, with focus on the map, toggles it like the button (it was on, now it is off)`, !inFullScreen(afterKey) && afterKey.pressed === 'false', JSON.stringify({ native: afterKey.native, fallback: afterKey.fallback, pressed: afterKey.pressed }));
+
+  // An exit the browser makes (Escape, its own control) and not the button: the page calls exitFullscreen() itself, which fires the same
+  // fullscreenchange, and the button must follow.
+  if (before.api) {
+    await button.click();
+    await page.waitForFunction(() => document.querySelector('.kart3d-fullscreen').getAttribute('aria-pressed') === 'true', null, { timeout: 5000 }).catch(onTimeout(undefined));
+    const entered = await probe();
+    if (entered.native) {
+      await page.evaluate(() => document.exitFullscreen());
+      await page.waitForFunction(() => document.querySelector('.kart3d-fullscreen').getAttribute('aria-pressed') === 'false', null, { timeout: 5000 }).catch(onTimeout(undefined));
+      const left = await probe();
+      check(`full screen (${at}): an exit the page did not make through the button (exitFullscreen from outside, as Escape does) is seen: the button, its name and its icon follow`, !inFullScreen(left) && left.pressed === 'false' && left.name === 'Fullskjerm' && /icon-fullscreen$/.test(left.icon), JSON.stringify(left));
+    } else {
+      await button.click(); // the browser refused: the CSS one, left with the button
+      await sleep(page, 300);
+    }
+  }
+
+  // destroy() while in full screen.
+  await button.click();
+  await sleep(page, 600);
+  const last = await probe();
+  await page.evaluate(`${V}.destroy()`);
+  await sleep(page, 400);
+  const gone = await page.evaluate(() => {
+    const el = document.getElementById('map');
+    return { classes: el.className, button: !!document.querySelector('.kart3d-fullscreen'), native: document.fullscreenElement !== null, htmlStyle: document.documentElement.getAttribute('style'), rect: el.getBoundingClientRect().height };
+  });
+  check(`full screen (${at}): destroy() while in full screen leaves it: no button, no class, no browser full screen, the page's style back`, inFullScreen(last) && !gone.button && !gone.native && !/kart3d/.test(gone.classes) && gone.htmlStyle === null && gone.rect === before.root.h, JSON.stringify({ was: [last.native, last.fallback], gone }));
+  await noErrors(`full screen (${at}): no page errors and no console errors`, page, log);
+  await browser.close();
+}
+
+// The CSS full screen on a page that scrolls (on the document, and on the body): the page does not move while it lasts, and is where it was afterwards.
+for (const { label, scrollOn } of [{ label: 'the page scrolls on <html>', scrollOn: 'html' }, { label: 'the page scrolls on <body>', scrollOn: 'body' }]) {
+  const { browser, page, log } = await startPage({ size: { width: W, height: H }, init: HIDE_FULLSCREEN_API }, `${URL_}?theme=light`);
+  await page.evaluate((scrollOn) => {
+    const m = document.getElementById('map');
+    m.style.flex = 'none'; m.style.position = 'absolute'; m.style.left = '10px'; m.style.top = '300px'; m.style.width = '600px'; m.style.height = '400px';
+    document.body.style.position = 'static';
+    if (scrollOn === 'body') {
+      document.documentElement.style.overflow = 'hidden'; document.body.style.height = '100vh'; document.body.style.overflow = 'auto';
+      const filler = document.createElement('div'); filler.style.height = '4000px'; filler.style.flex = 'none'; filler.id = 'verify-filler'; document.body.append(filler);
+    } else {
+      document.documentElement.style.overflow = 'auto'; document.body.style.overflow = 'auto'; document.body.style.height = '4000px';
+    }
+  }, scrollOn);
+  await readyWithRoute(page);
+  const where = () => page.evaluate(() => ({ win: window.scrollY, body: document.body.scrollTop }));
+  const styles = () => page.evaluate(() => ({ html: document.documentElement.getAttribute('style'), body: document.body.getAttribute('style') }));
+  await page.evaluate((scrollOn) => { if (scrollOn === 'body') document.body.scrollTop = 200; else window.scrollTo(0, 200); }, scrollOn);
+  await sleep(page, 300);
+  const before = await where();
+  const stylesBefore = await styles();
+  check(`full screen scroll (${label}): the page is scrolled before the press (a scroll position to keep)`, (scrollOn === 'body' ? before.body : before.win) === 200, JSON.stringify(before));
+  await page.getByRole('button', { name: 'Fullskjerm', exact: true }).click();
+  await page.waitForFunction(() => document.querySelector('.kart3d-fullscreen').getAttribute('aria-pressed') === 'true', null, { timeout: 5000 });
+  await sleep(page, 500);
+  const during = await where();
+  // A wheel over the full-screen viewer must not move the page behind it.
+  await page.mouse.move(W / 2, H / 2);
+  await page.mouse.wheel(0, 600);
+  await sleep(page, 400);
+  const afterWheel = await where();
+  check(`full screen scroll (${label}): while it lasts a wheel does not move the page`, JSON.stringify(afterWheel) === JSON.stringify(during), JSON.stringify({ during, afterWheel }));
+  await page.getByRole('button', { name: 'Avslutt fullskjerm', exact: true }).click();
+  await page.waitForFunction(() => document.querySelector('.kart3d-fullscreen').getAttribute('aria-pressed') === 'false', null, { timeout: 5000 });
+  await sleep(page, 500);
+  const after = await where();
+  const stylesAfter = await styles();
+  check(`full screen scroll (${label}): afterwards the page is scrolled exactly where it was (scrollY before == after)`, JSON.stringify(after) === JSON.stringify(before), JSON.stringify({ before, during, after }));
+  check(`full screen scroll (${label}): and the page's own inline styles are exactly as they were`, JSON.stringify(stylesAfter) === JSON.stringify(stylesBefore), JSON.stringify({ stylesBefore, stylesAfter }));
+  await noErrors(`full screen scroll (${label}): no page errors and no console errors`, page, log);
+  await browser.close();
+}
+
+// ------------------------------------------------------------------------------------------- run 21
+console.log('\n== 21. A marker of the page\'s own: an arrow element on the ground at the playhead (real tiles) ==');
+{
+  // The demo's `?marker=arrow` hands the viewer a plain arrow element (demo/src/arrow.ts) as `marker`; `?markerStart=1` shows it at the start of the
+  // route while nothing plays, `?markerTurn=0` leaves the turning to the page. `kart3dDemo.firstFrames` holds the frames the route in the options drew
+  // while the viewer was made, which `on('frame')` could not have heard.
+  const arrowState = (page) =>
+    page.evaluate(() => {
+      const v = window.kart3dDemo.viewer;
+      const a = document.querySelector('[data-demo-arrow]');
+      if (!a) return null;
+      const t = a.style.transform;
+      const m = /translate\(([-\d.e]+)px, ([-\d.e]+)px\)(?: rotateX\(([-\d.e]+)deg\))?(?: rotateZ\(([-\d.e]+)deg\))?/.exec(t);
+      const r = a.getBoundingClientRect();
+      return {
+        connected: a.isConnected,
+        inCanvasContainer: a.parentElement?.classList.contains('maplibregl-canvas-container') === true,
+        transform: t, x: m ? Number(m[1]) : null, y: m ? Number(m[2]) : null, rotateX: m && m[3] !== undefined ? Number(m[3]) : null, rotateZ: m && m[4] !== undefined ? Number(m[4]) : null,
+        opacity: a.style.opacity, covered: a.classList.contains('maplibregl-marker-covered'),
+        centre: [r.x + r.width / 2, r.y + r.height / 2], className: a.className,
+        bearing: v.map.getBearing(), pitch: v.map.getPitch(), mode: v.getState().mode,
+        round: v.map.getLayoutProperty('kart3d-route-position-marker', 'visibility'),
+        children: a.children.length,
+      };
+    });
+  /** How far, in degrees, an arrow rotated by `rotateZ` is from where it should be: the route's `heading` less the map's `bearing`. */
+  const turnError = (rotateZ, heading, bearing) => Math.abs((((rotateZ - (heading - bearing)) % 360) + 540) % 360 - 180);
+  const startMarker = async (query) => {
+    const r = await startPage({}, `${URL_}?theme=light&${query}`);
+    await readyWithRoute(r.page);
+    await r.page.evaluate(() => {
+      const v = window.kart3dDemo.viewer;
+      window.__frames = [];
+      window.__order = [];
+      let ts = 0;
+      const raf = window.requestAnimationFrame.bind(window);
+      window.requestAnimationFrame = (cb) => raf((t) => { ts = Math.round(t * 10); cb(t); });
+      let last = null;
+      v.on('frame', (f) => { last = f; window.__frames.push(f); window.__order.push(['f', ts]); });
+      // At every draw: where the arrow is (its translate) and where the map puts the position of the frame that was just placed.
+      window.__spots = [];
+      v.map.on('render', () => {
+        window.__order.push(['r', ts]);
+        const a = document.querySelector('[data-demo-arrow]');
+        const m = a && last && last.playing ? /translate\(([-\d.e]+)px, ([-\d.e]+)px\)/.exec(a.style.transform) : null;
+        if (!m) return;
+        const p = v.map.project(last.position);
+        window.__spots.push([Number(m[1]), Number(m[2]), p.x, p.y]);
+      });
+      window.__progress = 0;
+      v.on('progress', () => window.__progress++);
+    });
+    return r;
+  };
+  const resetRecords = (page) => page.evaluate(() => { window.__frames.length = 0; window.__order.length = 0; window.__spots.length = 0; window.__progress = 0; });
+
+  // ---- The arrow at the start of the route, the round marker not drawn, and a play in 3D.
+  {
+    const { browser, page, log } = await startMarker('marker=arrow&markerStart=1');
+    const start = await arrowState(page);
+    const first = await page.evaluate(() => window.kart3dDemo.viewer.getRoute().segments[0].coords[0]);
+    const firstFrames = await page.evaluate(() => window.kart3dDemo.firstFrames);
+    check('host marker: the page\'s arrow is on the map before anything plays (showAtStart), inside the map\'s canvas container, and the round marker is not drawn', !!start && start.connected && start.inCanvasContainer && start.round === 'none', JSON.stringify(start));
+    check('host marker: the host is told, by the route in the options, that the flyover is not playing, with the marker at the route\'s first point', firstFrames.length >= 1 && firstFrames.every((f) => f !== null && f.playing === false && f.progress_m === 0 && f.fraction === 0 && Math.abs(f.position[0] - first[0]) < 1e-6 && Math.abs(f.position[1] - first[1]) < 1e-6), JSON.stringify({ firstFrames, first }));
+    check('host marker: turned to the route\'s first heading before the first play', !!start && start.rotateZ !== null && turnError(start.rotateZ, firstFrames[0].heading, start.bearing) < 2, JSON.stringify({ rotateZ: start?.rotateZ, heading: firstFrames[0]?.heading, bearing: start?.bearing }));
+    check('host marker: flat on the map, tilted with it (rotateX is the map\'s pitch)', !!start && start.rotateX !== null && Math.abs(start.rotateX - start.pitch) < 1.5, JSON.stringify({ rotateX: start?.rotateX, pitch: start?.pitch }));
+    await page.screenshot({ path: join(OUT, '21-marker-start.png') });
+
+    await page.evaluate(() => { window.kart3dDemo.viewer.setSpeed(2); window.kart3dDemo.viewer.play(); });
+    await sleep(page, 3500); // the ease to the flyover's first camera takes 0.8 s
+    await resetRecords(page);
+    await page.evaluate(() => { window.__xs = []; window.__t = setInterval(() => window.__xs.push(document.querySelector('[data-demo-arrow]').style.transform), 16); });
+    await sleep(page, 2000);
+    const run = await page.evaluate(() => { clearInterval(window.__t); return { frames: window.__frames.slice(), order: window.__order.slice(), progress: window.__progress, xs: window.__xs.slice(), spots: window.__spots.slice() }; });
+    const drawn = run.frames.filter((f) => f !== null);
+    const perSecond = drawn.length / 2;
+    check('host marker: the host is told about every drawn frame, at the frame rate (not the 10 Hz of progress)', perSecond >= 45 && run.progress / 2 <= 12 && perSecond > 3 * (run.progress / 2), `${perSecond.toFixed(0)} frames/s, ${(run.progress / 2).toFixed(0)} progress/s`);
+    const last = drawn.at(-1);
+    const fly = await flyoverOf(page);
+    const basePace = fly.length_m / fly.duration_s;
+    check('host marker: every frame carries the metres, fraction, position, heading, the speed over the ground (2x the base pace) and that it plays', drawn.length > 0 && drawn.every((f) => typeof f.progress_m === 'number' && f.fraction >= 0 && f.fraction <= 1 && Array.isArray(f.position) && typeof f.heading === 'number' && f.speed_mps > 0 && f.playing === true) && Math.abs(last.speed_mps - 2 * basePace) < 0.01, JSON.stringify({ last, basePace }));
+    const during = await arrowState(page);
+    check('host marker: while it plays the arrow is on the map and the round marker is not; the arrow keeps its own class and its one child', !!during && during.connected && during.round === 'none' && during.className.startsWith('demo-arrow') && during.children === 1, JSON.stringify(during));
+    const centre = await page.evaluate(() => { const r = document.querySelector('.maplibregl-canvas').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; });
+    check('host marker: following, it stays about where the camera looks (near the middle of the map)', !!during && Math.hypot(during.centre[0] - centre[0], during.centre[1] - centre[1]) < 120, JSON.stringify({ arrow: during?.centre, centre }));
+    // While the camera follows, the arrow is held near the middle of the map by the camera itself, so its place is not what moves; what is checked is that
+    // at every draw it is exactly where the map puts the playhead of the frame just placed (the arrow and the canvas agree), and that it does not jump
+    // between draws. That it is not rounded to whole pixels is checked with the camera let go, below, where its place does change by fractions.
+    const agree = run.spots.filter(([tx, ty, px, py]) => Math.hypot(tx - px, ty - py) <= 0.05).length;
+    const jumps = run.spots.slice(1).filter(([tx, ty], i) => Math.hypot(tx - run.spots[i][0], ty - run.spots[i][1]) < 1).length;
+    check('host marker: following, at every draw the arrow is where the map puts the playhead (within 0.05 px, in 95 % of the draws or more) and moves under 1 px between draws (off-whole-pixel placing is the detached twin below)', run.spots.length > 50 && agree >= run.spots.length * 0.95 && jumps >= (run.spots.length - 1) * 0.95, `${agree} of ${run.spots.length} agree, ${jumps} of ${run.spots.length - 1} steps under 1 px, first ${JSON.stringify(run.spots[0])}`);
+    check('host marker: in 3D the arrow\'s rotation is the route\'s heading less the map\'s bearing (it points up the screen while the map turns with the route)', turnError(during.rotateZ, last.heading, during.bearing) < 3, JSON.stringify({ rotateZ: during.rotateZ, heading: last.heading, bearing: during.bearing }));
+    // The element and the canvas reach the screen together: in each animation frame the map draws once, after the flyover has placed the arrow
+    // (so with the same camera). A map that draws first shows the frame before, and the arrow is a frame ahead of the line (about 12 px at 8x).
+    const perFrame = new Map();
+    for (const [kind, ts] of run.order) {
+      const e = perFrame.get(ts) ?? { sawFrame: false, drawsAfter: 0, drawsBefore: 0 };
+      if (kind === 'f') e.sawFrame = true;
+      else if (e.sawFrame) e.drawsAfter++;
+      else e.drawsBefore++;
+      perFrame.set(ts, e);
+    }
+    const frames = [...perFrame.values()].filter((e) => e.sawFrame);
+    const drawnBefore = frames.filter((e) => e.drawsBefore > 0).length;
+    const notDrawnAfter = frames.filter((e) => e.drawsAfter === 0).length;
+    const drawnTwice = frames.filter((e) => e.drawsAfter + e.drawsBefore > 1).length;
+    check('host marker: the map is drawn after the arrow is placed, in the same animation frame, once (no frame ahead of the canvas, no second draw)', frames.length > 50 && drawnBefore <= 2 && notDrawnAfter <= 2 && drawnTwice <= 2, JSON.stringify({ frames: frames.length, drawnBeforeTheArrow: drawnBefore, notDrawnAfter, drawnTwice }));
+    await page.screenshot({ path: join(OUT, '21-marker-3d-play.png') });
+
+    // ---- The camera let go: the arrow goes on with the playhead.
+    await page.evaluate(() => window.kart3dDemo.viewer.fitRoute());
+    await sleep(page, 1500);
+    const d1 = await page.evaluate(() => ({ f: window.kart3dDemo.viewer.getState().flyover, p: window.kart3dDemo.viewer.getFlyover().progress_m }));
+    const a1 = await arrowState(page);
+    // The camera is still now, so the arrow's place on the screen is its own: it moves by fractions of a pixel, a little in every frame.
+    await page.evaluate(() => { window.__xs = []; window.__t = setInterval(() => window.__xs.push(document.querySelector('[data-demo-arrow]').style.transform), 16); });
+    await sleep(page, 1200);
+    const detachedXs = await page.evaluate(() => { clearInterval(window.__t); return window.__xs.slice(); });
+    const spots = detachedXs.map((t) => /translate\(([-\d.e]+)px, ([-\d.e]+)px\)/.exec(t)).filter(Boolean).map((m) => [Number(m[1]), Number(m[2])]);
+    const subpixel = spots.filter(([x, y]) => x % 1 !== 0 || y % 1 !== 0).length;
+    check('host marker: with the camera let go it moves smoothly: its place changes in nearly every frame and is not rounded to whole pixels', new Set(detachedXs).size > 40 && spots.length > 40 && subpixel > spots.length * 0.8, `${new Set(detachedXs).size} distinct of ${detachedXs.length}, fractional in ${subpixel} of ${spots.length}`);
+    const d2 = await page.evaluate(() => ({ p: window.kart3dDemo.viewer.getFlyover().progress_m }));
+    const a2 = await arrowState(page);
+    check('host marker: with the camera let go (the fit) the flyover goes on and so does the arrow', d1.f.following === false && d1.f.playing && d2.p > d1.p + 50 && a1.transform !== a2.transform && a2.connected, JSON.stringify({ d1: d1.p, d2: d2.p, a1: a1.transform, a2: a2.transform }));
+    await page.screenshot({ path: join(OUT, '21-marker-detached.png') });
+    await page.evaluate(() => window.kart3dDemo.viewer.pause());
+    await sleep(page, 300);
+
+    // ---- Behind a hill the map dims it. Look at the playhead from low over the ground, on one side and another, until a hill is between.
+    await page.evaluate(() => window.kart3dDemo.viewer.seek(1800));
+    await sleep(page, 1000);
+    const hill = await page.evaluate(async () => {
+      const v = window.kart3dDemo.viewer;
+      const a = document.querySelector('[data-demo-arrow]');
+      const m = v.map;
+      const pos = v.getFlyover().position;
+      const g = m.queryTerrainElevation(pos);
+      for (const d of [600, 1200, 2000]) {
+        for (let b = 0; b < 360; b += 30) {
+          const dx = (d * Math.sin((b * Math.PI) / 180)) / (111195 * Math.cos((pos[1] * Math.PI) / 180));
+          const dy = (d * Math.cos((b * Math.PI) / 180)) / 111195;
+          const from = [pos[0] + dx, pos[1] + dy];
+          const gf = m.queryTerrainElevation(from) ?? g;
+          m.jumpTo(m.calculateCameraOptionsFromTo(from, gf + 15, pos, g));
+          await new Promise((done) => setTimeout(done, 700));
+          if (a.classList.contains('maplibregl-marker-covered')) return { b, d, opacity: a.style.opacity, covered: true };
+        }
+      }
+      return { covered: false };
+    });
+    check('host marker: behind a hill the map dims it (MapLibre\'s covered class and a lower opacity)', hill.covered && Number(hill.opacity) < 1, JSON.stringify(hill));
+    await page.screenshot({ path: join(OUT, '21-marker-behind-hill.png') });
+    await page.evaluate(() => window.kart3dDemo.viewer.seek(1800));
+    await sleep(page, 500);
+
+    // ---- stop(): back at the start and shown there; the host is told that it does not play.
+    await resetRecords(page);
+    await page.evaluate(() => window.kart3dDemo.viewer.stop());
+    await sleep(page, 1500);
+    const stopped = await arrowState(page);
+    const afterStop = await page.evaluate(() => window.__frames.slice());
+    check('host marker: after stop() it is shown at the start of the route again, and the host is told it does not play', !!stopped && stopped.connected && afterStop.length >= 1 && afterStop.at(-1) !== null && afterStop.at(-1).playing === false && afterStop.at(-1).progress_m === 0, JSON.stringify(afterStop.slice(-1)));
+    // ---- setRoute(): the same.
+    await page.evaluate(() => window.kart3dDemo.viewer.play());
+    await sleep(page, 2500);
+    await resetRecords(page);
+    await page.evaluate(() => { const v = window.kart3dDemo.viewer; v.setRoute(v.getRoute()); });
+    await sleep(page, 800);
+    const afterRoute = await page.evaluate(() => window.__frames.slice());
+    const routed = await arrowState(page);
+    check('host marker: after setRoute() it is at the start too, and the host is told it does not play', !!routed && routed.connected && afterRoute.at(-1) !== null && afterRoute.at(-1)?.playing === false && afterRoute.at(-1)?.progress_m === 0, JSON.stringify(afterRoute.slice(-1)));
+
+    // ---- The end of a flyover: it stays at the end.
+    await page.evaluate(() => { const v = window.kart3dDemo.viewer; v.seek(v.getFlyover().length_m - 30); v.setSpeed(8); v.play(); });
+    await sleep(page, 5000);
+    const ended = await page.evaluate(() => ({ f: window.kart3dDemo.viewer.getFlyover(), last: window.__frames.at(-1) }));
+    const atEnd = await arrowState(page);
+    check('host marker: at the end of a flyover it stays at the end, and the last frame says it no longer plays', ended.f.ended && !!atEnd && atEnd.connected && ended.last !== null && ended.last.playing === false && ended.last.fraction > 0.99, JSON.stringify(ended));
+
+    // ---- Cleared: the round marker is back, the arrow is off the map.
+    await page.evaluate(() => window.kart3dDemo.viewer.setMarker(null));
+    await sleep(page, 300);
+    const cleared = await arrowState(page);
+    check('host marker: clearing it brings the round marker back', await page.evaluate(() => window.kart3dDemo.viewer.map.getLayoutProperty('kart3d-route-position-marker', 'visibility') === 'visible'), String(cleared?.round));
+    check('host marker: and takes the arrow off the map', cleared === null || !cleared.connected, JSON.stringify(cleared));
+    await noErrors('host marker (3D, start shown): no page errors and no console errors', page, log);
+    await browser.close();
+  }
+
+  // ---- A steady scene: the same stretch played twice (the second time its tiles are cached), in 3D and in 2D, at 1x and 8x. In every animation
+  // frame the flyover places the arrow in, the map must draw once after it. MapLibre asks for its next draw inside a frame callback once a draw
+  // has ended clean, so left to itself it can skip a frame, and the arrow would stand a frame ahead of a canvas that did not change.
+  {
+    const { browser, page, log } = await startMarker('marker=arrow');
+    await page.evaluate(() => {
+      window.__ev = [];
+      let ts = 0;
+      const raf = window.requestAnimationFrame.bind(window);
+      window.requestAnimationFrame = (cb) => raf((t) => { ts = Math.round(t * 10); cb(t); });
+      window.kart3dDemo.viewer.on('frame', (f) => { if (f && f.playing) window.__ev.push(['f', ts]); });
+      window.kart3dDemo.viewer.map.on('render', () => window.__ev.push(['r', ts]));
+    });
+    for (const mode of ['3d', '2d']) {
+      for (const speed of [1, 8]) {
+        await page.evaluate(([m, s]) => { const v = window.kart3dDemo.viewer; v.setMode(m); v.setSpeed(s); }, [mode, speed]);
+        await sleep(page, 2500);
+        for (const pass of [1, 2]) {
+          await page.evaluate(() => { window.kart3dDemo.viewer.seek(1200); });
+          await sleep(page, 1500);
+          await page.evaluate(() => window.kart3dDemo.viewer.play());
+          await sleep(page, speed === 8 ? 3500 : 5500); // past the ease to the flyover's camera
+          await page.evaluate(() => { window.__ev.length = 0; });
+          await sleep(page, 3000);
+          const ev = await page.evaluate(() => { const e = window.__ev.slice(); window.kart3dDemo.viewer.pause(); return e; });
+          const per = new Map();
+          for (const [kind, ts] of ev) {
+            const e = per.get(ts) ?? { sawFrame: false, after: 0, before: 0 };
+            if (kind === 'f') e.sawFrame = true;
+            else if (e.sawFrame) e.after++;
+            else e.before++;
+            per.set(ts, e);
+          }
+          const fs = [...per.values()].filter((e) => e.sawFrame);
+          const noDrawAfter = fs.filter((e) => e.after === 0).length;
+          const before = fs.filter((e) => e.before > 0).length;
+          const twice = fs.filter((e) => e.after + e.before > 1).length;
+          // Pass 2 is the steady one: nothing is loading, the case MapLibre skips frames in. Pass 1 may be loading tiles, so one draw before is excused there.
+          check(`host marker (${mode}, ${speed}x, pass ${pass}${pass === 2 ? ', cached' : ''}): one map draw after the arrow's placing in every flyover frame`, fs.length > 100 && noDrawAfter === 0 && before <= 2 && twice <= 2, JSON.stringify({ frames: fs.length, noDrawAfter, drawnBeforeTheArrow: before, moreThanOnce: twice }));
+        }
+      }
+    }
+    await noErrors('host marker (steady scene, 2D and 3D, 1x and 8x): no page errors and no console errors', page, log);
+    await browser.close();
+  }
+
+  // ---- The element the host keeps: given, cleared, given again, destroyed. What placing added is taken off each time.
+  {
+    const { browser, page, log } = await startPage({}, `${URL_}?theme=light`);
+    await readyWithRoute(page);
+    const r = await page.evaluate(async () => {
+      const k = window.kart3dDemo;
+      const v = k.viewer;
+      const el = k.createArrow();
+      el.classList.add('hosts-own');
+      el.style.width = '30px';
+      const before = { cls: el.className, style: el.getAttribute('style'), html: el.innerHTML };
+      // MapLibre's marker puts a mousedown listener (and one for dragstart) on its element for good: how many times it is asked for one.
+      let mousedownListeners = 0;
+      const add = el.addEventListener.bind(el);
+      el.addEventListener = (type, ...rest) => { if (type === 'mousedown') mousedownListeners++; return add(type, ...rest); };
+      v.setMarker({ element: el, showAtStart: true });
+      await new Promise((done) => setTimeout(done, 600));
+      const during = { cls: el.className, style: el.getAttribute('style'), connected: el.isConnected, round: v.map.getLayoutProperty('kart3d-route-position-marker', 'visibility') };
+      v.setMarker(null);
+      await new Promise((done) => setTimeout(done, 300));
+      const cleared = { cls: el.className, style: el.getAttribute('style'), html: el.innerHTML, connected: el.isConnected, round: v.map.getLayoutProperty('kart3d-route-position-marker', 'visibility') };
+      v.setMarker({ element: el });
+      v.seek(500);
+      await new Promise((done) => setTimeout(done, 600));
+      const again = { connected: el.isConnected };
+      const count = document.querySelectorAll('.maplibregl-marker').length;
+      v.destroy();
+      await new Promise((done) => setTimeout(done, 300));
+      return { before, during, cleared, again, count, mousedownListeners, destroyed: { connected: el.isConnected, cls: el.className, style: el.getAttribute('style'), html: el.innerHTML } };
+    });
+    check('host marker: placed, the element has MapLibre\'s marker classes and a transform, is on the map, and the round marker is not drawn', r.during.connected && /maplibregl-marker/.test(r.during.cls) && /transform/.test(r.during.style) && r.during.round === 'none', JSON.stringify(r.during));
+    check('host marker: cleared, the element is off the map and exactly as the host made it (its classes, its own style, its content), and the round marker is back', !r.cleared.connected && r.cleared.cls === r.before.cls && r.cleared.style === r.before.style && r.cleared.html === r.before.html && r.cleared.round === 'visible', JSON.stringify({ before: r.before, cleared: r.cleared }));
+    check('host marker: the same element can be given again, and there is one marker on the map', r.again.connected && r.count === 1, JSON.stringify({ again: r.again, count: r.count }));
+    check('host marker: one MapLibre marker per element: given twice, it got one mousedown listener, not two (they would pile up for good)', r.mousedownListeners === 1, String(r.mousedownListeners));
+    check('host marker: destroy() takes it off the map and gives it back as it was', !r.destroyed.connected && r.destroyed.cls === r.before.cls && r.destroyed.style === r.before.style && r.destroyed.html === r.before.html, JSON.stringify(r.destroyed));
+    await noErrors('host marker (cleared, given again, destroyed): no page errors and no console errors', page, log);
+    await browser.close();
+  }
+
+  // ---- Without showAtStart: hidden before the first play and after stop(); in 2D, and with north up, the rotation is the heading less the bearing.
+  {
+    const { browser, page, log } = await startMarker('marker=arrow');
+    const pre = await arrowState(page);
+    const told = await page.evaluate(() => window.kart3dDemo.firstFrames);
+    check('host marker (no showAtStart): hidden before the first play, the round marker not drawn, and the host is told it is hidden', !!pre === false && told.length >= 1 && told.every((f) => f === null) && (await page.evaluate(() => window.kart3dDemo.viewer.map.getLayoutProperty('kart3d-route-position-marker', 'visibility'))) === 'none', JSON.stringify({ arrow: pre, told }));
+    await page.evaluate(() => { const v = window.kart3dDemo.viewer; v.setMode('2d'); v.seek(1200); v.setSpeed(2); v.play(); });
+    await sleep(page, 4500);
+    const flat = await arrowState(page);
+    const head2d = await page.evaluate(() => window.__frames.filter((f) => f !== null).at(-1));
+    check('host marker: in 2D it is on the map, flat (no tilt) and turned to the heading less the bearing', !!flat && flat.connected && flat.mode === '2d' && Math.abs(flat.rotateX ?? 0) < 0.5 && turnError(flat.rotateZ, head2d.heading, flat.bearing) < 3, JSON.stringify({ rotateX: flat?.rotateX, rotateZ: flat?.rotateZ, heading: head2d?.heading, bearing: flat?.bearing }));
+    await page.screenshot({ path: join(OUT, '21-marker-2d.png') });
+    await page.evaluate(() => window.kart3dDemo.viewer.setNorthUp(true));
+    await sleep(page, 3000);
+    const nu = await arrowState(page);
+    const headNu = await page.evaluate(() => window.__frames.filter((f) => f !== null).at(-1));
+    check('host marker: in 2D with north up the map stays north and the arrow turns to the route\'s heading (rotation = heading, bearing 0)', !!nu && Math.abs(nu.bearing) < 0.5 && turnError(nu.rotateZ, headNu.heading, 0) < 3, JSON.stringify({ rotateZ: nu?.rotateZ, heading: headNu?.heading, bearing: nu?.bearing }));
+    await page.screenshot({ path: join(OUT, '21-marker-2d-north-up.png') });
+    await page.evaluate(() => window.kart3dDemo.viewer.stop());
+    await sleep(page, 1500);
+    const post = await arrowState(page);
+    check('host marker (no showAtStart): hidden after stop(), too', post === null || !post.connected, JSON.stringify(post));
+    await noErrors('host marker (2D, north up, no showAtStart): no page errors and no console errors', page, log);
+    await browser.close();
+  }
+
+  // ---- The page turns it itself (turn: false): the viewer never rotates it.
+  {
+    const { browser, page, log } = await startMarker('marker=arrow&markerTurn=0');
+    await page.evaluate(() => { window.kart3dDemo.viewer.setSpeed(2); window.kart3dDemo.viewer.play(); });
+    await sleep(page, 4000);
+    const s = await arrowState(page);
+    const f = await page.evaluate(() => window.__frames.filter((x) => x !== null).at(-1));
+    check('host marker (turn: false): the viewer does not turn it (its rotation is the map\'s alone: minus the bearing), and the frames still carry the heading', !!s && s.connected && turnError(s.rotateZ, 0, s.bearing) < 1.5 && typeof f.heading === 'number', JSON.stringify({ rotateZ: s?.rotateZ, bearing: s?.bearing, heading: f?.heading }));
+    await noErrors('host marker (turn: false): no page errors and no console errors', page, log);
+    await browser.close();
+  }
+}
+
+// ------------------------------------------------------------------------------------------- run 22
+console.log('\n== 22. A cursor the host moves: a second marker on the route and a tick on the profile, the camera and the playback untouched (real tiles) ==');
+{
+  // The demo's `?cursor=1` adds a strip with a slider under the map, outside the viewer: a host's own graph in miniature. The slider calls `setCursor`.
+  const LIGHT_CURSOR = [124, 58, 237]; // #7c3aed
+  const DARK_CURSOR = [183, 156, 255]; // #b79cff
+  const CURSOR_LAYER = 'kart3d-route-cursor-marker';
+  const CURSOR_SOURCE = 'kart3d-route-cursor';
+  const cameraOf = (page) =>
+    page.evaluate(() => { const m = window.kart3dDemo.viewer.map; const c = m.getCenter(); return JSON.stringify([c.lng, c.lat, m.getZoom(), m.getBearing(), m.getPitch(), m.getCenterElevation()]); });
+  const cursorSource = (page) => page.evaluate((id) => window.kart3dDemo.viewer.map.getSource(id).serialize().data?.features?.map((f) => f.geometry.coordinates) ?? null, CURSOR_SOURCE);
+  // How many pixels of the profile's canvas are in the cursor's colour, and where (their mean x, in CSS px from the canvas's left edge).
+  const tickOf = (page, [r, g, b]) =>
+    page.evaluate(([r, g, b]) => {
+      const c = document.querySelector('.kart3d-profile canvas');
+      if (!c || c.hidden) return { n: -1, x: null };
+      const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+      const dpr = c.width / c.clientWidth;
+      let n = 0, sum = 0;
+      for (let i = 0; i < d.length; i += 4) {
+        if (d[i + 3] > 200 && Math.abs(d[i] - r) < 14 && Math.abs(d[i + 1] - g) < 14 && Math.abs(d[i + 2] - b) < 14) { n++; sum += ((i / 4) % c.width) / dpr; }
+      }
+      return { n, x: n ? sum / n : null };
+    }, [r, g, b]);
+  /** Rendered features of the cursor layer at the projected place (so: drawn by the map, in view). */
+  const renderedAt = (page, [lon, lat]) =>
+    page.evaluate(([lon, lat, layer]) => { const m = window.kart3dDemo.viewer.map; const p = m.project([lon, lat]); return m.queryRenderedFeatures([[p.x - 12, p.y - 12], [p.x + 12, p.y + 12]], { layers: [layer] }).length; }, [lon, lat, CURSOR_LAYER]);
+  const paintOf = (page, name) => page.evaluate(([layer, name]) => window.kart3dDemo.viewer.map.getPaintProperty(layer, name), [CURSOR_LAYER, name]);
+
+  {
+    const { browser, page, log } = await startPage({}, `${URL_}?theme=light&cursor=1`);
+    await readyWithRoute(page);
+    const fly = await flyoverOf(page);
+    const L = fly.length_m;
+    const barShown = await page.evaluate(() => !document.getElementById('demo-cursor-bar').hidden);
+    check('cursor: the demo\'s cursor strip (?cursor=1) is there, outside the viewer, with its slider', barShown && (await page.evaluate(() => !document.getElementById('map').contains(document.getElementById('demo-cursor')))), '');
+    check('cursor: nothing is drawn before one is set (an empty layer and no tick)', ((await cursorSource(page)) ?? []).length === 0 && (await tickOf(page, LIGHT_CURSOR)).n === 0, JSON.stringify(await cursorSource(page)));
+
+    // ---- 3D, the flyover idle: a distance puts the marker on the route and a tick on the profile; the camera and the playhead stay.
+    await settle(page);
+    await page.evaluate(() => { window.__moves = 0; window.kart3dDemo.viewer.map.on('movestart', () => window.__moves++); window.__prog = 0; window.kart3dDemo.viewer.on('progress', () => window.__prog++); });
+    const camBefore = await cameraOf(page);
+    const progBefore = await page.evaluate(() => window.__prog);
+    await page.evaluate((d) => window.kart3dDemo.viewer.setCursor({ distance: d }), L * 0.4);
+    await sleep(page, 700);
+    const c1 = await page.evaluate(() => window.kart3dDemo.viewer.getCursor());
+    const src1 = await cursorSource(page);
+    check('cursor: a distance draws the marker at that distance on the route (a point of the cursor layer\'s source, on the route)', c1 !== null && Math.abs(c1.distance - L * 0.4) < 0.5 && src1?.length === 1 && Math.abs(src1[0][0] - c1.position[0]) < 1e-9 && (await distanceToRoute(page, c1.position)) < 15, JSON.stringify({ c1, src1 }));
+    check('cursor: the map draws it (a rendered feature of its layer at its place) in the light theme\'s violet with a white ring', (await renderedAt(page, c1.position)) >= 1 && (await paintOf(page, 'circle-color')) === '#7c3aed' && (await paintOf(page, 'circle-stroke-color')) === '#ffffff', `${await renderedAt(page, c1.position)} ${await paintOf(page, 'circle-color')}`);
+    const box = await profileBox(page);
+    const tick = await tickOf(page, LIGHT_CURSOR);
+    check('cursor: the profile has a tick in the same violet at that distance', tick.n > 10 && tick.x !== null && Math.abs(tick.x - (box.xAt(c1.distance) - box.box.x)) < 2.5, JSON.stringify({ tick, expected: box.xAt(c1.distance) - box.box.x }));
+    const after1 = { cam: await cameraOf(page), moves: await page.evaluate(() => window.__moves), fly: await flyoverOf(page), prog: await page.evaluate(() => window.__prog) };
+    check('cursor: the camera did not move (no movestart, the same centre, zoom, bearing, pitch and height) and the playhead and playback are as they were', after1.cam === camBefore && after1.moves === 0 && after1.fly.progress_m === fly.progress_m && after1.fly.playing === false && after1.prog === progBefore, JSON.stringify({ camBefore, cam: after1.cam, moves: after1.moves, progress: after1.fly.progress_m, events: after1.prog - progBefore }));
+    await page.screenshot({ path: join(OUT, '22-cursor-3d-light.png') });
+
+    // ---- It is different from the position marker: seek puts the playhead's marker elsewhere, and both are on the map.
+    await page.evaluate((d) => window.kart3dDemo.viewer.seek(d), c1.distance - 120); // 120 m behind the cursor, so both are in view
+    await sleep(page, 1500);
+    const both = await page.evaluate(() => {
+      const m = window.kart3dDemo.viewer.map;
+      const f = window.kart3dDemo.viewer.getFlyover();
+      const cursor = window.kart3dDemo.viewer.getCursor().position;
+      const apart = Math.hypot((f.position[0] - cursor[0]) * 111195 * Math.cos((cursor[1] * Math.PI) / 180), (f.position[1] - cursor[1]) * 111195);
+      return { apart, positionColour: m.getPaintProperty('kart3d-route-position-marker', 'circle-color'), cursorColour: m.getPaintProperty('kart3d-route-cursor-marker', 'circle-color'), cursor };
+    });
+    check('cursor: with the playhead 120 m away there are two markers, in different colours, and the cursor is still where the host put it', (await renderedAt(page, c1.position)) >= 1 && both.positionColour !== both.cursorColour && Math.abs(both.cursor[0] - c1.position[0]) < 1e-12 && both.apart > 90 && both.apart < 150, JSON.stringify(both));
+    await page.screenshot({ path: join(OUT, '22-cursor-and-playhead.png') });
+
+    // ---- The dark theme recolours both, and keeps the cursor.
+    await page.evaluate(() => window.kart3dDemo.viewer.setTheme('dark'));
+    await sleep(page, 900);
+    const dark = await tickOf(page, DARK_CURSOR);
+    check('cursor: in the dark theme the marker and the tick are the dark theme\'s violet, and the light one is gone', (await paintOf(page, 'circle-color')) === '#b79cff' && dark.n > 10 && (await tickOf(page, LIGHT_CURSOR)).n === 0 && (await page.evaluate(() => window.kart3dDemo.viewer.getCursor().distance)) === c1.distance, JSON.stringify({ dark, paint: await paintOf(page, 'circle-color') }));
+    await page.screenshot({ path: join(OUT, '22-cursor-3d-dark.png') });
+
+    // ---- The slim scrub bar has the tick where the graph is hidden.
+    await page.locator('.kart3d-profile-toggle').click();
+    await sleep(page, 500);
+    const bar = await page.evaluate(() => { const t = document.querySelector('.kart3d-scrub-cursor'); const track = document.querySelector('.kart3d-scrub-track'); const a = t.getBoundingClientRect(), b = track.getBoundingClientRect(); return { hidden: t.hidden, shown: a.width > 0, x: (a.x + a.width / 2 - b.x) / b.width, bg: getComputedStyle(t).backgroundColor, ariaHidden: t.getAttribute('aria-hidden') }; });
+    check('cursor: with the graph hidden the scrub bar has the tick at the same fraction, in the same colour, and it is not read out', !bar.hidden && bar.shown && Math.abs(bar.x - c1.distance / L) < 0.01 && bar.bg === 'rgb(183, 156, 255)' && bar.ariaHidden === 'true', JSON.stringify(bar));
+    await page.screenshot({ path: join(OUT, '22-cursor-scrub-bar.png') });
+    await page.locator('.kart3d-profile-toggle').click();
+    await sleep(page, 400);
+    await page.evaluate(() => window.kart3dDemo.viewer.setTheme('light'));
+    await sleep(page, 600);
+
+    // ---- The host's slider: a drag of it moves the cursor and nothing else.
+    await page.evaluate(() => { window.kart3dDemo.viewer.seek(0); });
+    await sleep(page, 700);
+    await settle(page);
+    const camSlider = await cameraOf(page);
+    await page.locator('#demo-cursor').fill('750');
+    await sleep(page, 700);
+    const sc = await page.evaluate(() => ({ c: window.kart3dDemo.viewer.getCursor(), out: document.getElementById('demo-cursor-out').textContent, moves: window.__moves }));
+    check('cursor: the host\'s slider moves it (75 % of the route), says where in its own readout, and the camera does not move', !!sc.c && Math.abs(sc.c.distance - L * 0.75) < 1 && sc.out === `${Math.round(sc.c.distance)} m` && (await cameraOf(page)) === camSlider, JSON.stringify({ c: sc.c, out: sc.out }));
+    await page.locator('#demo-cursor-clear').click();
+    await sleep(page, 400);
+    check('cursor: the host\'s «Fjern» removes it from the map and the profile', (await page.evaluate(() => window.kart3dDemo.viewer.getCursor())) === null && ((await cursorSource(page)) ?? []).length === 0 && (await tickOf(page, LIGHT_CURSOR)).n === 0, JSON.stringify(await cursorSource(page)));
+
+    // ---- A coordinate beside the route is snapped to it; one far away draws nothing and clears. (The whole route in view first: stop() fits it.)
+    await page.evaluate(() => window.kart3dDemo.viewer.stop());
+    await sleep(page, 2000);
+    await settle(page);
+    const near = await page.evaluate(() => { const r = window.kart3dDemo.viewer.getRoute(); const c = r.segments[0].coords[Math.floor(r.segments[0].coords.length / 2)]; return [c[0] + 40 / (111195 * Math.cos((c[1] * Math.PI) / 180)), c[1]]; });
+    await page.evaluate((p) => window.kart3dDemo.viewer.setCursor(p), near);
+    await sleep(page, 400);
+    const snapped = await page.evaluate(() => window.kart3dDemo.viewer.getCursor());
+    check('cursor: a [lon, lat] 40 m beside the route is snapped onto it', !!snapped && (await distanceToRoute(page, snapped.position)) < 12 && (await renderedAt(page, snapped.position)) >= 1, JSON.stringify({ near, snapped }));
+    await page.evaluate(([lon, lat]) => window.kart3dDemo.viewer.setCursor([lon + 0.05, lat + 0.05]), near);
+    await sleep(page, 400);
+    check('cursor: a coordinate far from the route draws nothing and clears the cursor that was there', (await page.evaluate(() => window.kart3dDemo.viewer.getCursor())) === null && ((await cursorSource(page)) ?? []).length === 0, JSON.stringify(await cursorSource(page)));
+    const beyond = await page.evaluate((l) => { const v = window.kart3dDemo.viewer; v.setCursor({ distance: l * 5 }); const a = v.getCursor().distance; v.setCursor({ distance: -100 }); return [a, v.getCursor().distance]; }, L);
+    check('cursor: a distance beyond the route clamps to its end, a negative one to its start', Math.abs(beyond[0] - L) < 1 && beyond[1] === 0, JSON.stringify(beyond));
+
+    // ---- 2D.
+    await page.evaluate((d) => { const v = window.kart3dDemo.viewer; v.setMode('2d'); v.setCursor({ distance: d }); }, L * 0.6);
+    await sleep(page, 2500);
+    await page.evaluate(() => window.kart3dDemo.viewer.fitRoute());
+    await sleep(page, 1800);
+    const c2 = await page.evaluate(() => window.kart3dDemo.viewer.getCursor());
+    check('cursor: in 2D it is drawn too', (await renderedAt(page, c2.position)) >= 1 && (await tickOf(page, LIGHT_CURSOR)).n > 10, JSON.stringify(c2));
+    await page.screenshot({ path: join(OUT, '22-cursor-2d.png') });
+    await page.evaluate(() => window.kart3dDemo.viewer.setMode('3d'));
+    await sleep(page, 2500);
+    await page.evaluate(() => window.kart3dDemo.viewer.fitRoute());
+    await sleep(page, 1800);
+    check('cursor: and survives 2D to 3D', (await page.evaluate(() => window.kart3dDemo.viewer.getCursor()))?.distance === c2.distance && (await renderedAt(page, c2.position)) >= 1, '');
+
+    // ---- While it plays.
+    await page.evaluate(() => { const v = window.kart3dDemo.viewer; v.seek(0); v.setSpeed(2); v.play(); });
+    await sleep(page, 3000); // past the ease to the flyover's first camera
+    const p0 = (await flyoverOf(page)).progress_m;
+    await page.evaluate((d) => { let n = 0; window.__t = setInterval(() => { window.kart3dDemo.viewer.setCursor({ distance: d + (n++ % 40) * 5 }); }, 16); }, L * 0.5);
+    await sleep(page, 1500);
+    await page.evaluate(() => clearInterval(window.__t));
+    const f1 = await flyoverOf(page);
+    const cp = await page.evaluate(() => window.kart3dDemo.viewer.getCursor());
+    check('cursor: moved 60 times a second while the flyover plays, the playback goes on (still playing, still following, the playhead advancing) and the cursor is where it was last put', f1.playing && f1.following && f1.progress_m > p0 + 20 && !!cp && cp.distance >= L * 0.5 && ((await cursorSource(page))?.length ?? 0) === 1, JSON.stringify({ p0, p1: f1.progress_m, cp }));
+    await page.screenshot({ path: join(OUT, '22-cursor-during-play.png') });
+    // Held still while the flyover plays and the playhead runs past.
+    await page.evaluate((d) => window.kart3dDemo.viewer.setCursor({ distance: d }), L * 0.8);
+    const held = await page.evaluate(() => JSON.stringify(window.kart3dDemo.viewer.getCursor()));
+    await sleep(page, 1500);
+    check('cursor: while it plays the cursor stays where the host put it, not at the playhead', (await page.evaluate(() => JSON.stringify(window.kart3dDemo.viewer.getCursor()))) === held && ((await cursorSource(page))?.length ?? 0) === 1, held);
+
+    // ---- The camera let go: the flyover plays on, the cursor moves, and nothing touches the camera.
+    await page.evaluate(() => window.kart3dDemo.viewer.fitRoute());
+    await sleep(page, 2500);
+    await settle(page);
+    await page.evaluate(() => { window.__moves = 0; });
+    const camDetached = await cameraOf(page);
+    const fd = await flyoverOf(page);
+    await page.evaluate((d) => { let n = 0; window.__t = setInterval(() => { window.kart3dDemo.viewer.setCursor({ distance: d + (n++ % 60) * 10 }); }, 16); }, L * 0.3);
+    await sleep(page, 1500);
+    await page.evaluate(() => clearInterval(window.__t));
+    const fd2 = await flyoverOf(page);
+    check('cursor: with the camera let go the flyover plays on, the cursor moves, and the camera is exactly where it was (no movestart, the same centre, zoom, bearing, pitch and height)', fd.following === false && fd2.following === false && fd2.playing && fd2.progress_m > fd.progress_m + 20 && (await cameraOf(page)) === camDetached && (await page.evaluate(() => window.__moves)) === 0, JSON.stringify({ following: fd2.following, moves: await page.evaluate(() => window.__moves) }));
+    await page.screenshot({ path: join(OUT, '22-cursor-detached.png') });
+    await page.evaluate(() => window.kart3dDemo.viewer.pause());
+    await sleep(page, 400);
+    const camPaused = await cameraOf(page);
+    const cpaused = await page.evaluate(() => JSON.stringify(window.kart3dDemo.viewer.getCursor()));
+    await sleep(page, 600);
+    check('cursor: pausing leaves it where it is', (await page.evaluate(() => JSON.stringify(window.kart3dDemo.viewer.getCursor()))) === cpaused && (await cameraOf(page)) === camPaused, cpaused);
+
+    // ---- stop() and setRoute() clear it.
+    await page.evaluate(() => window.kart3dDemo.viewer.stop());
+    await sleep(page, 1200);
+    check('cursor: stop() clears it from the map and the profile', (await page.evaluate(() => window.kart3dDemo.viewer.getCursor())) === null && ((await cursorSource(page)) ?? []).length === 0 && (await tickOf(page, LIGHT_CURSOR)).n === 0, '');
+    await page.evaluate(() => window.kart3dDemo.viewer.setCursor({ distance: 500 }));
+    await page.evaluate(() => { const v = window.kart3dDemo.viewer; v.setRoute(v.getRoute()); });
+    await sleep(page, 1200);
+    check('cursor: setRoute() clears it, too', (await page.evaluate(() => window.kart3dDemo.viewer.getCursor())) === null && ((await cursorSource(page)) ?? []).length === 0 && (await tickOf(page, LIGHT_CURSOR)).n === 0, '');
+    check('cursor: a wrong value is a TypeError and the viewer goes on', await page.evaluate(() => { try { window.kart3dDemo.viewer.setCursor('5'); return false; } catch (e) { return e instanceof TypeError; } }), '');
+    await noErrors('cursor (3D, 2D, light, dark, playing, detached): no page errors and no console errors', page, log);
+    await browser.close();
+  }
+
+  // ---- With a host marker of the page's own set: the cursor is a layer of the map and is drawn regardless.
+  {
+    const { browser, page, log } = await startPage({}, `${URL_}?theme=light&cursor=1&marker=arrow&markerStart=1`);
+    await readyWithRoute(page);
+    const L = (await flyoverOf(page)).length_m;
+    await page.evaluate((d) => window.kart3dDemo.viewer.setCursor({ distance: d }), L * 0.5);
+    await sleep(page, 800);
+    const c = await page.evaluate(() => window.kart3dDemo.viewer.getCursor());
+    const s = await page.evaluate(() => ({ arrow: !!document.querySelector('[data-demo-arrow]')?.isConnected, round: window.kart3dDemo.viewer.map.getLayoutProperty('kart3d-route-position-marker', 'visibility'), cursorVisibility: window.kart3dDemo.viewer.map.getLayoutProperty('kart3d-route-cursor-marker', 'visibility') }));
+    check('cursor: with the page\'s own arrow as the marker (the round one hidden) the cursor is still drawn, and the arrow is still on the map', !!c && s.arrow && s.round === 'none' && s.cursorVisibility !== 'none' && (await renderedAt(page, c.position)) >= 1 && (await tickOf(page, LIGHT_CURSOR)).n > 10, JSON.stringify(s));
+    await page.screenshot({ path: join(OUT, '22-cursor-with-arrow.png') });
+    await noErrors('cursor (with a host marker): no page errors and no console errors', page, log);
+    await browser.close();
+  }
 }
 
 await strictServer.close();

@@ -8,6 +8,8 @@ Everything here is a browser API except the route model, the GPX parser and the 
 - [createMapViewer and createRouteViewer](#createmapviewer-and-createrouteviewer)
 - [Options](#options)
 - [Methods](#methods)
+- [A marker of your own](#a-marker-of-your-own)
+- [A cursor you move](#a-cursor-you-move)
 - [Events](#events)
 - [State](#state)
 - [Errors](#errors)
@@ -24,7 +26,7 @@ Everything here is a browser API except the route model, the GPX parser and the 
 | Import | Exports |
 |---|---|
 | `kart3d` | `createMapViewer`, `BASEMAPS`, `DEFAULT_SOURCES`, `TERRAIN`, `nb`, `en`; types `MapViewer`, `MapViewerOptions`, `ViewerState`, `ViewerError`, `ViewMode`, `TerrainStatus`, `FitOptions`, `BasemapId`, `BasemapSource`, `TerrainSource`, `SourcesConfig`, `Strings` |
-| `kart3d/route` | `createRouteViewer`, `parseGpx`, `parseGpxInWorker`, `MAX_GPX_SIZE`, `GpxError`, `RouteError`, `validateRoute`, `routeBounds`, `routeLength`, `nb`, `en`; types `RouteViewer`, `RouteViewerOptions`, `SetRouteOptions`, `MapViewerOptions`, `ViewerState`, `RouteViewerState`, `ViewerError`, `ViewMode`, `TerrainStatus`, `FitOptions`, `FlyoverState`, `FlyoverSnapshot`, `FlyoverProgress`, `FlyoverSpeed`, `CutEvent`, `PresetName`, `ProfileInfo`, `ProfileStatus`, `ProfileData`, `HeightSourceKind`, `BasemapId`, `BasemapSource`, `TerrainSource`, `SourcesConfig`, `Strings`, `RouteDocument`, `RouteSegment`, `RouteStats`, `RoutePoint`, `RoutePointKind`, `Coord`, `Bounds`, `Activity`, `EleSource`, `GpxErrorCode`, `RouteErrorCode` |
+| `kart3d/route` | `createRouteViewer`, `parseGpx`, `parseGpxInWorker`, `MAX_GPX_SIZE`, `GpxError`, `RouteError`, `validateRoute`, `routeBounds`, `routeLength`, `nb`, `en`; types `RouteViewer`, `RouteViewerOptions`, `SetRouteOptions`, `MapViewerOptions`, `ViewerState`, `RouteViewerState`, `ViewerError`, `ViewMode`, `TerrainStatus`, `FitOptions`, `FlyoverState`, `FlyoverSnapshot`, `FlyoverProgress`, `FlyoverFrame`, `HostMarker`, `CursorTarget`, `RouteCursor`, `FlyoverSpeed`, `CutEvent`, `PresetName`, `ProfileInfo`, `ProfileStatus`, `ProfileData`, `HeightSourceKind`, `BasemapId`, `BasemapSource`, `TerrainSource`, `SourcesConfig`, `Strings`, `RouteDocument`, `RouteSegment`, `RouteStats`, `RoutePoint`, `RoutePointKind`, `Coord`, `Bounds`, `Activity`, `EleSource`, `GpxErrorCode`, `RouteErrorCode` |
 | `kart3d/vue` | `Kart3dViewer`; types `Kart3dViewerProps`, `Kart3dViewerInstance` |
 | `kart3d/style.css` | The interface styling (the only file with a side effect) |
 | `kart3d` (command) | `kart3d prepare`, see [the command](#the-command-kart3d-prepare) |
@@ -55,7 +57,8 @@ The element needs a size (for example `height: 100vh`); MapLibre does not size i
 | `mode` | `'3d' \| '2d'` | `'3d'` | `'3d'`: terrain on, tilted 60 degrees. `'2d'`: flat, terrain off. |
 | `theme` | `'auto' \| 'light' \| 'dark'` | `'auto'` | The look of the interface and the map. `'auto'` follows the visitor's system setting (`prefers-color-scheme`), live. Anything else counts as `'auto'`. Change it later with `setTheme`. See [Theming](#theming). |
 | `strings` | `Partial<Strings>` | Norwegian (`nb`) | The words of the interface. Missing keys fall back to Norwegian. See [Strings](#strings). |
-| `controls` | `boolean` | `true` | The built-in interface: a rail (map layers, 2D/3D, «Vis hele ruta» on a route viewer, compass, zoom with a mouse) and, on a route viewer, a dock (the elevation profile or the slim scrub bar, play/pause, stop, speed, the profile's button) with «Fortsett» above it. Credits and status messages are always shown. `false` is headless mode: none of this is drawn or listened to, and there is no zoom or compass; draw your own from the state and events. |
+| `controls` | `boolean` | `true` | The built-in interface: a rail (map layers, 2D/3D, «Vis hele ruta» on a route viewer, compass, zoom with a mouse, full screen) and, on a route viewer, a dock (the elevation profile or the slim scrub bar, play/pause, stop, speed, the profile's button) with «Følg» above it while the flyover plays with the camera detached. Credits and status messages are always shown. `false` is headless mode: none of this is drawn or listened to, and there is no zoom or compass; draw your own from the state and events. |
+| `fullscreen` | `boolean` | `true` | The full-screen button in the rail (and the `E` key), which makes the viewer's own element, the map with its whole interface, fill the screen. `false` leaves the button and the key out. It needs `controls`: a headless viewer has no button, and a host that draws its own calls `requestFullscreen()` on the viewer's element. See [Full screen](#full-screen). |
 | `sources` | `SourcesConfig` | `DEFAULT_SOURCES` | Other tile sources than the Norwegian defaults. See [Sources](#sources). |
 | `center` | `[lon, lat]` | `[10.75, 59.91]` (Oslo) | The first view, before any route fits. |
 | `zoom` | `number` | `9` | The zoom of the first view. |
@@ -68,6 +71,8 @@ The element needs a size (for example `height: 100vh`); MapLibre does not size i
 | `route` | `RouteDocument \| null` | none | A route to open on. The viewer opens still, in 3D, fitted on the whole route. |
 | `drawBudget` | `number` | `20000` | The most vertices drawn over the whole route. A longer route is drawn simplified; `getRoute()` and the flyover keep the whole one. |
 | `autoplay` | `boolean` | `false` | Start the flyover as soon as the route is drawn. Never starts for a visitor who has asked for reduced motion (`prefers-reduced-motion`). |
+| `marker` | `HostMarker \| null` | `null` | An element of your own in place of the round position marker: see [A marker of your own](#a-marker-of-your-own). A value that is not `null` or an object with a DOM `element`, or a `turn` or `showAtStart` that is given and is not a boolean, throws a `TypeError` before anything is made. Change it later with `setMarker`. |
+| `onFrame` | `(frame: FlyoverFrame \| null) => void` | none | A listener for the `frame` event from the very first frame, which `on('frame')` after creation cannot hear for a route given in the options (that frame is drawn while the viewer is made). |
 | `profile` | `boolean` | shown, except in a viewer under 420 px high | Whether the elevation profile starts shown. Unset: shown, but hidden when the viewer's box is lower than 420 px at the moment it is made. `true` shows it there too, `false` starts it hidden. The visitor changes it with the button in the dock (kept in memory only, not stored). Hidden, loading or unavailable, a slim scrub bar stands in, so there is always one slider for the playhead. Not drawn at all with `controls: false`. |
 
 ## Methods
@@ -91,20 +96,115 @@ The element needs a size (for example `height: 100vh`); MapLibre does not size i
 
 | Method | What it does |
 |---|---|
-| `setRoute(route \| null, options?): void` | Shows a route, replacing the one before, or clears it with `null`. Throws a `RouteError` for an invalid document and leaves the old route as it was. `options.fit` (default `true`) fits the camera on the new route. The new route starts at progress 0, not playing. Cheap to call again and again: layers are added once, only their data changes. |
+| `setRoute(route \| null, options?): void` | Shows a route, replacing the one before, or clears it with `null`. Throws a `RouteError` for an invalid document and leaves the old route as it was. `options.fit` (default `true`) fits the camera on the new route. The new route starts at progress 0, not playing, with no [cursor](#a-cursor-you-move). Cheap to call again and again: layers are added once, only their data changes. |
 | `getRoute(): RouteDocument \| null` | The route as you gave it, not the simplified drawing. |
 | `getBounds(): Bounds \| null` | `[minLon, minLat, maxLon, maxLat]` of the current route, or `null`. |
-| `fitRoute(): void` | The whole route in view («Vis hele ruta»). A flyover under way pauses as the user's pause. |
-| `play(): void` | Flies the camera along the route from the playhead (from the start at the end). Does nothing without a route, and while the graphics context is lost. |
+| `fitRoute(): void` | The whole route in view («Vis hele ruta»). A flyover under way goes on and the camera is detached, like for any move of the user's (see [Free look](#free-look-and-follow)). |
+| `play(): void` | Flies the camera along the route from the playhead (from the start at the end). Always returns to the rig: if the camera is not on it (moved while paused, or detached before the pause) it eases back first, in about `EASE_MS` (800 ms), with the playhead held, then plays on and follows. Does nothing without a route, and while the graphics context is lost. |
 | `pause(): void` | Pauses where it is. |
-| `resume(): void` | After the user moved the map: eases back to the camera's path, then plays on from the same metre. The same as `play()`. |
-| `stop(): void` | Back to the start and to the whole-route view; the walked line and the marker are cleared. |
-| `seek(metres): void` | Moves the playhead to a distance along the route (clamped) and the camera with it. Playing carries on from there. |
-| `setSpeed(0.5 \| 1 \| 2 \| 4): void` | The playback speed (default 1). Throws a `RangeError` for any other number. Kept when the route changes. |
+| `follow(): void` | «Følg»: while the flyover plays and the camera is detached, brings the camera back to the rig in about `EASE_MS` and rides on, **without** holding or skipping the playhead. Does nothing while following, while nothing plays, and while the graphics context is lost. Reachable from the Vue component through its exposed `viewer`. |
+| `setNorthUp(northUp: boolean): void` | North up in a 2D flyover (`true`), or the map turning with the route (`false`, the default): see [North up in 2D](#north-up-in-2d). The built-in compass calls it while a 2D flyover plays with the camera following. `getState().flyover.northUp` says which is on. Does nothing without a map. |
+| `setMarker(marker: HostMarker \| null): void` | Sets the element of your own that stands at the playhead, replacing the one before (which is taken off the map and given back as it was), or clears it with `null` (the round marker is drawn again). Throws a `TypeError` for a value that is not `null` or an object with a DOM `element`, and for a `turn` or `showAtStart` that is given and is not a boolean (the marker in place stays). See [A marker of your own](#a-marker-of-your-own). |
+| `setCursor(target: CursorTarget \| null): void` | A cursor you move: a second marker on the route and a tick on the elevation profile, at a distance along the route or at the nearest place to a `[lon, lat]`, and `null` to remove them. It never moves the camera or the playhead and never changes `playing`. See [A cursor you move](#a-cursor-you-move). Throws a `TypeError` for anything but `null`, `{ distance: number }` or `[number, number]`. |
+| `getCursor(): RouteCursor \| null` | The cursor as drawn (`distance` along the route and `position`, after snapping or clamping), or `null`. A copy. |
+| `stop(): void` | Back to the start and to the whole-route view; the walked line and the marker are cleared (a host marker with `showAtStart` stands at the first point instead). Leaves the flyover following. Also clears the [cursor](#a-cursor-you-move). |
+| `seek(metres): void` | Moves the playhead to a distance along the route (clamped), and the marker and the walked line with it, and the camera: except while the flyover plays and the camera is detached, when the camera is left alone. Playing carries on from there. |
+| `setSpeed(0.5 \| 1 \| 2 \| 4 \| 8): void` | The playback speed (default 1). Throws a `RangeError` for any other number. Kept when the route changes. |
 | `getFlyover(): FlyoverState \| null` | The flyover as it is now, with the live playhead; `null` without a map. |
 | `getProfile(): ProfileInfo` | The elevation profile. Asking for it is what starts fetching the terrain tiles it needs (when the route has no heights of its own). |
 
-How long the whole route takes at 1x: `FLYOVER_SECONDS_PER_KM` (8) seconds per kilometre, at least `FLYOVER_MIN_DURATION_S` (30) and at most `FLYOVER_MAX_DURATION_S` (150), so 5 km is 40 s and 20 km is 150 s. Speeds scale that. A frame's step is capped at 100 ms, so a stalled tab never turns into a leap.
+### Free look and follow
+
+A move the user starts while the flyover is active (easing, playing, or in a cut) **does not pause it**: a drag, a wheel notch, a pinch, a rotate or tilt gesture, the zoom buttons, «Vis hele ruta» (`fitRoute()`) and the compass (except during a following 2D flyover: see [North up in 2D](#north-up-in-2d)). The camera is *detached*: the playhead goes on at the same rate, the marker and the walked line are drawn, `progress` and the elevation profile's dot keep coming, the flyover ends when the playhead reaches the end, and from that move on the flyover does not touch the camera. `FlyoverState.following` says which it is (`true` while the camera rides the rig; a change emits `state`), and the interface shows «Følg» (key `C`) while the flyover plays and `following` is `false`.
+
+`follow()` (or the button) brings the camera back: the user's camera is blended into the rig's own camera frame by frame over about `EASE_MS`, and at the end the camera is the rig's exactly, so there is no stop and no jump (an `easeTo` to where the rig is now would end behind it, because the playhead is not held). A move during the return detaches again. Nothing brings the camera back by itself after a time. `play()` always returns to the rig (above), also after a move made while paused, stopped or at the end; `stop()`, `setRoute()` and a `play()` after the end leave the flyover following.
+
+While detached, a cut (a gap between segments) carries the marker across the gap without holding the playhead, does not move the camera and does not make a `cut` event, so no fade is drawn (the fade hides a camera that jumps; a camera that stays put has nothing to hide). A cut already under way when the user moves finishes as it was. A hidden tab, a lost graphics context and five failed frames still pause the flyover. The elevation profile's drag, which holds the playhead for the drag and plays on at the lift, leaves a flyover alone when its camera is detached, because that `play()` would bring the camera back.
+
+### North up in 2D
+
+In 2D the flyover's camera is the marker's position, pitch 0, the preset's zoom and, by default, the route's heading as the bearing, so the map turns with the route and the compass needle swings. `setNorthUp(true)` keeps the camera following the marker with the bearing at 0 instead: the map turns to north over about `EASE_MS` (a smoothstep, no snap; the side of north the turn goes by is chosen once, when it starts, so a route heading that crosses due south or due north in the middle of the turn cannot flip the map; the playhead never stops), and `setNorthUp(false)` turns it back to the route's heading over the same time (reversing half way turns back from where the map is). The built-in compass does it: while a 2D flyover plays with the camera following, a press switches north up on or off instead of the plain «turn north up» move, is pressed (`aria-pressed`) while north up is on, and is named `compassTurnLabel` («Snu kartet med ruta» / "Turn the map with the route") while a press will turn back, `compassLabel` («Nord opp» / "North up") otherwise.
+
+In every other state a compass press is the plain move, which asks the map as the user's own: a flyover that is not playing (idle, paused or ended), a detached camera, and a 3D flyover (where the press detaches the camera first, as above), so there it turns the free camera north up and keeps the tilt, and does not change the choice. The choice (`FlyoverState.northUp`, a change emits `state`) is the viewer's and lasts for its life: pause, play, stop, `seek`, `setRoute` and a switch 2D to 3D to 2D keep it. Made while no flyover frame is drawing the camera it is taken at once. Paused, idle or ended, a camera that was on the rig is then not on it any more in 2D, so the next `play()` eases to the new bearing instead of snapping, and a pause in the middle of a turn finishes the turn the same way. Made during the ease to the rig at the start of `play()`, that ease is begun again towards the new camera (the playhead is still held, so it shows at once). Made while detached, it is taken without touching the camera, and `follow()`'s blend lands on the rig with the new bearing (not `play()`). A seek while paused draws the choice, not a half turn. In 3D it has no effect on the camera. The marker's heading in `progress` is the route's heading whatever the map's bearing. A host can set it at run time with `setNorthUp`; there is no option for the first value (it starts off), to keep the surface small.
+
+How long the whole route takes at 1x: `FLYOVER_SECONDS_PER_KM` (16) seconds per kilometre, at least `FLYOVER_MIN_DURATION_S` (60) and at most `FLYOVER_MAX_DURATION_S` (300), so 500 m is 60 s, 5 km is 80 s and 60 km is 300 s. Speeds scale that: 5 km takes 160 s at 0.5x, 40 s at 2x and 10 s at 8x. A frame's step is capped at 100 ms, so a stalled tab never turns into a leap.
+
+## A marker of your own
+
+The round marker at the playhead can be replaced by a DOM element you made: an arrow, a pin, a picture. kart3d only places it. You decide the look.
+
+```ts
+interface HostMarker {
+  element: HTMLElement;   // made by you; not in the page
+  turn?: boolean;         // default true: kart3d turns it to the route's heading
+  showAtStart?: boolean;  // default false: show it at the start of the route while nothing plays
+}
+```
+
+`marker` is read when the viewer is made (`RouteViewerOptions.marker`), `setMarker(marker | null)` sets or clears it later, and the Vue component has a `marker` prop. While one is set the round marker (the layer `kart3d-route-position-marker`) is not drawn; cleared, it is back. An example, an arrow that points where the route goes:
+
+```ts
+const arrow = document.createElement('div');
+arrow.innerHTML = '<svg viewBox="0 0 24 24" width="28" height="28"><path d="M12 2 20 21 12 16.5 4 21z" fill="#e8590c" stroke="#fff" stroke-width="2"/></svg>';
+
+const viewer = createRouteViewer(el, {
+  route,
+  marker: { element: arrow, showAtStart: true },
+  onFrame: (frame) => {
+    if (frame) console.log(frame.progress_m, frame.speed_mps, frame.playing); // null: the marker is hidden
+  },
+});
+
+viewer.setMarker(null); // the round marker again; `arrow` is yours and is left as it was
+```
+
+What kart3d does with the element:
+
+- **Where.** On the ground at the playhead (on the terrain in 3D), lying flat on the map (tilted with it, not standing up facing the camera), centred on the point, moved by fractions of a pixel so it does not stutter, and dimmed by the map when the terrain hides it (MapLibre's `maplibregl-marker-covered`, an opacity of 0.2). It is placed in the same animation frame as the map is drawn with the same camera (kart3d draws the map at once in every frame that moved the camera, once, while a host marker is set), so it does not lag the route line on steep terrain or at 8x. It works while the camera is let go (free look) and in 2D with north up.
+- **Turned.** By default it is rotated clockwise by the route's heading, relative to the map: in 3D and in 2D with the map turning with the route it points up the screen, and with `setNorthUp(true)` it points where the route goes on a map that stays north. `turn: false` leaves the turning to you: the element is still flat on the map and north up, the `frame` event carries `heading`, and rotating something inside the element by `heading` degrees is the same turn.
+- **Before and after.** Hidden before the first frame and after `stop()`, like the round marker (the host is told with a `null` frame). With `showAtStart: true` it stands at the first point of the route, turned to the first heading, before the first play, after `stop()` and after `setRoute()`, and the frame says `playing: false`. At the end of a flyover it stays at the end, with or without it. This does not change the round marker, which behaves as before.
+- **The element is yours.** kart3d never changes its content, its classes or its inline style beyond placing it: MapLibre's own marker classes (`maplibregl-marker`, ...) and its `transform` and `opacity` are added while it is on the map and taken off again when it is cleared or the viewer is destroyed, and the element is not destroyed (you can give it again). kart3d moves the element into the map's canvas container, so do not put it in the page yourself, and do not give it a CSS `transition` on `transform` or `opacity` (the marker would lag). MapLibre keeps `mousedown` and `dragstart` on the element from starting a map drag (it adds listeners that call `preventDefault`, which stay on the element), so a press on the marker does not pan the map.
+- **Told.** The `frame` event (and the `onFrame` option) gives a [`FlyoverFrame`](#events) for every frame drawn, at the frame rate (the `progress` event is 10 a second), and `null` when the marker is hidden. The metres, the fraction, the position, the heading, the speed over the ground (`speed_mps`, the base pace times the speed set) and whether it plays are there to drive an arrow's size, a trail or a readout. A listener that throws is logged with `console.error` and neither stops the flyover nor the listeners after it.
+- **One MapLibre marker per element.** MapLibre's `Marker` puts a `mousedown` and a `dragstart` listener on its element that are never taken off, so kart3d makes one for each element and uses it again when the same element is given again (`setMarker(null)` then `setMarker({ element })`, or a changed `turn`): the listeners do not pile up. A marker that cannot be made (the marker class throwing) is logged with `console.warn`, the element is left as it was and the round marker stays; it never stops the viewer from being made.
+- **Known limit.** While the flyover eases the camera to its first view at the start of `play()` (about `EASE_MS`, 800 ms) no frame is drawn, so the marker stays where it was until the first frame: hidden, at the first point with `showAtStart`, or, for a play from the end of a finished flyover, at the end of the route, from where it then jumps to the start.
+- **Without a map** (no WebGL) or when the map has lost its context nothing is drawn and nothing throws.
+
+## A cursor you move
+
+A host that draws its own elevation or speed graph next to the viewer wants the place under its pointer shown on the route. `seek(metres)` is wrong for that: it moves the playhead and the camera with it, so the view would jump about while the pointer moves over the graph. `setCursor` is a passive marker: it changes with your pointer and leaves the camera, the playhead and the playback alone.
+
+```ts
+// A distance along the route, in metres: the host's graph knows its x axis in metres.
+graph.addEventListener('pointermove', (e) => viewer.setCursor({ distance: graph.metresAt(e.offsetX) }));
+graph.addEventListener('pointerleave', () => viewer.setCursor(null));
+
+// Or a coordinate, when the graph's sample is a point: it is snapped to the nearest place on the route.
+viewer.setCursor([10.4, 63.4]);
+
+const where = viewer.getCursor(); // { distance: 1234.5, position: [10.4, 63.4] }, or null
+viewer.on('cursor', (c) => console.log(c)); // the same, each time it moves or goes
+```
+
+```vue
+<Kart3dViewer :route="route" :cursor="hover" />  <!-- hover: { distance: number } | [lon, lat] | null -->
+```
+
+- **The target** (`CursorTarget`) is `{ distance: number }`, the metres along the route as `seek` and `progress_m` count them (a gap in the route has no length), or `[lon, lat]`. A distance beyond the route is clamped to its start or end, as `seek` clamps. A coordinate is snapped to the nearest place on the route, along the line the flyover's own marker rides, so a cursor at a distance is exactly where the position marker is at that distance. `null` removes it. `distanceAt` is not a method: `getCursor().distance` after `setCursor([lon, lat])` is the snapped distance. **A route that passes near itself** (an out-and-back, a loop that closes) has two places for one coordinate: a `[lon, lat]` snaps to the nearer of them, with no memory of where the cursor was before, so it may jump between the passes where they are about as near. A host that knows the distance (it is drawing a graph over the route) should send `{ distance }`.
+- **What is drawn.** A second marker on the map (the layer `kart3d-route-cursor-marker`, on top of the route and the position marker), smaller than the position marker and in another colour: violet (`#7c3aed`) in the light theme and a lighter violet (`#b79cff`) in the dark one, with a white ring: a colour of the map theme, not a `--kart3d-*` variable. And on the elevation profile a tick in the same colour: a line through the plot at that distance with an open ring where it crosses the curve, under the playhead's dot. Where the graph is not shown (hidden with its button, still loading, or unavailable) the same tick is drawn across the slim scrub bar. The tick is a picture: it takes no pointer and is not read out by the slider.
+- **Never the camera.** Nothing is moved, eased or fitted, the playhead and `progress`, `frame` and `state` are not touched, and `playing` stays what it was. It is a map layer of its own: it works with a [marker of your own](#a-marker-of-your-own) set (the host marker stands at the playhead, the cursor wherever you point), in 2D and in 3D, while the flyover plays or is paused and while the camera is [detached](#free-look-and-follow). Your own marker is an element above the map's canvas and the cursor is drawn in the canvas, so where the two stand on the same place (the pointer is at the playhead) your element hides the cursor.
+- **Far from the route.** A `[lon, lat]` further than 200 m (the constant `CURSOR_MAX_OFFSET_M`, not a setting) from the nearest place on the route is not a place on the route. Nothing is drawn for it and **a cursor that was there is cleared**: the pointer has gone where the route is not, and the old marker would claim a place the host is no longer pointing at. A `NaN` distance or coordinate is treated the same way. A distance is never "far": it is clamped.
+- **When it goes.** `setRoute()` (with a route or with `null`) and `stop()` clear it, and a cursor set while there is no route is not drawn and not kept. Play, pause, `seek`, 2D and 3D, a detached camera and a theme change leave it where it is (a theme change recolours it). A cursor given before the style has loaded is drawn when the route is.
+- **Told.** The `cursor` event (`RouteCursor | null`) is sent when the cursor moves or goes, not for the same place twice. A `setCursor` with the place already shown draws nothing, so it is cheap to call on every pointer move.
+- **Wrong input.** Anything but `null`, `{ distance: number }` or a `[number, number]` throws a `TypeError` and leaves the cursor as it was. With the Vue component it arrives as the `error` event.
+- **Cost.** A coordinate is looked up over the points the flyover's route is resampled to (every 10 m, wider on a very long route, at most about 20 000 points): well under a millisecond. The first cursor on a route builds that list once (the same resampling the flyover does for its first play, a one-time cost that grows with the route's length); later ones reuse it until the route changes. A `{ distance }` needs no search at all.
+
+```ts
+interface RouteCursor {
+  distance: number;               // metres along the route, after clamping or snapping
+  position: [lon: number, lat: number]; // on the route
+}
+type CursorTarget = { distance: number } | readonly [lon: number, lat: number];
+```
 
 ## Events
 
@@ -114,6 +214,8 @@ How long the whole route takes at 1x: `FLYOVER_SECONDS_PER_KM` (8) seconds per k
 |---|---|---|---|
 | `'state'` | both | `ViewerState` (a route viewer: `RouteViewerState`) | Something discrete changed: basemap, mode, theme, terrain, ready, an error, and on a route viewer the flyover's discrete state (playing, paused by the user, ended, speed, a new route, a failure). Only on a change. |
 | `'progress'` | route | `FlyoverProgress` | About 10 times a second while the flyover plays, and on seek, stop and a new route. |
+| `'frame'` | route | `FlyoverFrame \| null` | For a [host marker](#a-marker-of-your-own): every frame the flyover draws, at the frame rate, with the marker's place; and `null` when the marker is hidden (before the first frame, after `stop()` without `showAtStart`). Sent whether or not a `marker` is set (with none, a `null` is what `stop()` and a new route send, and there is nothing to place). A listener that throws is logged and does not stop the flyover or the other listeners. |
+| `'cursor'` | route | `RouteCursor \| null` | The [cursor](#a-cursor-you-move) moved or went (`setCursor`, and `setRoute` and `stop`, which clear it). Not sent for the same place twice, and not sent when there was none to clear. |
 | `'cut'` | route | `CutEvent` | The flyover crosses a gap between two segments. |
 | `'profile'` | route | `ProfileInfo` | The elevation profile changed (loading, ready, unavailable, none). Subscribing is what makes the viewer fetch the terrain tiles for it. |
 
@@ -126,6 +228,17 @@ How long the whole route takes at 1x: `FLYOVER_SECONDS_PER_KM` (8) seconds per k
 | `position` | `[lon, lat] \| null` | The playhead, or `null` before the first frame and after stop. |
 | `altitude` | `number \| null` | The camera's height in metres above sea level; `null` in a flat map. |
 | `heading` | `number \| null` | Degrees, 0 = north. Only in this event, not in `getFlyover()`. |
+
+`FlyoverFrame` (the `frame` event):
+
+| Field | Type | Meaning |
+|---|---|---|
+| `progress_m` | `number` | Metres along the route. |
+| `fraction` | `number` | 0 to 1. |
+| `position` | `[lon, lat]` | The playhead, where the marker stands. |
+| `heading` | `number` | Degrees clockwise from north: the route's direction at the playhead, whatever the map's bearing. |
+| `speed_mps` | `number` | How fast the playhead moves along the route while it runs, in metres a second: the base pace (`FLYOVER_SECONDS_PER_KM`, within the minimum and maximum duration) times the speed set with `setSpeed`. It is the flyover's pace, not a measured speed, and it is also set in a frame drawn while paused: use `playing` to tell. |
+| `playing` | `boolean` | `true` while the flyover plays (a cut included), `false` in a frame drawn while it does not: the start of the route (`showAtStart`), a seek while paused, a pause, the end. |
 
 `CutEvent`: `{ at_m, duration_ms, from, to }`. `at_m` is the metre along the route where the gap is, `duration_ms` the whole fade out and in (500, the jump is half way), `from` and `to` are `[lon, lat]` of where the camera was looking and where it will look. The built-in interface draws the fade; with `controls: false` you can draw your own.
 
@@ -150,10 +263,11 @@ How long the whole route takes at 1x: `FLYOVER_SECONDS_PER_KM` (8) seconds per k
 |---|---|---|
 | `hasRoute` | `boolean` | The viewer has a route with some length to fly. |
 | `playing` | `boolean` | Playing, including the ease at the start and a cut. |
-| `pausedByUser` | `boolean` | Paused because the user moved the map: show «Fortsett». |
+| `following` | `boolean` | The camera rides the rig. `true` from the start, `false` from the moment the user moves the map (a drag, the wheel, a pinch, the zoom buttons, «Vis hele ruta», the compass; not the compass of a following 2D flyover, which switches north up) until `follow()` or the next `play()`. While `playing` and not `following`, show «Følg». See [Free look and follow](#free-look-and-follow). |
+| `northUp` | `boolean` | North is up in a 2D flyover instead of the map turning with the route. `false` from the start; set with `setNorthUp` (the built-in compass during a following 2D flyover); it lasts through pause, stop, seek, `setRoute` and a change of mode, and has no effect in 3D. See [North up in 2D](#north-up-in-2d). |
 | `ended` | `boolean` | The playhead reached the end. |
 | `failed` | `boolean` | Five frames in a row failed and the flyover paused itself (one `console.warn`). `play()` tries again. |
-| `speed` | `0.5 \| 1 \| 2 \| 4` | The playback speed. |
+| `speed` | `0.5 \| 1 \| 2 \| 4 \| 8` | The playback speed. |
 | `length_m` | `number` | Horizontal length of the route in metres (gaps have none). |
 | `duration_s` | `number` | How long the whole route takes at 1x. |
 | `preset` | `'foot' \| 'drive'` | The camera preset, chosen from the route's `activity`. |
@@ -196,6 +310,9 @@ Props (`Kart3dViewerProps`):
 | `profile` | `boolean` | shown, hidden in a box under 420 px | No: read once (the dock's button is the visitor's own). |
 | `strings` | `Partial<Strings>` | Norwegian | No: read once. |
 | `controls` | `boolean` | `true` | No. |
+| `fullscreen` | `boolean` | `true` | No: read once. `false` leaves the full-screen button out. |
+| `marker` | `HostMarker \| null` | `null` | Yes: calls `setMarker`, with the object as it is (the element is not made reactive), when the prop gets a new value or when the `element`, `turn` or `showAtStart` of a reactive marker changes. A plain object that is mutated cannot be seen: give a new one. See [A marker of your own](#a-marker-of-your-own). |
+| `cursor` | `CursorTarget \| null` | `null` | Yes: calls `setCursor` with a plain copy, when the value changes (a new `{ distance }` or `[lon, lat]` with the same numbers is no change; a change inside a reactive array or object is seen). A cursor given from the start is set once the viewer exists. The viewer clears its cursor on a new route and on `stop()`, and the prop is applied again only when it changes. An invalid value arrives as the `error` event. See [A cursor you move](#a-cursor-you-move). |
 | `autoplay` | `boolean` | `false` | No. |
 | `sources` | `SourcesConfig` | the defaults | No. |
 | `drawBudget` | `number` | `20000` | No. |
@@ -210,6 +327,7 @@ Events:
 | `state` | `RouteViewerState` | As the viewer's `state` event. |
 | `progress` | `FlyoverProgress` | As the viewer's. |
 | `cut` | `CutEvent` | As the viewer's. |
+| `frame` | `FlyoverFrame \| null` | As the viewer's, for a `marker`. The viewer is given a listener at mount only when an `@frame` listener exists then; one added later does not turn it on. |
 | `profile` | `ProfileInfo` | As the viewer's. The profile is subscribed at mount: when `controls` is true, or when an `@profile` listener exists then. A listener added later does not turn it on. |
 | `ready` | `RouteViewer` | The viewer exists. |
 | `error` | `Error \| ViewerError` | The engine could not load, the viewer could not be made, a route was refused, or the viewer's state carries an error (each distinct code once). |
@@ -317,6 +435,7 @@ createRouteViewer(el, {
 | `tileSize` | 256 for the defaults. |
 | `maxzoom` | **Always the real one.** MapLibre asks for map zoom + 1 on 256 px tiles; leaving it out makes it ask for a zoom the server may answer with an error (Kartverket answers 400 for z19). |
 | `attribution` | HTML (a link is fine) shown in the credits. |
+| `keepInDark` | Optional, default `false`. A basemap that has a dark look of its own sets `true`: the dark theme then leaves it as it is (MapLibre's own raster paint) instead of dimming it, as it does every other basemap. It applies when the viewer is made in dark, when the theme changes and for a basemap that is not on show, so a switch of basemap shows each layer with its own paint. The light theme is the same either way. The three shipped basemaps do not set it. |
 
 | `TerrainSource` field | Meaning |
 |---|---|
@@ -342,6 +461,8 @@ The interface is Norwegian by default (`nb`); `en` ships too. Pass `strings: { .
 | `mapControlsLabel` | The group of map buttons in the rail, for screen readers | Map controls |
 | `zoomIn`, `zoomOut` | The zoom buttons (only with a mouse: a fine pointer or hover) | Zoom in, Zoom out |
 | `compassLabel` | The compass: a press turns north up | North up |
+| `compassTurnLabel` | The compass while a 2D flyover plays with north up on (the button is pressed): a press lets the map turn with the route again | Turn the map with the route |
+| `fullscreenEnter`, `fullscreenLeave` | The full-screen button, named for what a press does now (`aria-label` and tooltip): `fullscreenEnter` while the viewer is in the page, `fullscreenLeave` while it fills the screen. The button is also `aria-pressed` then, and its icon changes | Full screen, Exit full screen |
 | `flyoverLabel` | The group of flyover buttons in the dock, for screen readers | Flyover |
 | `basemap_<id>` | The label of the basemap with that id: `basemap_topo`, `basemap_toporaster`, `basemap_topograatone`, and `basemap_mine` for a basemap you add. A basemap without a key is labelled with its id. | Map, Hiking map, Greyscale |
 | `terrainUnavailable` | Status line when the elevation model failed | Terrain is unavailable right now. The map is shown flat in 2D. |
@@ -350,7 +471,8 @@ The interface is Norwegian by default (`nb`); `en` ships too. Pass `strings: { .
 | `webglMissing` | `ViewerError` `webgl_missing`, shown instead of a map | Your browser does not support WebGL, which is needed to show the map in 3D. … |
 | `webglLost` | `ViewerError` `webgl_lost` | The map lost its graphics context. It often comes back by itself; if not, reload the page. |
 | `terrainCreditLabel` | In front of the terrain credit (text: it is escaped) | Terrain |
-| `play`, `pause`, `stop`, `resume` | The flyover buttons (`play` and `pause` are one button) | Play, Pause, Stop, Continue |
+| `play`, `pause`, `stop` | The flyover buttons (`play` and `pause` are one button) | Play, Pause, Stop |
+| `follow` | The pill above the dock while the flyover plays and the camera is detached: brings the camera back (it was `resume`, «Fortsett», before the camera could be detached) | Follow |
 | `speedLabel` | The speed button and its list, for screen readers | Speed |
 | `profileLabel`, `profileLoading`, `profileUnavailable` | The elevation profile: its name for screen readers and its two notes | Elevation profile, Loading elevation profile …, The elevation profile is not available. |
 | `profileShow`, `profileHide` | The dock's profile button, named for what a press does now (`aria-expanded` says whether it is shown) | Show elevation profile, Hide elevation profile |
@@ -364,9 +486,9 @@ The interface is Norwegian by default (`nb`); `en` ships too. Pass `strings: { .
 | `helpMapHeading`, `helpMouseLabel`, `helpTouchLabel` | The help's first section and the headings of its two gesture groups | The map, Mouse, Touch |
 | `helpMouseDrag`, `helpMouseWheel`, `helpMouseTurn` | The mouse gestures: drag, wheel, right-drag or Ctrl-drag (turning; tilting in 3D) | Drag to move the map. … |
 | `helpTouchDrag`, `helpTouchPinch`, `helpTouchTurn`, `helpTouchTilt` | The touch gestures: one finger, pinch, twist, two fingers up or down (tilting, in 3D) | Drag with one finger to move the map. … |
-| `helpFlyoverHeading`, `helpFlyPlay`, `helpFlyStop`, `helpFlySpeed`, `helpFlyResume` | The flyover section. Each line comes after the name of its button, taken from `play`, `pause`, `stop`, `speedLabel` and `resume`; `helpFlySpeed` comes before the speeds («0,5× · 1× · 2× · 4×») | The flyover, Starts the flyover along the route, … |
+| `helpFlyoverHeading`, `helpFlyPlay`, `helpFlyStop`, `helpFlySpeed`, `helpFlyFollow` | The flyover section. Each line comes after the name of its button, taken from `play`, `pause`, `stop`, `speedLabel` and `follow`; `helpFlySpeed` comes before the speeds («0,5× · 1× · 2× · 4× · 8×») | The flyover, Starts the flyover along the route, … |
 | `helpProfileHeading`, `helpProfileTimeline`, `helpProfileToggle` | The elevation profile section: it is the timeline, and its button | The elevation profile, … |
-| `helpViewHeading`, `helpViewLayers`, `helpViewMode`, `helpViewFit`, `helpViewNorth` | The view section: each line comes after the name of its button (`basemapLabel`, `mode2d` / `mode3d`, `fitRoute`, `compassLabel`); `helpViewLayers` comes before the names of the basemaps | View, Chooses which map is shown:, … |
+| `helpViewHeading`, `helpViewLayers`, `helpViewMode`, `helpViewFit`, `helpViewNorth`, `helpViewNorthFlyover`, `helpViewFullscreen` | The view section: each line comes after the name of its button (`basemapLabel`, `mode2d` / `mode3d`, `fitRoute`, `compassLabel`, `fullscreenEnter` / `fullscreenLeave`); `helpViewLayers` comes before the names of the basemaps; `helpViewNorthFlyover` is added after `helpViewNorth` where there is a flyover; `helpViewFullscreen` is there only while the viewer has the full-screen button | View, Chooses which map is shown:, … |
 | `helpLegendHeading`, `helpLegendRoute`, `helpLegendWalked`, `helpLegendStart`, `helpLegendEnd`, `helpLegendPosition` | The legend: what the line and the dots on the map are | Legend, The route, The part already flown, Start, End, Where the flyover is now |
 | `helpKeyboardHeading`, `helpKeyboardIntro`, `keySpace`, `keyArrows`, `keyEscape`, `helpKeyMapMove`, `helpKeyMapZoom`, `helpKeySlower`, `helpKeyFaster`, `helpKeyEscapeAction` | The keyboard section (shown only where there is a keyboard to speak of): the names of keys that are words, and what the map's own keys and the speed keys do | Keyboard, … Space, Arrow keys, Esc, … |
 | `helpDataHeading` | The map data section: the credits of the map on show, as links | Map data |
@@ -381,13 +503,22 @@ A card at the top inline start shows the route's `title` and the totals **you** 
 
 The Norwegian words are in `src/ui/strings.ts`.
 
+## Full screen
+
+With `controls` on and the `fullscreen` option not `false`, the rail has a full-screen button (the second to last, before «?»; also the `E` key while focus is in the viewer). A press makes **the viewer's own element**, the map with its whole interface (rail, dock, route card, help, credits), fill the screen. A second press, Escape, or the browser's own control leaves it. The button's icon, name (`fullscreenEnter` / `fullscreenLeave`) and `aria-pressed` follow what the page really says: they change on `fullscreenchange`, so an exit the browser made is seen too, and not on the press. The button is never disabled (it is the page's, not the map's, like «?»).
+
+- **With the Fullscreen API** (`document.fullscreenEnabled` is true and the element has `requestFullscreen`): `requestFullscreen()` on the viewer's element and `document.exitFullscreen()` out. The element is not moved in the page, so the theme (`data-kart3d-theme`) and your `--kart3d-*` variables, set on it or on an ancestor, apply as before. The map and the interface are laid out for the new size at once in both directions (MapLibre resizes with the element, the layout answers to the element's size by container queries), and a flyover under way carries on.
+- **Without it** (iPhone Safari has no element full screen, and Safari before 16.4, some iPads included, has only the `webkit`-prefixed API, which is not used; also an iframe without `allowfullscreen` and a page whose `Permissions-Policy` has `fullscreen=()`, where `document.fullscreenEnabled` is false; and a browser that refuses the request): the same button fills the **window** with CSS, as MapLibre's own full-screen control does. The element gets the class `kart3d-fullscreen-fallback` (`position: fixed` over the window, above everything in its stacking context; its size, aspect ratio and transforms are overridden with `!important`), and the page behind it does not scroll: `overflow: hidden` on both the `<html>` and the `<body>` element while it lasts, so a page that scrolls on either is held, and the window's scroll position is put back afterwards. A page that scrolls inside some other element of its own is not held. Escape leaves it when no list or the help has taken the key; the key is used up then, so with two viewers in the CSS full screen at once, one Escape leaves one of them (the first to enter). The button leaves it too. Leaving puts the page back as it was, class, inline style and scroll position included. A press while the browser has not yet answered a request is ignored, and a browser full screen that arrives while the CSS one is on ends the CSS one. A fixed box covers the window only if no ancestor makes itself the containing block of fixed boxes: one with a `transform`, `translate`, `rotate`, `scale`, `perspective` or `filter`, a `backdrop-filter`, a `will-change` that names `transform`, `perspective` or `filter`, a `contain` of `layout`, `paint`, `strict` or `content`, a `container-type` of `size` or `inline-size` (what Tailwind's `@container` sets), or a `content-visibility` of `auto` or `hidden`. The box then fills that ancestor, as every CSS full screen does.
+
+`destroy()` while the viewer is full screen leaves it (`exitFullscreen()`, or the class and the scroll lock removed) and removes every listener and class the button added. What a host must allow, and what it does not need to do, is in [Hosting](hosting.md#full-screen).
+
 ## Help and keyboard
 
 With `controls` on (the default), «?» is the last button of the rail and opens the **help**; with `controls: false` there is no help and no key. Nothing here is new API: it is the interface, and the words are the [strings](#strings) above.
 
 **The help** is a modal dialog (`role="dialog"`, `aria-modal="true"`, named by its visible heading through `aria-labelledby`; the scrolling body, which is a tab stop so a keyboard can scroll it, is a labelled `region`) that lives inside the viewer's element, in the overlay: a bottom sheet in a container narrower than 600 px, a centred panel from 600 px up (container queries, like the rest of the interface), scrollable inside itself and never larger than the box, so it works in a small embed and your CSS variables reach it. It is not a `<dialog>` opened with `showModal()`, because that goes to the browser's top layer, which is the whole window and not the viewer's box. Focus moves into it when it opens and stays in (Tab wraps), and while it is open the rest of the viewer (the rail, the route card, the dock and the map) is `inert`, so nothing under the dim part can take focus or a key press; the credits line is left live, so a click on a credit link leaves focus there, and Escape and Tab still work from it (they are heard on the viewer's element while the help is open). Escape, the close button and a press on the dim part outside the panel (down and up both on the dim part) close it, and focus goes back to «?»; what `inert` was set is given back on close and when the viewer is destroyed. A wheel or a finger on the dim part or the header does not scroll your page (`touch-action: none` on the layer, a wheel listener that cancels it; only the body scrolls, with `overscroll-behavior: contain`), and the scroll keys with focus on the panel scroll the help and not the page. Opening it does not touch the viewer: a flyover under way goes on. It rests above the credits line, which stays on screen.
 
-What it says depends on what the viewer has **when it opens** (a viewer that changes while the help is open is not followed, except for the map data, which follow the basemap), in this order: **the map** (the mouse and touch gestures, the group that fits the device first: touch where the main pointer is coarse, otherwise the mouse); **the flyover** (route viewers: play and pause, stop, the speeds, «Fortsett»); **the elevation profile** (route viewers, while the profile has data and so its button is there: it is the timeline, and its button); **view** (map layers, named as the basemaps are, 2D/3D, show whole route on route viewers, north up); **legend** (only while a route is shown: the route line, the part already flown and the position dot only with a flyover, start, end); **keyboard**; **map data** (the credits of the basemap on show, as links that open in a new tab with `rel="noopener noreferrer"`).
+What it says depends on what the viewer has **when it opens** (a viewer that changes while the help is open is not followed, except for the map data, which follow the basemap), in this order: **the map** (the mouse and touch gestures, the group that fits the device first: touch where the main pointer is coarse, otherwise the mouse); **the flyover** (route viewers: play and pause, stop, the speeds, «Følg»); **the elevation profile** (route viewers, while the profile has data and so its button is there: it is the timeline, and its button); **view** (map layers, named as the basemaps are, 2D/3D, show whole route on route viewers, north up, full screen); **legend** (only while a route is shown: the route line, the part already flown and the position dot only with a flyover, start, end); **keyboard**; **map data** (the credits of the basemap on show, as links that open in a new tab with `rel="noopener noreferrer"`).
 
 **The legend's swatches** are painted in the colours the map's route layers are drawn with now: the same reading (`readMapColors`) of the viewer's element and the theme on screen that the viewer uses for the layers, so a `--kart3d-route` or `--kart3d-walked` you set shows, `oklch()` included, and a theme change while the help is open repaints them.
 
@@ -400,13 +531,15 @@ What it says depends on what the viewer has **when it opens** (a viewer that cha
 | Space | Play or pause | Only while the map itself has focus: on a button, a link, a slider or a field Space is theirs |
 | K | Play or pause | A route viewer with a route |
 | S | Stop, back to the start | A route viewer with a route |
+| C | «Følg»: bring the camera back to the flyover | Only while the flyover plays with the camera detached (the button is shown) |
 | F | Show the whole route | A route viewer, with a map |
 | 3 | Switch between 2D and 3D | With a map |
 | H | Show or hide the elevation profile | The profile's button is there |
 | L | Open the map layers list | With a map |
-| `,` and `.` | One step slower or faster: 0.5×, 1×, 2×, 4× (nothing at either end) | A route viewer with a route |
+| E | Full screen on or off (expand: `F` is «show the whole route») | The `fullscreen` option is not off |
+| `,` and `.` | One step slower or faster: 0.5×, 1×, 2×, 4×, 8× (nothing at either end) | A route viewer with a route |
 | `?` | Open the help | Always |
-| Esc | Close the open list or the help | |
+| Esc | Close the open list or the help; otherwise leaves the CSS full screen (in the browser's own full screen the browser takes Escape) | |
 
 None of them is a key MapLibre's keyboard handler uses (checked in MapLibre 6.21, which zooms on keyCode 61, 107, 171, 187 and out on 189, 109, 173, pans on the arrows, and turns and tilts on Shift with the arrows): they keep working on the map, while the map itself has focus (the arrow keys move the profile's slider while it has focus), and are listed in the help (tilting only in 3D, where the pitch can be more than 0). One case is shared: on a Nordic layout (nb, sv, da) `?` is Shift and the key that is `+` elsewhere (keyCode 187 in Chrome, 171 in Firefox), which MapLibre zooms on whatever Shift says, and its handler sits on the canvas container inside the viewer's element. So the `?` shortcut is taken in the capture phase, and when it opens the help the event goes no further: the map does not also zoom. When there is nothing to open (the help button disabled, a field or a list has the key, the help is open, a modifier is held) the key is not touched and reaches the map as it always did. A key during an input-method composition (`isComposing`, or keyCode 229 as Safari sends the first one) is never a shortcut.
 
@@ -414,7 +547,7 @@ None of them is a key MapLibre's keyboard handler uses (checked in MapLibre 6.21
 
 ## Theming
 
-**Light and dark.** The `theme` option (`'auto'`, `'light'`, `'dark'`) and `setTheme` decide which one is on screen; `getState().theme` says which. The viewer's element carries `data-kart3d-theme="light"` or `"dark"` from mount to destroy, next to `data-kart3d-mode` and `data-kart3d-terrain`. The library draws no theme switch: your page owns it and calls `setTheme`. `'auto'` follows the visitor's system setting live (and stops listening on `destroy()`). Dark is a dark interface over a night sky, a dark background and a dimmed basemap (on every basemap, in 2D and 3D); going back to light restores the original look exactly. Changing theme does not rebuild the map's style and asks for no tile again.
+**Light and dark.** The `theme` option (`'auto'`, `'light'`, `'dark'`) and `setTheme` decide which one is on screen; `getState().theme` says which. The viewer's element carries `data-kart3d-theme="light"` or `"dark"` from mount to destroy, next to `data-kart3d-mode` and `data-kart3d-terrain`. The library draws no theme switch: your page owns it and calls `setTheme`. `'auto'` follows the visitor's system setting live (and stops listening on `destroy()`). Dark is a dark interface over a night sky, a dark background and a dimmed basemap (on every basemap, in 2D and 3D, except one whose source sets [`keepInDark`](#sources), which keeps its own look); going back to light restores the original look exactly. Changing theme does not rebuild the map's style and asks for no tile again.
 
 **Your variables win.** Set CSS variables on the map element or on any ancestor, for example `.my-map { --kart3d-accent: #0b6e4f; --kart3d-radius: 0; }`. The defaults are fallbacks at each use, `var(--kart3d-accent, var(--k3d-accent))`, where `--k3d-accent` is an internal variable (not public: do not set it) that has a light and a dark value. The public variables are never declared on the viewer's own elements, so a value set on an ancestor, on the element or later in the cascade wins in both themes: the theme only changes what is used when you set nothing.
 
@@ -440,6 +573,8 @@ None of them is a key MapLibre's keyboard handler uses (checked in MapLibre 6.21
 | `--kart3d-error-bg` | `#fde8e8` | `#4a2326` | Background of an error message |
 | `--kart3d-z` | `5` | same | The interface's `z-index` over the map, inside the viewer: the viewer's element is a stacking context (it is a size container), so this does not order the interface against the rest of your page |
 | `--kart3d-fade` | `#000000` | `#05080f` | The colour of the fade over a cut, and of the dim part behind the help (at half strength) |
+
+The [cursor](#a-cursor-you-move) (`setCursor`) has a colour in each theme (`#7c3aed` light, `#b79cff` dark, with a white ring) and no public variable: the marker on the map and the tick on the profile are drawn in it, and it follows the theme.
 
 The panel of the "no WebGL" message has its own light and dark colours and no public variable. The route colours are read from the viewer's element when the route is drawn and again on every theme change; to make the viewer read them after your palette changed without changing the theme, call `setTheme` with the value already on show. The zoom and compass buttons are kart3d's own, in the rail, and use the same variables as every other button.
 

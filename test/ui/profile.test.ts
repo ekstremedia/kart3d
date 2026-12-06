@@ -4,12 +4,18 @@ import { mountProfile } from '../../src/ui/profile.js';
 import type { ProfileHost, ProfileTheme } from '../../src/ui/profile.js';
 import { THEME_FALLBACKS } from '../../src/ui/profileDraw.js';
 import { layoutProfile } from '../../src/ui/profileLayout.js';
+import { MAP_COLOR_DEFAULTS } from '../../src/map/mapTheme.js';
 import type { Theme } from '../../src/map/mapTheme.js';
 import { en, nb } from '../../src/ui/strings.js';
 import type { ProfileInfo } from '../../src/terrain/profileLoader.js';
 import type { ProfileData } from '../../src/core/profile.js';
+import type { RouteCursor } from '../../src/core/cursor.js';
 import type { FlyoverProgress, FlyoverState } from '../../src/flyover/types.js';
 import { canvasSpy } from '../helpers/canvasSpy.js';
+import { FlyoverController } from '../../src/flyover/FlyoverController.js';
+import { FakeMap } from '../helpers/fakeMap.js';
+import { FakeFrames } from '../helpers/fakeFrames.js';
+import type { Coord } from '../../src/core/route.js';
 
 const DATA: ProfileData = {
   length_m: 10_000,
@@ -22,7 +28,7 @@ const DATA: ProfileData = {
 
 function flyoverState(over: Partial<FlyoverState> = {}): FlyoverState {
   return {
-    hasRoute: true, playing: false, pausedByUser: false, ended: false, speed: 1, length_m: 10_000, progress_m: 0,
+    hasRoute: true, playing: false, following: true, northUp: false, ended: false, speed: 1, length_m: 10_000, progress_m: 0,
     duration_s: 80, preset: 'foot', position: null, altitude: null, failed: false, ...over,
   };
 }
@@ -30,12 +36,15 @@ function flyoverState(over: Partial<FlyoverState> = {}): FlyoverState {
 function fakeHost(initial: ProfileInfo = { status: 'ready', data: DATA }, flyover: Partial<FlyoverState> = {}) {
   const profileListeners = new Set<(i: ProfileInfo) => void>();
   const progressListeners = new Set<(p: FlyoverProgress) => void>();
+  const cursorListeners = new Set<(c: RouteCursor | null) => void>();
   let state = flyoverState(flyover);
+  let cursorNow: RouteCursor | null = null;
   const host = {
     getProfile: () => initial,
     getFlyover: () => state,
+    getCursor: () => cursorNow,
     on: vi.fn((event: string, fn: never) => {
-      const set = (event === 'profile' ? profileListeners : progressListeners) as Set<never>;
+      const set = (event === 'profile' ? profileListeners : event === 'cursor' ? cursorListeners : progressListeners) as Set<never>;
       set.add(fn);
       return () => set.delete(fn);
     }),
@@ -48,6 +57,12 @@ function fakeHost(initial: ProfileInfo = { status: 'ready', data: DATA }, flyove
     raw: host,
     profileListeners,
     progressListeners,
+    cursorListeners,
+    /** The host's cursor moves to `distance` metres (or is cleared), as the viewer's `cursor` event says. */
+    cursor(distance: number | null) {
+      cursorNow = distance === null ? null : { distance, position: [10, 60] };
+      for (const l of [...cursorListeners]) l(cursorNow);
+    },
     setProfile(info: ProfileInfo) {
       initial = info;
       for (const l of [...profileListeners]) l(info);
@@ -865,6 +880,63 @@ describe('mountProfile: a tap or a drag moves the camera', () => {
     expect(f.raw.seek).toHaveBeenCalledTimes(1);
   });
 
+  it('while the user has the camera, a drag leaves the flyover playing: pausing and playing again would bring the camera back to the rig', () => {
+    const f = fakeHost(undefined, { playing: true, following: false });
+    const { root } = mount(f.host);
+    root.dispatchEvent(pointer('pointerdown', 100));
+    root.dispatchEvent(pointer('pointermove', 200));
+    root.dispatchEvent(pointer('pointerup', 200));
+    expect(f.raw.seek).toHaveBeenCalledTimes(2);
+    expect(f.raw.pause).not.toHaveBeenCalled();
+    expect(f.raw.play).not.toHaveBeenCalled();
+  });
+
+  it('known edge: scrubbing a detached flyover to the end and back snaps the camera to the rig and leaves playback paused', () => {
+    const map = new FakeMap();
+    map.emitMoveEvents = true;
+    map.terrainHeight = () => 100;
+    const frames = new FakeFrames();
+    const controller = new FlyoverController({
+      map,
+      raf: frames.raf,
+      cancelRaf: frames.cancel,
+      now: frames.nowFn,
+      sink: { setPosition: () => {}, setWalked: () => {} },
+      getMode: () => '3d',
+      showWholeRoute: () => {},
+      easeMs: 0,
+    });
+    controller.setRoute({ version: 1, segments: [{ coords: Array.from({ length: 991 }, (_, i): Coord => [10, 60 + (i * 10) / 111195.0802, null]) }] });
+    const host = {
+      getProfile: () => ({ status: 'ready', data: DATA }),
+      getFlyover: () => controller.getState(),
+      on: (event: string, fn: never) => (event === 'progress' ? controller.on('progress', fn) : () => {}),
+      play: () => controller.play(),
+      pause: () => controller.pause(),
+      seek: (metres: number) => controller.seek(metres),
+    } as unknown as ProfileHost;
+    const { root } = mount(host);
+    const jumps = () => map.calls.filter(([n]) => n === 'jumpTo').length;
+
+    controller.play();
+    frames.run(500);
+    map.fireUserMove();
+    expect(controller.getState().following).toBe(false);
+    const before = jumps();
+
+    root.dispatchEvent(pointer('pointerdown', 399)); // the end: the flyover was playing, detached, so it is not paused first
+    expect(controller.getState().ended).toBe(true);
+    expect(controller.getState().playing).toBe(false);
+    expect(jumps()).toBe(before); // still detached: the camera was left alone
+    root.dispatchEvent(pointer('pointermove', 100)); // and back: the flyover is no longer playing, so a seek moves the camera
+    root.dispatchEvent(pointer('pointerup', 100));
+    expect(jumps()).toBe(before + 1);
+    expect(controller.getState().following).toBe(true);
+    expect(controller.getState().ended).toBe(false);
+    expect(controller.getState().playing).toBe(false); // the drag did not pause it, so nothing plays it on at the lift
+    expect(frames.pendingCount).toBe(0);
+  });
+
   it('a hover that has not pressed does not seek, and a press does', () => {
     const f = fakeHost();
     const { root } = mount(f.host);
@@ -950,5 +1022,76 @@ describe('mountProfile: unmount', () => {
     expect(add.mock.calls.filter(([type]) => type === 'resize')).toHaveLength(1);
     expect(remove.mock.calls.filter(([type]) => type === 'resize')).toHaveLength(1);
     vi.unstubAllGlobals();
+  });
+});
+
+describe('mountProfile: the host\'s cursor', () => {
+  const tickAt = (spy: ReturnType<typeof canvasSpy>) => spy.calls('stroke').filter((op) => op.strokeStyle === MAP_COLOR_DEFAULTS.light.cursor || op.strokeStyle === MAP_COLOR_DEFAULTS.dark.cursor);
+  const layout = () => layoutProfile(DATA, { width: 400, height: 84, padLeft: 44, padRight: 10, padTop: 8, padBottom: 18, decimalSeparator: ',' });
+
+  it('draws a tick at the cursor\'s distance on the graph, moves it, and takes it away with null', () => {
+    const spy = canvasSpy();
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(spy.ctx as never);
+    const f = fakeHost();
+    mount(f.host);
+    expect(tickAt(spy)).toHaveLength(0);
+    f.cursor(2500);
+    const last = () => spy.ops.slice(spy.ops.map((op) => op.name).lastIndexOf('setTransform'));
+    expect(last().filter((op) => op.name === 'stroke' && op.strokeStyle === MAP_COLOR_DEFAULTS.light.cursor && op.path[0]?.[0]?.[0] === layout().x(2500))).toHaveLength(1);
+    f.cursor(7500);
+    expect(last().filter((op) => op.name === 'stroke' && op.strokeStyle === MAP_COLOR_DEFAULTS.light.cursor && op.path[0]?.[0]?.[0] === layout().x(7500))).toHaveLength(1);
+    f.cursor(null);
+    expect(last().filter((op) => op.strokeStyle === MAP_COLOR_DEFAULTS.light.cursor)).toHaveLength(0);
+  });
+
+  it('a cursor the viewer already had when the profile was made is drawn at once', () => {
+    const spy = canvasSpy();
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(spy.ctx as never);
+    const f = fakeHost();
+    f.cursor(5000);
+    mount(f.host);
+    expect(tickAt(spy).length).toBeGreaterThan(0);
+  });
+
+  it('is in the dark theme\'s colour after a theme change, and it changes nothing about the playhead or the slider', () => {
+    const spy = canvasSpy();
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(spy.ctx as never);
+    const f = fakeHost();
+    const theme = fakeTheme('light');
+    const { root } = mount(f.host, nb, theme.host);
+    f.progress(1000);
+    const value = root.getAttribute('aria-valuenow');
+    f.cursor(4000);
+    theme.set('dark');
+    expect(spy.calls('stroke').some((op) => op.strokeStyle === MAP_COLOR_DEFAULTS.dark.cursor)).toBe(true);
+    expect(root.getAttribute('aria-valuenow')).toBe(value);
+    expect(f.raw.seek).not.toHaveBeenCalled();
+  });
+
+  it('the scrub bar has the tick too, where there is no graph: hidden, loading or unavailable; it takes no pointer and is not read out', () => {
+    for (const info of [undefined, { status: 'loading', data: null } as ProfileInfo]) {
+      const f = fakeHost(info);
+      const { bar } = mount(f.host, nb, fakeTheme().host, false);
+      const tick = bar.querySelector('.kart3d-scrub-cursor') as HTMLElement;
+      expect(tick.hidden).toBe(true);
+      f.cursor(2500);
+      expect(tick.hidden).toBe(false);
+      expect(tick.style.left).toBe('25%');
+      expect(tick.style.background).not.toBe('');
+      expect(tick.getAttribute('aria-hidden')).toBe('true');
+      f.cursor(20_000); // beyond the length: at the end, never outside the bar
+      expect(tick.style.left).toBe('100%');
+      f.cursor(null);
+      expect(tick.hidden).toBe(true);
+    }
+  });
+
+  it('listens once and stops with the profile', () => {
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(canvasSpy().ctx as never);
+    const f = fakeHost();
+    const { unmount } = mount(f.host);
+    expect(f.cursorListeners.size).toBe(1);
+    unmount();
+    expect(f.cursorListeners.size).toBe(0);
   });
 });

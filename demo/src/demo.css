@@ -61,6 +61,26 @@ body {
 }
 #map { flex: 1 1 0; min-height: 0; }
 
+/* The page's own marker (?marker=arrow): the viewer puts the element on the ground at the playhead and turns it to the route. Its look
+   and size are the page's. No transition on `transform` or `opacity`: the viewer writes both every frame. */
+.demo-arrow { width: 30px; height: 30px; pointer-events: none; }
+.demo-arrow svg { display: block; width: 100%; height: 100%; fill: #ff3d00; stroke: #ffffff; stroke-width: 1.6; stroke-linejoin: round; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.5)); }
+
+/* ?cursor=1: a strip under the map with a slider, as a host's own graph would be. Outside the viewer: it covers nothing of it. */
+.demo-cursor-bar {
+  flex: none;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px max(8px, env(safe-area-inset-right, 0px)) max(4px, env(safe-area-inset-bottom, 0px)) max(8px, env(safe-area-inset-left, 0px));
+  background: var(--demo-surface);
+  border-top: 1px solid var(--demo-border);
+}
+.demo-cursor-bar[hidden] { display: none; }
+.demo-cursor-bar input[type='range'] { flex: 1 1 0; min-width: 0; accent-color: var(--demo-accent); }
+.demo-cursor-bar output { min-width: 6ch; text-align: right; font-variant-numeric: tabular-nums; }
+
 /* ---------------------------------------------------------------------------------------------------- the app bar */
 .demo-bar {
   flex: none;

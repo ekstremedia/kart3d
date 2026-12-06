@@ -60,9 +60,9 @@ describe('formatHeight', () => {
 });
 
 describe('formatSpeed: the flyover\'s speeds as a multiple, in the host\'s own decimal separator', () => {
-  it('writes the four speeds with a point or a comma, and a multiplication sign (no time unit)', () => {
-    expect(SPEEDS.map((speed) => formatSpeed(speed, '.'))).toEqual(['0.5×', '1×', '2×', '4×']);
-    expect(SPEEDS.map((speed) => formatSpeed(speed, ','))).toEqual(['0,5×', '1×', '2×', '4×']);
+  it('writes the five speeds with a point or a comma, and a multiplication sign (no time unit)', () => {
+    expect(SPEEDS.map((speed) => formatSpeed(speed, '.'))).toEqual(['0.5×', '1×', '2×', '4×', '8×']);
+    expect(SPEEDS.map((speed) => formatSpeed(speed, ','))).toEqual(['0,5×', '1×', '2×', '4×', '8×']);
   });
 
   it('takes the separator from the strings: a host that writes its decimals another way gets that way', () => {

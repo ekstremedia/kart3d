@@ -1,6 +1,6 @@
 // Writes test/fixtures/terrain/expected.json: what Chrome itself decodes from the fixture tiles.
 //
-//   npm --prefix demo run fixtures:terrain      (needs Chrome; see CHROME)
+//   npm --prefix demo run fixtures:terrain      (needs Chromium; set CHROME to its path, or install Playwright's own)
 //
 // For each .webp in test/fixtures/terrain/ the tile is decoded in headless Chrome the way the
 // browser build does it (createImageBitmap with colorSpaceConversion and premultiplyAlpha off,
@@ -17,7 +17,8 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const dir = join(dirname(fileURLToPath(import.meta.url)), '../../test/fixtures/terrain');
-const CHROME = process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+// Unset (or empty): no executablePath, so Playwright uses its own browser (npx playwright install chromium).
+const CHROME = process.env.CHROME || undefined;
 const files = readdirSync(dir).filter((f) => f.endsWith('.webp')).sort();
 
 const server = createServer((req, res) => {

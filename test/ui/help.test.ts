@@ -7,7 +7,7 @@ import { MAP_COLOR_DEFAULTS } from '../../src/map/mapTheme.js';
 import type { MapColors } from '../../src/map/mapTheme.js';
 import { nb } from '../../src/ui/strings.js';
 
-const FEATURES = { flyover: true, profile: true, fit: true };
+const FEATURES = { flyover: true, profile: true, fit: true, fullscreen: true };
 
 function setup(over: { colors?: () => MapColors; shadow?: boolean } = {}) {
   const root = document.createElement('div');

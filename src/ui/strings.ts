@@ -25,6 +25,11 @@ export interface Strings {
   zoomOut: string;
   /** The compass: a press turns the map north up and keeps the tilt. */
   compassLabel: string;
+  /** The compass while a 2D flyover plays with north up (the button is pressed): a press lets the map turn with the route again. */
+  compassTurnLabel: string;
+  /** The full-screen button, named for what a press does now: `fullscreenEnter` while the viewer is in the page, `fullscreenLeave` while it fills the screen. */
+  fullscreenEnter: string;
+  fullscreenLeave: string;
   /** The name of the group of flyover buttons for screen readers. */
   flyoverLabel: string;
   basemap_topo: string;
@@ -45,8 +50,8 @@ export interface Strings {
   play: string;
   pause: string;
   stop: string;
-  /** Shown after the user moved the map during the flyover: picks it up where it was. */
-  resume: string;
+  /** Shown while the flyover plays and the user has moved the map away from it: brings the camera back to the flyover. */
+  follow: string;
   speedLabel: string;
   /** The elevation profile under the map: its name for screen readers, and its two small notes. */
   profileLabel: string;
@@ -87,13 +92,13 @@ export interface Strings {
   helpTouchPinch: string;
   helpTouchTurn: string;
   helpTouchTilt: string;
-  /** The flyover. Each line is read after the name of its button («Spill av / Pause», «Stopp», the speed, «Fortsett»). */
+  /** The flyover. Each line is read after the name of its button («Spill av / Pause», «Stopp», the speed, «Følg»). */
   helpFlyoverHeading: string;
   helpFlyPlay: string;
   helpFlyStop: string;
-  /** Read before the speeds: «Velger hvor fort flyvningen går: 0,5× · 1× · 2× · 4×». */
+  /** Read before the speeds: «Velger hvor fort flyvningen går: 0,5× · 1× · 2× · 4× · 8×». */
   helpFlySpeed: string;
-  helpFlyResume: string;
+  helpFlyFollow: string;
   /** The elevation profile as the timeline, and its button. */
   helpProfileHeading: string;
   helpProfileTimeline: string;
@@ -104,6 +109,10 @@ export interface Strings {
   helpViewMode: string;
   helpViewFit: string;
   helpViewNorth: string;
+  /** Added after `helpViewNorth` where there is a flyover: what the compass does while a 2D flyover plays. */
+  helpViewNorthFlyover: string;
+  /** Read after the full-screen button's name (`fullscreenEnter` / `fullscreenLeave`). */
+  helpViewFullscreen: string;
   /** The legend: what the line and the dots on the map are, each next to a swatch in the colour drawn on the map. */
   helpLegendHeading: string;
   helpLegendRoute: string;
@@ -137,6 +146,9 @@ export const nb: Readonly<Strings> = Object.freeze<Strings>({
   zoomIn: 'Zoom inn',
   zoomOut: 'Zoom ut',
   compassLabel: 'Nord opp',
+  compassTurnLabel: 'Snu kartet med ruta',
+  fullscreenEnter: 'Fullskjerm',
+  fullscreenLeave: 'Avslutt fullskjerm',
   flyoverLabel: 'Flyvning',
   basemap_topo: 'Kart',
   basemap_toporaster: 'Turkart',
@@ -150,7 +162,7 @@ export const nb: Readonly<Strings> = Object.freeze<Strings>({
   play: 'Spill av',
   pause: 'Pause',
   stop: 'Stopp',
-  resume: 'Fortsett',
+  follow: 'Følg',
   speedLabel: 'Hastighet',
   profileLabel: 'Høydeprofil',
   profileLoading: 'Laster høydeprofil …',
@@ -184,7 +196,7 @@ export const nb: Readonly<Strings> = Object.freeze<Strings>({
   helpFlyPlay: 'Starter flyvningen langs ruta, og stopper den der den er.',
   helpFlyStop: 'Stopper og går tilbake til start.',
   helpFlySpeed: 'Velger hvor fort flyvningen går:',
-  helpFlyResume: 'Flytter du kartet under flyvningen, stanser den. Denne knappen tar den opp igjen der den var.',
+  helpFlyFollow: 'Flytter du kartet under flyvningen, går den videre uten at kameraet følger med. Denne knappen henter kameraet tilbake.',
   helpProfileHeading: 'Høydeprofilen',
   helpProfileTimeline: 'Høydeprofilen er tidslinjen. Trykk eller dra på den for å gå til det stedet på ruta.',
   helpProfileToggle: 'Knappen nederst viser og skjuler grafen. Skjult er en tynn linje igjen å dra i.',
@@ -193,6 +205,8 @@ export const nb: Readonly<Strings> = Object.freeze<Strings>({
   helpViewMode: 'Bytter mellom flatt kart og terreng i 3D.',
   helpViewFit: 'Viser hele ruta i kartet.',
   helpViewNorth: 'Snur kartet så nord er opp, og beholder vippingen.',
+  helpViewNorthFlyover: 'Mens en 2D-flyvning spilles av og kameraet følger markøren, holder trykket nord opp; et nytt trykk lar kartet snu seg med ruta igjen.',
+  helpViewFullscreen: 'Fyller skjermen med kartet og hele grensesnittet. Esc eller samme knapp går ut igjen.',
   helpLegendHeading: 'Tegnforklaring',
   helpLegendRoute: 'Ruta',
   helpLegendWalked: 'Delen som er fløyet',
@@ -208,7 +222,7 @@ export const nb: Readonly<Strings> = Object.freeze<Strings>({
   helpKeyMapZoom: 'Zoomer kartet.',
   helpKeySlower: 'Saktere',
   helpKeyFaster: 'Raskere',
-  helpKeyEscapeAction: 'Lukker lista eller hjelpen.',
+  helpKeyEscapeAction: 'Lukker lista eller hjelpen, ellers går ut av fullskjerm.',
   helpDataHeading: 'Kartdata',
 });
 
@@ -223,6 +237,9 @@ export const en: Readonly<Strings> = Object.freeze<Strings>({
   zoomIn: 'Zoom in',
   zoomOut: 'Zoom out',
   compassLabel: 'North up',
+  compassTurnLabel: 'Turn the map with the route',
+  fullscreenEnter: 'Full screen',
+  fullscreenLeave: 'Exit full screen',
   flyoverLabel: 'Flyover',
   basemap_topo: 'Map',
   basemap_toporaster: 'Hiking map',
@@ -236,7 +253,7 @@ export const en: Readonly<Strings> = Object.freeze<Strings>({
   play: 'Play',
   pause: 'Pause',
   stop: 'Stop',
-  resume: 'Continue',
+  follow: 'Follow',
   speedLabel: 'Speed',
   profileLabel: 'Elevation profile',
   profileLoading: 'Loading elevation profile …',
@@ -270,7 +287,7 @@ export const en: Readonly<Strings> = Object.freeze<Strings>({
   helpFlyPlay: 'Starts the flyover along the route, and stops it where it is.',
   helpFlyStop: 'Stops and goes back to the start.',
   helpFlySpeed: 'Chooses how fast the flyover goes:',
-  helpFlyResume: 'If you move the map during the flyover, it stops. This button picks it up where it was.',
+  helpFlyFollow: 'If you move the map during the flyover, it carries on without the camera. This button brings the camera back.',
   helpProfileHeading: 'The elevation profile',
   helpProfileTimeline: 'The elevation profile is the timeline. Press or drag on it to go to that place on the route.',
   helpProfileToggle: 'The button at the bottom shows and hides the graph. Hidden, a thin bar is left to drag.',
@@ -279,6 +296,8 @@ export const en: Readonly<Strings> = Object.freeze<Strings>({
   helpViewMode: 'Switches between a flat map and terrain in 3D.',
   helpViewFit: 'Shows the whole route in the map.',
   helpViewNorth: 'Turns the map north up, and keeps the tilt.',
+  helpViewNorthFlyover: 'While a 2D flyover plays and the camera follows the marker, a press keeps north up; another press lets the map turn with the route again.',
+  helpViewFullscreen: 'Fills the screen with the map and its whole interface. Esc or the same button leaves.',
   helpLegendHeading: 'Legend',
   helpLegendRoute: 'The route',
   helpLegendWalked: 'The part already flown',
@@ -294,7 +313,7 @@ export const en: Readonly<Strings> = Object.freeze<Strings>({
   helpKeyMapZoom: 'Zooms the map.',
   helpKeySlower: 'Slower',
   helpKeyFaster: 'Faster',
-  helpKeyEscapeAction: 'Closes the list or the help.',
+  helpKeyEscapeAction: 'Closes the list or the help, otherwise leaves full screen.',
   helpDataHeading: 'Map data',
 });
 

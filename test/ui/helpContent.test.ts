@@ -4,7 +4,7 @@ import type { HelpDescription, HelpRow } from '../../src/ui/helpContent.js';
 import { SHORTCUT_KEYS, availableShortcuts } from '../../src/ui/shortcuts.js';
 import { en, nb } from '../../src/ui/strings.js';
 
-const ROUTE = { flyover: true, profile: true, fit: true };
+const ROUTE = { flyover: true, profile: true, fit: true, fullscreen: true };
 const BASEMAPS = ['topo', 'toporaster', 'topograatone'];
 
 function describeWith(over: Partial<HelpDescription> = {}) {
@@ -19,11 +19,21 @@ describe('what the help says', () => {
     expect(describeWith().map((s) => s.heading)).toEqual(['Kartet', 'Flyvningen', 'Høydeprofilen', 'Visning', 'Tegnforklaring', 'Tastatur', 'Kartdata']);
   });
 
-  it('describes only what the viewer has: a plain map has no flyover, profile, fit or legend', () => {
-    const plain = { flyover: false, profile: false, fit: false };
+  it('describes only what the viewer has: a plain map has no flyover, profile, fit, full screen or legend', () => {
+    const plain = { flyover: false, profile: false, fit: false, fullscreen: false };
     expect(ids({ features: plain, route: false })).toEqual(['map', 'view', 'keyboard', 'data']);
     expect(rowsOf('view', { features: plain, route: false }).map((r) => r.term)).toEqual([nb.basemapLabel, `${nb.mode2d} / ${nb.mode3d}`, nb.compassLabel]);
     expect(rowsOf('view').map((r) => r.term)).toContain(nb.fitRoute);
+  });
+
+  it('says what the compass does in a 2D flyover, in both languages, only where there is a flyover', () => {
+    const plain = { flyover: false, profile: false, fit: false, fullscreen: false };
+    const northRow = (strings: typeof nb, features = ROUTE) =>
+      rowsOf('view', { strings, features, route: features.flyover }).find((r) => r.term === strings.compassLabel);
+    expect(northRow(nb)?.text).toBe(`${nb.helpViewNorth} ${nb.helpViewNorthFlyover}`);
+    expect(northRow(en)?.text).toBe(`${en.helpViewNorth} ${en.helpViewNorthFlyover}`);
+    expect(northRow(nb, plain)?.text).toBe(nb.helpViewNorth);
+    expect(northRow(en, plain)?.text).toBe(en.helpViewNorth);
   });
 
   it('has the legend only while a route is shown: a route viewer that has none (yet) says nothing of a line and dots that are not there', () => {
@@ -34,7 +44,7 @@ describe('what the help says', () => {
   });
 
   it('has the profile and its key only where the viewer has a profile (a hidden toggle, no profile to show, is neither)', () => {
-    const noProfile = { flyover: true, profile: false, fit: true };
+    const noProfile = { flyover: true, profile: false, fit: true, fullscreen: true };
     expect(ids({ features: noProfile })).not.toContain('profile');
     const keys = rowsOf('keyboard', { features: noProfile }).flatMap((r) => r.keys ?? []);
     expect(keys).not.toContain('H');
@@ -55,10 +65,10 @@ describe('what the help says', () => {
   });
 
   it('names the flyover\'s buttons with the strings\' own words, and writes the speeds with the language\'s decimal separator', () => {
-    expect(rowsOf('flyover').map((r) => r.term)).toEqual(['Spill av / Pause', 'Stopp', 'Hastighet', 'Fortsett']);
-    expect(rowsOf('flyover')[2]?.text).toBe(`${nb.helpFlySpeed} 0,5× · 1× · 2× · 4×`);
-    expect(rowsOf('flyover', { strings: en })[2]?.text).toBe(`${en.helpFlySpeed} 0.5× · 1× · 2× · 4×`);
-    expect(rowsOf('flyover', { strings: { ...nb, play: 'Start', stop: 'Hold' } }).map((r) => r.term)).toEqual(['Start / Pause', 'Hold', 'Hastighet', 'Fortsett']);
+    expect(rowsOf('flyover').map((r) => r.term)).toEqual(['Spill av / Pause', 'Stopp', 'Hastighet', 'Følg']);
+    expect(rowsOf('flyover')[2]?.text).toBe(`${nb.helpFlySpeed} 0,5× · 1× · 2× · 4× · 8×`);
+    expect(rowsOf('flyover', { strings: en })[2]?.text).toBe(`${en.helpFlySpeed} 0.5× · 1× · 2× · 4× · 8×`);
+    expect(rowsOf('flyover', { strings: { ...nb, play: 'Start', stop: 'Hold' } }).map((r) => r.term)).toEqual(['Start / Pause', 'Hold', 'Hastighet', 'Følg']);
   });
 
   it('says the profile is the timeline and names its button both ways', () => {
@@ -74,7 +84,7 @@ describe('what the help says', () => {
     expect(rowsOf('legend').map((r) => r.swatch)).toEqual(['route', 'walked', 'start', 'end', 'position']);
     expect(rowsOf('legend').map((r) => r.text)).toEqual(['Ruta', 'Delen som er fløyet', 'Start', 'Slutt', 'Der flyvningen er nå']);
     // Without a flyover there is no flown part and no position dot to explain.
-    expect(rowsOf('legend', { features: { flyover: false, profile: false, fit: true } }).map((r) => r.swatch)).toEqual(['route', 'start', 'end']);
+    expect(rowsOf('legend', { features: { flyover: false, profile: false, fit: true, fullscreen: true } }).map((r) => r.swatch)).toEqual(['route', 'start', 'end']);
   });
 
   it('leaves the keyboard out where there is no keyboard to speak of', () => {
@@ -87,8 +97,19 @@ describe('what the help says', () => {
     expect(shortcutRows).toEqual(availableShortcuts(ROUTE).map((id) => SHORTCUT_KEYS[id].map((k) => (k === ' ' ? nb.keySpace : k.toUpperCase()))));
     expect(rows.map((r) => r.keys)).toEqual([[nb.keyEscape], [nb.keyArrows], ['+', '-']]);
     // A plain map has no flyover, profile or fit keys to claim.
-    const plain = rowsOf('keyboard', { features: { flyover: false, profile: false, fit: false } }).map((r) => r.keys?.join('/'));
+    const plain = rowsOf('keyboard', { features: { flyover: false, profile: false, fit: false, fullscreen: false } }).map((r) => r.keys?.join('/'));
     expect(plain).toEqual(['3', 'L', '?', 'Esc', 'Piltaster', '+/-']);
+  });
+
+  it('describes the full-screen button, in both languages, with its key, only where the viewer has the button', () => {
+    for (const strings of [nb, en]) {
+      const row = rowsOf('view', { strings }).find((r) => r.term === `${strings.fullscreenEnter} / ${strings.fullscreenLeave}`);
+      expect(row?.text).toBe(strings.helpViewFullscreen);
+      expect(rowsOf('keyboard', { strings }).find((r) => r.keys?.join() === 'E')?.text).toBe(`${strings.fullscreenEnter} / ${strings.fullscreenLeave}`);
+    }
+    const without = { ...ROUTE, fullscreen: false };
+    expect(rowsOf('view', { features: without }).map((r) => r.text)).not.toContain(nb.helpViewFullscreen);
+    expect(rowsOf('keyboard', { features: without }).flatMap((r) => r.keys ?? [])).not.toContain('E');
   });
 
   it('writes the key row for Space and K as two key caps', () => {

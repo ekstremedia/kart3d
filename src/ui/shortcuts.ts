@@ -12,26 +12,33 @@
  */
 
 /** What a shortcut does. */
-export type ShortcutId = 'play' | 'stop' | 'fit' | 'mode' | 'profile' | 'layers' | 'slower' | 'faster' | 'help';
+export type ShortcutId = 'play' | 'stop' | 'follow' | 'fit' | 'mode' | 'profile' | 'layers' | 'fullscreen' | 'slower' | 'faster' | 'help';
 
 /** What the viewer has, which decides the shortcuts that exist. */
 export interface ShortcutFeatures {
-  /** The viewer has a flyover (play, stop, speed). */
+  /** The viewer has a flyover (play, stop, follow, speed). */
   flyover: boolean;
   /** The viewer has an elevation profile (and so a button that shows and hides it). */
   profile: boolean;
   /** The viewer can fit a route in view. */
   fit: boolean;
+  /** The viewer has a full-screen button (the `fullscreen` option is not off). */
+  fullscreen: boolean;
 }
 
-/** The keys of each shortcut as `KeyboardEvent.key` (letters in lower case: Shift or Caps Lock does not matter). */
+/**
+ * The keys of each shortcut as `KeyboardEvent.key` (letters in lower case: Shift or Caps Lock does not matter). Full screen is `e`
+ * (expand) and not the usual `f`, which is «show the whole route» (fit).
+ */
 export const SHORTCUT_KEYS: Readonly<Record<ShortcutId, readonly string[]>> = {
   play: ['k', ' '],
   stop: ['s'],
+  follow: ['c'],
   fit: ['f'],
   mode: ['3'],
   profile: ['h'],
   layers: ['l'],
+  fullscreen: ['e'],
   slower: [','],
   faster: ['.'],
   help: ['?'],
@@ -40,11 +47,12 @@ export const SHORTCUT_KEYS: Readonly<Record<ShortcutId, readonly string[]>> = {
 /** The shortcuts a viewer with these features has, in the order the help lists them. */
 export function availableShortcuts(features: ShortcutFeatures): ShortcutId[] {
   const ids: ShortcutId[] = [];
-  if (features.flyover) ids.push('play', 'stop');
+  if (features.flyover) ids.push('play', 'stop', 'follow');
   if (features.fit) ids.push('fit');
   ids.push('mode');
   if (features.profile) ids.push('profile');
   ids.push('layers');
+  if (features.fullscreen) ids.push('fullscreen');
   if (features.flyover) ids.push('slower', 'faster');
   ids.push('help');
   return ids;
@@ -54,10 +62,13 @@ export function availableShortcuts(features: ShortcutFeatures): ShortcutId[] {
 export interface ShortcutTargets {
   play?: HTMLButtonElement | null;
   stop?: HTMLButtonElement | null;
+  /** «Følg»: only there while the flyover plays with the camera detached, and a hidden button is not pressed. */
+  follow?: HTMLButtonElement | null;
   fit?: HTMLButtonElement | null;
   mode?: HTMLButtonElement | null;
   profile?: HTMLButtonElement | null;
   layers?: HTMLButtonElement | null;
+  fullscreen?: HTMLButtonElement | null;
   help?: HTMLButtonElement | null;
   /** One step down (-1) or up (+1) the flyover's speeds, as the speed list's own choice would do; true if the control is enabled. */
   speed?: { enabled(): boolean; step(direction: -1 | 1): void } | null;
@@ -133,6 +144,9 @@ export function mountShortcuts({ element, overlay, targets, helpOpen }: Shortcut
       case 's':
         done = press(targets.stop);
         break;
+      case 'c':
+        done = press(targets.follow);
+        break;
       case 'f':
         done = press(targets.fit);
         break;
@@ -144,6 +158,9 @@ export function mountShortcuts({ element, overlay, targets, helpOpen }: Shortcut
         break;
       case 'l':
         done = press(targets.layers);
+        break;
+      case 'e':
+        done = press(targets.fullscreen);
         break;
       case ',':
       case '.': {

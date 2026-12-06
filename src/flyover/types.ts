@@ -6,11 +6,13 @@
 import type { PresetName } from '../core/presets.js';
 
 /** The playback speeds `setSpeed` accepts. */
-export const SPEEDS = [0.5, 1, 2, 4] as const;
-/** A playback speed: 0.5, 1, 2 or 4 times the base rate. */
+export const SPEEDS = [0.5, 1, 2, 4, 8] as const;
+/** A playback speed: 0.5, 1, 2, 4 or 8 times the base rate. */
 export type FlyoverSpeed = (typeof SPEEDS)[number];
+/** The speed a flyover starts at, and the one the interface shows before it knows better. */
+export const DEFAULT_SPEED: FlyoverSpeed = 1;
 
-/** The easing back to the rig, in ms: after a manual move, after stop, and at the first play. */
+/** The easing back to the rig, in ms: at play after a manual move, a stop or a change of mode, and the blend «Følg» makes. */
 export const EASE_MS = 800;
 /** A cut: the view fades out and in over this long, and jumps half way. */
 export const CUT_MS = 500;
@@ -30,8 +32,21 @@ export interface FlyoverState {
   hasRoute: boolean;
   /** Playing, including the ease at the start and a cut. */
   playing: boolean;
-  /** Paused because the user moved the map: show «Fortsett». */
-  pausedByUser: boolean;
+  /**
+   * The camera rides the rig (the flyover's own camera). True from the start. It becomes false when the user moves the map (a
+   * drag, the wheel, a pinch, the zoom buttons, «Vis hele ruta», the compass), in any state, and when the flyover is paused part
+   * way through the return of `follow()` (the camera is then on neither). It becomes true again on `follow()`, on `play()`, on a
+   * `seek()` made in a state other than playing-and-detached (the camera jumps to the rig), on `stop()` and on `setRoute()`.
+   * While it is false and the flyover plays, the playhead, the marker and the walked line go on and the camera is left alone:
+   * show «Følg» when `playing && !following`.
+   */
+  following: boolean;
+  /**
+   * North is up in a 2D flyover: the camera follows the marker with its bearing at 0 instead of turning with the route
+   * (`setNorthUp`, the compass during a 2D flyover). False from the start. It is the viewer's choice and lasts: through pause,
+   * stop, seek, a new route and a change of mode. In 3D it has no effect on the camera.
+   */
+  northUp: boolean;
   /** The playhead reached the end. */
   ended: boolean;
   speed: FlyoverSpeed;
@@ -70,6 +85,28 @@ export interface FlyoverProgress {
   altitude: number | null;
   /** Degrees, 0 = north. */
   heading: number | null;
+}
+
+/**
+ * The payload of the `frame` event (and of the `onFrame` option): where the marker belongs, sent for every frame the flyover
+ * draws, at the frame rate (the `progress` event is throttled to about 10 a second). `null` instead of a frame says the marker is
+ * hidden: before the first frame, after `stop()` and after a new route, and with no route, always. With a host marker that has
+ * `showAtStart` a frame with `playing: false` at the first point comes in place of the `null` after `stop()` and after a new route.
+ * The event is sent whether or not a host marker is set; only the viewer's own placing of the element needs one.
+ */
+export interface FlyoverFrame {
+  /** Metres along the route. */
+  progress_m: number;
+  /** 0 to 1. */
+  fraction: number;
+  /** [lon, lat] of the playhead. */
+  position: [number, number];
+  /** The route's heading at the playhead in degrees, 0 = north, whatever the map's bearing is. */
+  heading: number;
+  /** How fast the playhead moves along the route while it runs, in metres per second: the base pace times the playback speed. Also set in a frame drawn while paused; use `playing`. */
+  speed_mps: number;
+  /** The flyover is playing (including a cut). `false` in a frame drawn while it is not: the start of the route, a seek while paused, the pause and the end. */
+  playing: boolean;
 }
 
 /** The payload of the `cut` event: a gap in the route is being crossed. */

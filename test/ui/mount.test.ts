@@ -6,10 +6,11 @@ import { en, nb } from '../../src/ui/strings.js';
 import { uiOptions } from '../helpers/uiOptions.js';
 import type { SourcesConfig } from '../../src/map/sources.js';
 import type { RouteDocument } from '../../src/core/route.js';
+import type { FlyoverSnapshot } from '../../src/flyover/types.js';
 import type { MapViewer, ViewerState } from '../../src/map/viewer.js';
 
 /** The part of a viewer the interface talks to, with the calls recorded. */
-function fakeViewer(initial: Partial<ViewerState> = {}, options: { fit?: boolean; sources?: SourcesConfig } = {}) {
+function fakeViewer(initial: Partial<ViewerState> = {}, options: { fit?: boolean; northUp?: boolean; sources?: SourcesConfig } = {}) {
   let state: ViewerState = { basemap: 'topo', mode: '3d', theme: 'light', terrain: 'ok', ready: true, ...initial };
   const listeners = new Set<(s: ViewerState) => void>();
   const viewer = {
@@ -22,6 +23,7 @@ function fakeViewer(initial: Partial<ViewerState> = {}, options: { fit?: boolean
     setMode: vi.fn(),
     setBasemap: vi.fn(),
     ...(options.fit ? { fitRoute: vi.fn() } : {}),
+    ...(options.northUp ? { setNorthUp: vi.fn() } : {}),
   };
   return {
     viewer: viewer as unknown as MapViewer & { fitRoute?: () => void },
@@ -34,11 +36,11 @@ function fakeViewer(initial: Partial<ViewerState> = {}, options: { fit?: boolean
   };
 }
 
-function mount(initial: Partial<ViewerState> = {}, opts: { controls?: boolean; fit?: boolean; strings?: typeof nb; sources?: SourcesConfig } = {}) {
+function mount(initial: Partial<ViewerState> = {}, opts: { controls?: boolean; fit?: boolean; fullscreen?: boolean; northUp?: boolean; strings?: typeof nb; sources?: SourcesConfig } = {}) {
   const element = document.createElement('div');
   document.body.append(element);
   const fake = fakeViewer(initial, opts);
-  const ui = uiOptions(opts.controls ?? true);
+  const ui = uiOptions(opts.controls ?? true, opts.fullscreen === undefined ? {} : { fullscreen: opts.fullscreen });
   const unmount = mountUi(fake.viewer, element, opts.strings ?? nb, ui.options);
   const q = <T extends Element>(sel: string) => element.querySelector(sel) as T;
   const qa = <T extends Element>(sel: string) => [...element.querySelectorAll(sel)] as T[];
@@ -105,9 +107,15 @@ describe('mountUi: credits', () => {
 describe('mountUi: the rail', () => {
   it('has the map layers, 2D/3D, the compass and zoom, and «Vis hele ruta» only for a viewer that can fit a route', () => {
     const names = (m: ReturnType<typeof mount>) => railButtons(m).map((b) => b.getAttribute('aria-label'));
-    expect(names(mount())).toEqual(['Kartlag', 'Visning: 3D', 'Nord opp', 'Zoom inn', 'Zoom ut', 'Hjelp']);
-    expect(names(mount({}, { fit: true }))).toEqual(['Kartlag', 'Visning: 3D', 'Vis hele ruta', 'Nord opp', 'Zoom inn', 'Zoom ut', 'Hjelp']);
-    expect(names(mount({}, { strings: en, fit: true }))).toEqual(['Map layer', 'View: 3D', 'Show whole route', 'North up', 'Zoom in', 'Zoom out', 'Help']);
+    expect(names(mount())).toEqual(['Kartlag', 'Visning: 3D', 'Nord opp', 'Zoom inn', 'Zoom ut', 'Fullskjerm', 'Hjelp']);
+    expect(names(mount({}, { fit: true }))).toEqual(['Kartlag', 'Visning: 3D', 'Vis hele ruta', 'Nord opp', 'Zoom inn', 'Zoom ut', 'Fullskjerm', 'Hjelp']);
+    expect(names(mount({}, { strings: en, fit: true }))).toEqual(['Map layer', 'View: 3D', 'Show whole route', 'North up', 'Zoom in', 'Zoom out', 'Full screen', 'Help']);
+  });
+
+  it('has no full-screen button when the fullscreen option is off', () => {
+    const m = mount({}, { fit: true, fullscreen: false });
+    expect(railButtons(m).map((b) => b.getAttribute('aria-label'))).toEqual(['Kartlag', 'Visning: 3D', 'Vis hele ruta', 'Nord opp', 'Zoom inn', 'Zoom ut', 'Hjelp']);
+    expect(m.q('.kart3d-fullscreen')).toBeNull();
   });
 
   it('is a labelled group, at the inline end of the top zone, beside the card slot and the status line', () => {
@@ -217,16 +225,108 @@ describe('mountUi: the rail', () => {
     expect(m.ui.cam.camera.resetNorth.mock.calls[0]?.[0]).toBeInstanceOf(Event);
   });
 
+  describe('the compass during a flyover (north up in 2D)', () => {
+    const flyover = (over: Partial<FlyoverSnapshot> = {}): FlyoverSnapshot => ({
+      hasRoute: true, playing: true, following: true, northUp: false, ended: false, speed: 1, length_m: 5000, duration_s: 40, preset: 'foot', failed: false, ...over,
+    });
+    const compassOf = (m: ReturnType<typeof mount>) => m.q<HTMLButtonElement>('.kart3d-compass');
+    const withFlyover = (over: Partial<FlyoverSnapshot> = {}, mode: '2d' | '3d' = '2d') => {
+      const m = mount({ mode, ...({ flyover: flyover(over) } as object) }, { northUp: true });
+      return { m, setNorthUp: (m.raw as unknown as { setNorthUp: ReturnType<typeof vi.fn> }).setNorthUp };
+    };
+
+    it('a press while a 2D flyover follows switches north up and asks the camera for nothing', () => {
+      const { m, setNorthUp } = withFlyover();
+      compassOf(m).click();
+      expect(setNorthUp).toHaveBeenCalledExactlyOnceWith(true);
+      expect(m.ui.cam.camera.resetNorth).not.toHaveBeenCalled();
+      m.push({ ...({ flyover: flyover({ northUp: true }) } as object) });
+      compassOf(m).click();
+      expect(setNorthUp).toHaveBeenLastCalledWith(false);
+      expect(m.ui.cam.camera.resetNorth).not.toHaveBeenCalled();
+    });
+
+    it('is pressed while north up is on in 2D, and its name says what a press does then', () => {
+      const { m } = withFlyover();
+      expect(compassOf(m).getAttribute('aria-pressed')).toBe('false');
+      expect(compassOf(m).getAttribute('aria-label')).toBe(nb.compassLabel);
+      expect(compassOf(m).title).toBe(nb.compassLabel);
+      m.push({ ...({ flyover: flyover({ northUp: true }) } as object) });
+      expect(compassOf(m).getAttribute('aria-pressed')).toBe('true');
+      expect(compassOf(m).getAttribute('aria-label')).toBe(nb.compassTurnLabel);
+      expect(compassOf(m).title).toBe(nb.compassTurnLabel);
+      m.push({ ...({ flyover: flyover({ northUp: false }) } as object) });
+      expect(compassOf(m).getAttribute('aria-pressed')).toBe('false');
+      expect(compassOf(m).getAttribute('aria-label')).toBe(nb.compassLabel);
+    });
+
+    it('has its names in English too', () => {
+      const element = document.createElement('div');
+      const ui = uiOptions(true);
+      const fake = fakeViewer({ mode: '2d', ...({ flyover: flyover({ northUp: true }) } as object) }, { northUp: true });
+      mountUi(fake.viewer, element, en, ui.options);
+      expect(element.querySelector('.kart3d-compass')?.getAttribute('aria-label')).toBe('Turn the map with the route');
+      fake.push({ ...({ flyover: flyover({ northUp: false }) } as object) });
+      expect(element.querySelector('.kart3d-compass')?.getAttribute('aria-label')).toBe('North up');
+    });
+
+    it.each([
+      ['paused', { playing: false }],
+      ['detached', { following: false }],
+      ['idle', { playing: false, hasRoute: false }],
+    ])('while %s a press is the plain north-up move, with the event that asked', (_name, over) => {
+      const { m, setNorthUp } = withFlyover(over);
+      compassOf(m).click();
+      expect(setNorthUp).not.toHaveBeenCalled();
+      expect(m.ui.cam.camera.resetNorth).toHaveBeenCalledOnce();
+      expect(m.ui.cam.camera.resetNorth.mock.calls[0]?.[0]).toBeInstanceOf(Event);
+      expect(compassOf(m).getAttribute('aria-label')).toBe(nb.compassLabel);
+    });
+
+    it('paused (or idle) with north up on in 2D: the button is still pressed (the choice lasts), its name is the plain one, and a press is the plain move', () => {
+      const { m, setNorthUp } = withFlyover({ northUp: true, playing: false });
+      expect(compassOf(m).getAttribute('aria-pressed')).toBe('true');
+      expect(compassOf(m).getAttribute('aria-label')).toBe(nb.compassLabel);
+      expect(compassOf(m).title).toBe(nb.compassLabel);
+      compassOf(m).click();
+      expect(setNorthUp).not.toHaveBeenCalled();
+      expect(m.ui.cam.camera.resetNorth).toHaveBeenCalledOnce();
+      // Playing again: the same button now switches it back.
+      m.push({ ...({ flyover: flyover({ northUp: true, playing: true }) } as object) });
+      expect(compassOf(m).getAttribute('aria-label')).toBe(nb.compassTurnLabel);
+    });
+
+    it('in a 3D flyover a press is the plain north-up move (which detaches the flyover), never the switch, and the name is the plain one', () => {
+      const { m, setNorthUp } = withFlyover({ northUp: true }, '3d');
+      expect(compassOf(m).getAttribute('aria-pressed')).toBe('false');
+      expect(compassOf(m).getAttribute('aria-label')).toBe(nb.compassLabel);
+      compassOf(m).click();
+      expect(setNorthUp).not.toHaveBeenCalled();
+      expect(m.ui.cam.camera.resetNorth).toHaveBeenCalledOnce();
+      expect(m.ui.cam.camera.resetNorth.mock.calls[0]?.[0]).toBeInstanceOf(Event);
+    });
+
+    it('a map viewer with no flyover has a plain compass: no pressed state, a press is north up', () => {
+      const m = mount({ mode: '2d' });
+      expect(compassOf(m).hasAttribute('aria-pressed')).toBe(false);
+      compassOf(m).click();
+      expect(m.ui.cam.camera.resetNorth).toHaveBeenCalledOnce();
+    });
+  });
+
   it('is disabled when there is no map (no WebGL), the list is closed, and nothing is asked', () => {
     const m = mount({}, { fit: true });
     m.q<HTMLButtonElement>('.kart3d-layers').click();
     expect(railButtons(m).every((b) => !b.disabled)).toBe(true);
     m.push({ mode: '2d', terrain: 'unavailable', error: { code: 'webgl_missing', message: nb.webglMissing } });
-    // Everything but «Hjelp»: the help says how the interface works, which it can with no map as well.
-    const [help, ...mapButtons] = railButtons(m).reverse();
+    // Everything but «Hjelp» and «Fullskjerm»: the help says how the interface works, which it can with no map as well, and full
+    // screen is the page's (a viewer in the CSS full screen must always be able to leave it).
+    const [help, fullscreen, ...mapButtons] = railButtons(m).reverse();
     expect(mapButtons.every((b) => b.disabled)).toBe(true);
     expect(help?.getAttribute('aria-label')).toBe('Hjelp');
     expect(help?.disabled).toBe(false);
+    expect(fullscreen?.getAttribute('aria-label')).toBe('Fullskjerm');
+    expect(fullscreen?.disabled).toBe(false);
     expect(m.qa<HTMLElement>('.kart3d-popover').every((p) => p.hidden)).toBe(true);
     for (const b of mapButtons) b.click();
     expect(m.raw.setMode).not.toHaveBeenCalled();
@@ -450,7 +550,7 @@ describe('mountUi: the route card', () => {
       seek: vi.fn(),
       play: vi.fn(),
       pause: vi.fn(),
-      resume: vi.fn(),
+      follow: vi.fn(),
       stop: vi.fn(),
       setSpeed: vi.fn(),
       fitRoute: vi.fn(),
@@ -533,7 +633,7 @@ describe('mountUi: the zones (so that nothing in one can overlap another however
       seek: vi.fn(),
       play: vi.fn(),
       pause: vi.fn(),
-      resume: vi.fn(),
+      follow: vi.fn(),
       stop: vi.fn(),
       setSpeed: vi.fn(),
       fitRoute: vi.fn(),
@@ -551,10 +651,10 @@ describe('mountUi: the zones (so that nothing in one can overlap another however
     expect(bottom.querySelector('.kart3d-profile-slot .kart3d-profile')).not.toBeNull();
   });
 
-  it('«Fortsett» is a pill in the top zone, which ends just above the dock, not in the dock', () => {
+  it('«Følg» is a pill in the top zone, which ends just above the dock, not in the dock', () => {
     const { element } = mountRoute();
-    expect(element.querySelector('.kart3d-top > .kart3d-resume')).not.toBeNull();
-    expect(element.querySelector('.kart3d-dock .kart3d-resume')).toBeNull();
+    expect(element.querySelector('.kart3d-top > .kart3d-follow')).not.toBeNull();
+    expect(element.querySelector('.kart3d-dock .kart3d-follow')).toBeNull();
   });
 
   it('a viewer without a route has no dock', () => {

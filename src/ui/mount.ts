@@ -4,9 +4,9 @@
  * - Credits («© Kartverket», the terrain credit): one line at the very bottom. Always drawn, also with `controls: false`.
  * - Status messages (no WebGL, tiles failing, terrain unavailable): top centre, a quiet pill. Always drawn too: they say
  *   what is on screen.
- * - With `controls`: the rail (map layers, 2D/3D, show whole route, compass, zoom) at the top, inline end; the dock (the
+ * - With `controls`: the rail (map layers, 2D/3D, show whole route, compass, zoom, full screen) at the top, inline end; the dock (the
  *   elevation profile, or the slim scrub bar where it is hidden, with the flyover buttons and the profile's toggle under it) at
- *   the bottom; «Fortsett» just above the dock; the fade over a cut.
+ *   the bottom; «Følg» just above the dock; the fade over a cut.
  *   The route card (the route's title and the host's totals) is at the top inline start, and the status line under it.
  *   The «?» button, last in the rail, opens the help (a modal sheet inside the element, above the credits line); the keyboard
  *   shortcuts (`shortcuts.ts`) press the buttons, while focus is inside the element.
@@ -24,6 +24,7 @@ import { el } from './dom.js';
 import { hasCuts, mountFade } from './fade.js';
 import { createFlyoverControls, hasFlyover } from './flyoverControls.js';
 import type { FlyoverControls } from './flyoverControls.js';
+import { createFullscreen } from './fullscreen.js';
 import { createHelp, readDeviceHints } from './help.js';
 import { describeHelp } from './helpContent.js';
 import { hasProfile, mountProfile } from './profile.js';
@@ -72,7 +73,10 @@ export function mountUi(viewer: MapViewer, element: HTMLElement, strings: String
   /** Rebuilds the help's map data (the basemap changed while it is open). */
   let refreshHelpCredits: (() => void) | null = null;
   if (options.controls) {
-    rail = createRail({ viewer: viewer as RailHost, camera: options.camera, strings, overlay: ui });
+    // Full screen is the element's own, made before the rail so that it is taken down after it (leaving full screen if it is in it).
+    const fullscreen = options.fullscreen === false ? null : createFullscreen(element);
+    if (fullscreen) cleanups.push(() => fullscreen.dispose());
+    rail = createRail({ viewer: viewer as RailHost, camera: options.camera, strings, overlay: ui, fullscreen });
     top.append(rail.element);
     cleanups.push(() => rail?.dispose());
 
@@ -93,7 +97,7 @@ export function mountUi(viewer: MapViewer, element: HTMLElement, strings: String
       if (hasFlyover(viewer)) {
         flyoverControls = createFlyoverControls({ viewer, strings, overlay: ui });
         dock.append(flyoverControls.element);
-        top.append(flyoverControls.resume);
+        top.append(flyoverControls.follow);
         cleanups.push(() => flyoverControls?.dispose());
       }
       if (hasProfile(viewer)) {
@@ -118,13 +122,13 @@ export function mountUi(viewer: MapViewer, element: HTMLElement, strings: String
       button: buttons.help,
       overlay: ui,
       host: element,
-      // The rest of the viewer is inert while the help is open: the rail, the route card and «Fortsett» (all in `top`), the dock and
+      // The rest of the viewer is inert while the help is open: the rail, the route card and «Følg» (all in `top`), the dock and
       // whatever MapLibre made in the element (the canvas). The credits line stays live.
       inert: () => [top, ...ui.querySelectorAll<HTMLElement>('.kart3d-dock'), ...[...element.children].filter((child): child is HTMLElement => child instanceof HTMLElement && child !== ui)],
       sections: () =>
         describeHelp({
           strings,
-          features: { flyover: hasFlyover(viewer), profile: profileToggle !== null && !profileToggle.hidden, fit: buttons.fit !== null },
+          features: { flyover: hasFlyover(viewer), profile: profileToggle !== null && !profileToggle.hidden, fit: buttons.fit !== null, fullscreen: buttons.fullscreen !== null },
           route: hasRouteCard(viewer) && viewer.getRoute() !== null,
           basemaps: Object.keys(viewer.getSources().basemaps),
           ...readDeviceHints(),
@@ -146,10 +150,12 @@ export function mountUi(viewer: MapViewer, element: HTMLElement, strings: String
         targets: {
           play: flyoverControls?.buttons.play,
           stop: flyoverControls?.buttons.stop,
+          follow: flyoverControls?.buttons.follow,
           speed: flyoverControls?.speed,
           fit: rail.buttons.fit,
           mode: rail.buttons.mode,
           layers: rail.buttons.layers,
+          fullscreen: rail.buttons.fullscreen,
           profile: profileToggle,
           help: rail.buttons.help,
         },

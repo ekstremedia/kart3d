@@ -11,10 +11,15 @@
  * - A gap between segments is a cut: the camera is held, the view fades (the `cut` event; the UI
  *   draws the fade), jumps to the start of the next segment, and plays on. It never flies the
  *   straight line across.
- * - A move the user starts (a `movestart` with an `originalEvent`) pauses and marks the pause as
- *   the user's («Fortsett» is shown). Our own jumpTo raises `movestart` too, without an
- *   `originalEvent`: that is not the user. Resuming eases back to the rig, then plays on from the
- *   same metre. A hidden tab pauses too.
+ * - A move the user starts (a `movestart` with an `originalEvent`, a wheel notch, or the host's call
+ *   to `userMoved`) DETACHES the camera: the flyover goes on (the playhead, the marker, the walked
+ *   line, `progress`) and from then on does not touch the camera, so the user can look around while
+ *   the marker moves on. `following` says which it is; «Følg» (`follow()`) blends the camera back to
+ *   the rig WITHOUT holding the playhead (the rig moves while the camera comes back, so a plain
+ *   ease would land behind it: see `cameraBlend.ts`). `play()` always returns to the rig, eased
+ *   with the playhead held, whether or not the map moved while paused. Our own jumpTo raises
+ *   `movestart` too, without an `originalEvent`: that is not the user. A hidden tab, a lost
+ *   graphics context and failing frames still pause.
  * - The marker is moved every frame (one point); the walked line (a source of lines, one per
  *   segment) about 4 times a second. Redrawing a line-gradient every frame cost 41 ms against 23
  *   ms for none under 8x CPU throttling (docs/performance.md).
@@ -28,18 +33,20 @@ import type { GroundFn, PoseState, Rig } from '../core/cameraPath.js';
 import { presetFor } from '../core/presets.js';
 import type { Preset } from '../core/presets.js';
 import type { RouteDocument } from '../core/route.js';
+import { blendCamera, cameraFromOptions, cameraToOptions, easeInOut, northUpBearing, unwrapHeading } from './cameraBlend.js';
+import type { BlendCamera } from './cameraBlend.js';
 import { createEmitter } from '../map/emitter.js';
 import type { MapLike } from '../map/mapLike.js';
 import { EMPTY_LINES } from '../map/routeFeatures.js';
 import type { LineCollection } from '../map/routeFeatures.js';
-import { CUT_MS, EASE_MS, MAX_FRAME_FAILURES, PROGRESS_INTERVAL_MS, SPEEDS, WALKED_INTERVAL_MS } from './types.js';
-import type { CutEvent, FlyoverProgress, FlyoverSnapshot, FlyoverSpeed, FlyoverState } from './types.js';
+import { CUT_MS, DEFAULT_SPEED, EASE_MS, MAX_FRAME_FAILURES, PROGRESS_INTERVAL_MS, SPEEDS, WALKED_INTERVAL_MS } from './types.js';
+import type { CutEvent, FlyoverFrame, FlyoverProgress, FlyoverSnapshot, FlyoverSpeed, FlyoverState } from './types.js';
 
 /** The whole route takes this many seconds per kilometre at 1x, within the limits below. */
-export const FLYOVER_SECONDS_PER_KM = 8;
+export const FLYOVER_SECONDS_PER_KM = 16;
 /** The shortest and the longest time the whole route takes at 1x, in seconds. */
-export const FLYOVER_MIN_DURATION_S = 30;
-export const FLYOVER_MAX_DURATION_S = 150;
+export const FLYOVER_MIN_DURATION_S = 60;
+export const FLYOVER_MAX_DURATION_S = 300;
 /** The longest step a frame's low-passes take, as for the clock. */
 const MAX_DT_S = 0.1;
 
@@ -58,7 +65,8 @@ function finiteOrNull(read: () => number | null | undefined): number | null {
   }
 }
 
-type Events = { state: FlyoverSnapshot; progress: FlyoverProgress; cut: CutEvent };
+/** `frame` carries null when the marker is hidden. */
+type Events = { state: FlyoverSnapshot; progress: FlyoverProgress; cut: CutEvent; frame: FlyoverFrame | null };
 
 export interface FlyoverSink {
   setPosition(lonLat: [number, number] | null): void;
@@ -80,6 +88,19 @@ export interface FlyoverDeps {
   /** Ease length in ms. Default `EASE_MS`; 0 skips the ease (tests). */
   easeMs?: number;
   /**
+   * Whether a marker is wanted at the start of the route while nothing plays (a host's own marker, `HostMarker.showAtStart`). Asked
+   * whenever the playhead is back at the start (a new route, a stop) and by `refreshFrame()`. Default: no, the marker is hidden then.
+   */
+  showAtStart?(): boolean;
+  /**
+   * Called at the end of every frame that moved the camera: the place to draw the map now, so that something placed in this frame
+   * (a host's DOM marker) and the canvas reach the screen together. The map's own draw, asked for by the camera move, can run in
+   * the next animation frame (after a draw that ended clean, MapLibre asks for the next one inside a frame callback) or, when it
+   * ran earlier in this one, have shown the frame before: the element would be a frame ahead of the canvas (about 12 px at 8x,
+   * measured). Default: nothing.
+   */
+  drawNow?(): void;
+  /**
    * The height at a metre along the route from another source (the elevation profile, when it has loaded), used
    * when the route has no height of its own and the map does not know the ground. Null if there is none.
    */
@@ -98,10 +119,21 @@ export class FlyoverController {
   private rig: Rig | null = null;
   private clock: Clock | null = null;
   private preset: Preset = presetFor(undefined);
-  private duration = 30;
-  private speed: FlyoverSpeed = 1;
+  private duration = FLYOVER_MIN_DURATION_S;
+  private speed: FlyoverSpeed = DEFAULT_SPEED;
   private phase: Phase = 'idle';
-  private pausedByUser = false;
+  /** The camera rides the rig; false from the user's move to `follow()` or `play()`. Whenever it is false `cameraOnRig` is too. */
+  private following = true;
+  /** «Følg» under way: the user's camera, mixed into the rig's over `easeMs` from the first frame that draws it. */
+  private blend: { from: BlendCamera | null; startedAt: number | null } | null = null;
+  /** North up in a 2D flyover (`setNorthUp`). The viewer's choice: nothing but `setNorthUp` changes it, not a stop, a seek or a new route. */
+  private northUp = false;
+  /** How far the 2D camera has turned from the route's heading to north: 0 turns with the route, 1 is north up. Runs to the choice over `easeMs`. */
+  private northWeight = 0;
+  /** The route's heading as a continuous number while the map is part of the way to north (see `unwrapHeading`); null when it is at either end. */
+  private northUnwrapped: number | null = null;
+  /** `stop` fits the whole route through the host, which calls `userMoved`: that is not a detach. */
+  private ignoreUserMoves = false;
   private loop: unknown = null;
   private lastFrame: number | null = null;
   private poseState: PoseState = newPoseState();
@@ -146,7 +178,8 @@ export class FlyoverController {
     return {
       hasRoute: this.rig !== null,
       playing: this.isActive(),
-      pausedByUser: this.pausedByUser,
+      following: this.following,
+      northUp: this.northUp,
       ended: this.phase === 'ended',
       speed: this.speed,
       length_m: this.rig?.length_m ?? 0,
@@ -184,7 +217,8 @@ export class FlyoverController {
     if (this.destroyed) return;
     this.cancelLoop();
     this.phase = 'idle';
-    this.pausedByUser = false;
+    this.following = true;
+    this.blend = null;
     this.cut = null;
     this.resetPlayhead();
     this.rig = null;
@@ -202,8 +236,20 @@ export class FlyoverController {
     }
     this.deps.sink.setPosition(null);
     this.deps.sink.setWalked(EMPTY_LINES);
+    this.emitIdleFrame();
     this.emitState();
     this.emitProgress();
+  }
+
+  /**
+   * Tells the `frame` listeners where the marker belongs now, when no frame is drawing it: at the playhead where one was drawn (a
+   * pause, the end, a seek), at the start of the route if the host asked for that (`showAtStart`), else hidden. Nothing happens while
+   * the flyover is active (its next frame says it). The host's marker calls this when it is set or cleared.
+   */
+  refreshFrame(): void {
+    if (this.destroyed || this.isActive()) return;
+    if (this.position) this.emitFrame(this.clock?.position ?? 0);
+    else this.emitIdleFrame();
   }
 
   // ------------------------------------------------------------------------------------ controls
@@ -217,7 +263,10 @@ export class FlyoverController {
       this.resetPlayhead(false);
       this.lastWalked = -Infinity;
     }
-    this.pausedByUser = false;
+    // Always back on the rig: eased when the camera is not on it (moved while paused, or detached before the pause), else at once.
+    this.settleNorth();
+    this.following = true;
+    this.blend = null;
     this.failures = 0;
     this.failed = false;
     this.lastFrame = null;
@@ -233,9 +282,62 @@ export class FlyoverController {
     this.emitState();
   }
 
-  /** «Fortsett»: the same as play. After a manual move it eases back to the rig first. */
-  resume(): void {
-    this.play();
+  /**
+   * «Følg»: while the flyover plays with the camera detached, brings the camera back to the rig in about `EASE_MS` and rides on.
+   * The playhead is not held: the camera is blended into the rig's own camera frame by frame, so it lands on the rig where the
+   * rig is, with no stop and no jump. The camera to blend from is read on the first blend frame, not here: a move of the user's
+   * that is still easing (a zoom button, the fit, inertia) has gone on until then, and the first frame must start from where it is.
+   * Does nothing while following, or while nothing plays (`play()` returns to the rig itself).
+   */
+  follow(): void {
+    if (this.destroyed || !this.rig || !this.clock || this.following || !this.isActive()) return;
+    this.following = true;
+    this.blend = this.easeMs > 0 ? { from: null, startedAt: null } : null;
+    this.emitState();
+  }
+
+  /**
+   * North up in a 2D flyover: `true` keeps the camera following the marker with the map's north up, `false` turns the map with the
+   * route again (the default). While a 2D flyover plays with the camera on the rig the map turns over about `EASE_MS`, the playhead
+   * never stops. During the ease to the rig at the start of `play()` the ease is started again towards the new camera. In any
+   * other state nothing is being drawn to turn, so the choice is taken at once: a camera that was on the rig is then not on it any
+   * more in 2D, and the next `play()` eases to it (a detached camera comes back through `follow()`'s blend). The choice lasts for
+   * the controller's life: pause, stop, seek, `setRoute` and a change of mode leave it alone; in 3D it has no effect.
+   */
+  setNorthUp(northUp: boolean): void {
+    if (this.destroyed || this.northUp === northUp) return;
+    this.northUp = northUp;
+    const mode = this.deps.getMode();
+    const easing = this.phase === 'easing';
+    if (this.isActive() && this.following && mode === '2d' && this.easeMs > 0 && !easing) {
+      // Turning: `render` moves the weight towards the choice, a frame at a time.
+    } else {
+      this.snapNorth();
+      if (mode === '2d') {
+        if (easing && this.following && this.clock) {
+          // The ease to the rig has the old bearing in it: start it again to the new camera, the playhead still held for it.
+          this.easeToRig(this.clock.position);
+          this.easeEnd = this.deps.now() + this.easeMs;
+        } else {
+          this.cameraOnRig = false;
+        }
+      }
+    }
+    this.emitState();
+  }
+
+  /** The turn to north is at the choice (0 or 1) at once, and the direction of a turn is forgotten. */
+  private snapNorth(): void {
+    this.northWeight = this.northUp ? 1 : 0;
+    this.northUnwrapped = null;
+  }
+
+  /** Nothing more will be drawn for now (a pause, the end, a failure): a turn that was half way is finished, and the camera is not on the rig. */
+  private settleNorth(): void {
+    const target = this.northUp ? 1 : 0;
+    if (this.northWeight === target) return;
+    this.snapNorth();
+    this.cameraOnRig = false;
   }
 
   pause(): void {
@@ -251,23 +353,39 @@ export class FlyoverController {
       clock.seek(0);
     }
     this.phase = 'idle';
-    this.pausedByUser = false;
+    this.blend = null;
     this.cut = null;
     this.resetPlayhead();
     this.deps.sink.setPosition(null);
     this.deps.sink.setWalked(EMPTY_LINES);
-    this.deps.showWholeRoute();
+    this.emitIdleFrame();
+    // The fit goes through the host and calls `userMoved`: after a stop the flyover is back on the rig's side, not detached.
+    this.ignoreUserMoves = true;
+    try {
+      this.deps.showWholeRoute();
+    } finally {
+      this.ignoreUserMoves = false;
+    }
+    this.following = true;
     this.emitState();
     this.emitProgress();
   }
 
-  /** Moves the playhead to `metres` (clamped) and the camera with it. Playing carries on from there. */
+  /**
+   * Moves the playhead to `metres` (clamped), the marker and the walked line with it, and the camera too. Playing carries on
+   * from there. The exception: while the flyover plays and the user has the camera (not following), the camera is left alone.
+   */
   seek(metres: number): void {
     const { rig, clock } = this;
     if (this.destroyed || !rig || !clock || typeof metres !== 'number' || Number.isNaN(metres)) return;
     const now = this.deps.now();
     const wasActive = this.isActive();
     this.cut = null;
+    if (!wasActive || this.following) {
+      // The camera jumps to the rig below: it is on it, and a blend that was under way is over.
+      this.following = true;
+      this.blend = null;
+    }
     clock.seek(metres);
     this.poseState = newPoseState();
     this.seg = rig.segmentIndexAt(clock.position);
@@ -349,6 +467,11 @@ export class FlyoverController {
     if (this.destroyed || !this.rig || !this.clock || !this.isActive()) return;
     const dt = this.lastFrame === null ? 0 : Math.min(MAX_DT_S, Math.max(0, (now - this.lastFrame) / 1000));
     this.lastFrame = now;
+    // The next frame is asked for BEFORE this one moves the camera. Animation frames run in the order they were asked for, and the
+    // camera move asks the map to draw: asked for first, the flyover's next frame runs before the map's draw, which then shows the
+    // camera this frame set (see `drawNow`, which then draws it at once: the one draw of the frame). Asked for last, the map's draw
+    // would run first and show the frame before. A frame that ends the flyover takes the request back.
+    this.ensureLoop();
     // The whole frame is guarded (the camera, the marker, the walked line, the listeners): an exception must neither end the
     // loop while the state says "playing", nor go on failing silently at 60 Hz. A frame that fails is skipped; five in a row pause.
     try {
@@ -367,7 +490,7 @@ export class FlyoverController {
     } catch (error) {
       this.frameFailed(error, now);
     }
-    if (this.isActive()) this.ensureLoop();
+    if (!this.isActive()) this.cancelLoop();
   }
 
   private frameFailed(error: unknown, now: number): void {
@@ -387,7 +510,9 @@ export class FlyoverController {
     this.cancelLoop();
     this.cut = null;
     this.phase = 'paused';
+    this.settleNorth();
     try {
+      this.emitFrame(this.clock?.position ?? 0);
       this.emitState();
     } catch {
       // A state listener's problem; the emitter already guards listeners.
@@ -399,10 +524,13 @@ export class FlyoverController {
     const before = this.seg;
     const position = clock.tick(now);
     const segment = rig.segmentIndexAt(position);
-    if (segment > before) {
+    if (segment > before && this.following) {
       this.startCut(now, dt, before);
       return;
     }
+    // Over a gap while the user has the camera: the marker crosses it and the playhead does not wait. The fade hides a camera
+    // that jumps, and the camera is not jumping, so no cut is made (and no `cut` event is sent).
+    if (segment !== before) this.poseState = newPoseState();
     this.seg = segment;
     this.render(position, now, dt);
     if (clock.state === 'ended') this.finish();
@@ -450,8 +578,10 @@ export class FlyoverController {
   private finish(): void {
     this.cancelLoop();
     this.phase = 'ended';
-    this.pausedByUser = false;
+    this.blend = null;
+    this.settleNorth();
     this.flushDrawing(this.deps.now(), true);
+    this.emitFrame(this.clock?.position ?? 0); // the last frame said playing: this one says it does not any more
     this.emitState();
   }
 
@@ -464,6 +594,12 @@ export class FlyoverController {
     this.cancelLoop();
     const cut = this.cut;
     this.cut = null;
+    if (this.blend) {
+      // Paused half way through «Følg»: the camera is between the user's and the rig's, so it is on neither. The next play eases it to the rig.
+      this.blend = null;
+      this.following = false;
+      this.cameraOnRig = false;
+    }
     if (cut && this.rig) {
       // Paused in the middle of a cut: the playhead is at the start of the next segment from here on, so playing does not cut again.
       this.seg = this.rig.segmentIndexAt(cut.boundary);
@@ -471,7 +607,9 @@ export class FlyoverController {
       if (!cut.jumped) this.cameraOnRig = false;
     }
     this.phase = this.clock.state === 'ended' ? 'ended' : 'paused';
+    this.settleNorth();
     this.flushDrawing(now, true);
+    this.emitFrame(this.clock.position);
     this.emitState();
     return true;
   }
@@ -484,15 +622,33 @@ export class FlyoverController {
 
   /**
    * Something other than the flyover moved the camera: the user (a drag, a wheel, a touch) or the host («Vis hele ruta»).
-   * A flight pauses, marked as the user's pause so «Fortsett» shows; either way the next play eases back to the rig.
+   * The camera is detached: a flight that is playing goes on (playhead, marker, walked line, `progress`) and does not touch the
+   * camera again until `follow()`; one that is not playing stays as it is and its next `play()` eases back to the rig.
    */
   userMoved(): void {
-    if (this.destroyed) return;
+    if (this.destroyed || this.ignoreUserMoves) return;
+    // A wheel sends one of these per notch: when already detached there is nothing more to do.
+    if (!this.following) return;
+    this.following = false;
     this.cameraOnRig = false;
-    if (this.isActive()) {
-      this.pauseInternal();
-      this.pausedByUser = true;
-      this.emitState();
+    this.blend = null;
+    if (this.phase === 'easing' && this.clock) {
+      // The ease to the rig is the user's to stop (MapLibre stops it for a gesture): the playhead, held for it, runs from here.
+      this.clock.play(this.deps.now());
+      this.phase = 'playing';
+      this.lastFrame = null;
+    }
+    this.emitState();
+  }
+
+  /** The camera on screen, for the blend to start from; null if the map will not say (a style half loaded, no context). */
+  private readCamera(): BlendCamera | null {
+    try {
+      const map = this.deps.map;
+      const centre = map.getCenter();
+      return cameraFromOptions({ center: [centre.lng, centre.lat], zoom: map.getZoom(), bearing: map.getBearing(), pitch: map.getPitch(), elevation: map.getCenterElevation() });
+    } catch {
+      return null;
     }
   }
 
@@ -527,8 +683,22 @@ export class FlyoverController {
     return { p, pose };
   }
 
+  /** The 2D camera's bearing: the route's heading, north (0), or part of the way, with the side of the turn fixed where it starts. */
+  private bearing2d(heading: number): number {
+    if (this.northWeight <= 0) {
+      this.northUnwrapped = null;
+      return heading;
+    }
+    if (this.northWeight >= 1) {
+      this.northUnwrapped = null;
+      return 0;
+    }
+    this.northUnwrapped = unwrapHeading(this.northUnwrapped, heading);
+    return northUpBearing(this.northUnwrapped, this.northWeight);
+  }
+
   private cameraFor(pose: ReturnType<FlyoverController['poseAt']>['pose'], mode: '2d' | '3d') {
-    if (mode === '2d') return { center: [pose.target.lon, pose.target.lat], bearing: pose.heading, pitch: 0, zoom: this.preset.zoom2d };
+    if (mode === '2d') return { center: [pose.target.lon, pose.target.lat], bearing: this.bearing2d(pose.heading), pitch: 0, zoom: this.preset.zoom2d };
     return this.deps.map.calculateCameraOptionsFromTo([pose.camera.lon, pose.camera.lat], pose.camera.alt, [pose.target.lon, pose.target.lat], pose.target.alt);
   }
 
@@ -545,22 +715,102 @@ export class FlyoverController {
     }
   }
 
+  /**
+   * The camera to draw this frame: the rig's, or while «Følg» is blending, the user's camera mixed into it. The weight runs 0 to 1
+   * over `easeMs` from the first frame drawn; at 1 the rig's own camera is returned untouched, so nothing jumps when the blend ends.
+   */
+  private blended<T extends { center?: unknown; zoom?: number; bearing?: number; pitch?: number; elevation?: number }>(rigCamera: T, now: number): T {
+    const blend = this.blend;
+    if (!blend) return rigCamera;
+    if (blend.startedAt === null) {
+      blend.startedAt = now;
+      blend.from = this.readCamera();
+    }
+    const t = (now - blend.startedAt) / this.easeMs;
+    const to = cameraFromOptions(rigCamera);
+    if (t >= 1 || !to || !blend.from) {
+      this.blend = null;
+      return rigCamera;
+    }
+    return { ...rigCamera, ...cameraToOptions(blendCamera(blend.from, to, easeInOut(t))) };
+  }
+
+  /**
+   * Moves the 2D camera's turn towards the choice by `dt` seconds of the ease. A render that is not part of a running flyover (a
+   * seek while paused or idle), one in 3D (nothing to turn) and one with no ease are at the choice at once.
+   */
+  private stepNorth(dt: number, mode: '2d' | '3d'): void {
+    const target = this.northUp ? 1 : 0;
+    if (this.northWeight === target) return;
+    if (!this.isActive() || mode === '3d' || this.easeMs <= 0) {
+      this.snapNorth();
+      return;
+    }
+    const step = (dt * 1000) / this.easeMs;
+    this.northWeight = target > this.northWeight ? Math.min(target, this.northWeight + step) : Math.max(target, this.northWeight - step);
+  }
+
   private render(position: number, now: number, dt: number, segment?: number, force = false): void {
     const mode = this.deps.getMode();
+    this.stepNorth(dt, mode);
     const { p, pose } = this.poseAt(position, dt, segment);
-    try {
-      this.deps.map.jumpTo(this.cameraFor(pose, mode));
-      this.cameraOnRig = true;
-      this.cameraMode = mode;
-    } catch {
-      // MapLibre refuses some cameras (one at the target itself) and throws while a style is half loaded.
-      // Skip this frame: an exception here would end the loop and leave the flyover "playing" and frozen.
+    // The pose is worked out detached too (the marker, the heading and the camera filters go on), but the camera is only touched while following.
+    let cameraMoved = false;
+    if (this.following) {
+      try {
+        const rigCamera = this.cameraFor(pose, mode);
+        this.deps.map.jumpTo(this.blended(rigCamera, now));
+        this.cameraOnRig = this.blend === null;
+        this.cameraMode = mode;
+        cameraMoved = true;
+      } catch {
+        // MapLibre refuses some cameras (one at the target itself) and throws while a style is half loaded.
+        // Skip this frame: an exception here would end the loop and leave the flyover "playing" and frozen.
+      }
     }
     this.position = [p.lon, p.lat];
     this.altitude = mode === '3d' ? pose.camera.alt : null;
     this.heading = pose.heading;
     this.deps.sink.setPosition(this.position);
+    this.emitFrame(position);
     this.flushDrawing(now, force);
+    if (cameraMoved) this.deps.drawNow?.();
+  }
+
+  /** A `frame` for the playhead at `position` metres, from what the last render left: where it is, its heading, whether it plays. */
+  private emitFrame(position: number): void {
+    const { rig, clock } = this;
+    if (!rig || !clock || !this.position || this.heading === null) return;
+    this.emitter.emit('frame', {
+      progress_m: position,
+      fraction: rig.length_m > 0 ? position / rig.length_m : 0,
+      position: [this.position[0], this.position[1]],
+      heading: this.heading,
+      speed_mps: clock.rate * clock.speed,
+      playing: this.isActive(),
+    });
+  }
+
+  /**
+   * The playhead is back at the start and no frame has drawn it: at the start of the route if the host wants the marker there, else
+   * hidden. The round marker is not part of this (it stays hidden), and neither are `progress` and the state's `position`: they say
+   * "no frame yet" as before.
+   */
+  private emitIdleFrame(): void {
+    const { rig, clock } = this;
+    if (!rig || !clock || !this.deps.showAtStart?.()) {
+      this.emitter.emit('frame', null);
+      return;
+    }
+    const start = rig.at(0, 0);
+    this.emitter.emit('frame', {
+      progress_m: 0,
+      fraction: 0,
+      position: [start.lon, start.lat],
+      heading: start.heading,
+      speed_mps: clock.rate * clock.speed,
+      playing: false,
+    });
   }
 
   /** The walked line (about 4 Hz) and the progress event (about 10 Hz); `force` draws now. */
@@ -590,7 +840,7 @@ export class FlyoverController {
   /** Emits `state` when something other than the playhead changed. */
   private emitState(): void {
     const s = this.getSnapshot();
-    const key = JSON.stringify([s.hasRoute, s.playing, s.pausedByUser, s.ended, s.speed, s.length_m, s.duration_s, s.preset, s.failed]);
+    const key = JSON.stringify([s.hasRoute, s.playing, s.following, s.northUp, s.ended, s.speed, s.length_m, s.duration_s, s.preset, s.failed]);
     if (key === this.lastStateKey) return;
     this.lastStateKey = key;
     this.emitter.emit('state', s);

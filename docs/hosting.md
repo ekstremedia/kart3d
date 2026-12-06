@@ -146,9 +146,26 @@ watch(() => props.palette, () => map.value?.viewer?.setTheme(props.theme), { flu
 
 (The component exposes only `viewer`, and no other method; `viewer` is `null` until the engine has loaded.)
 
+## Full screen
+
+The rail's full-screen button makes the viewer's own element fill the screen with the browser's Fullscreen API, and needs nothing from your code. What the page must **allow**:
+
+- **No `Permissions-Policy: fullscreen=()`** on the page. The feature's default is `self`, so a header that does not mention `fullscreen` is fine. Content Security Policy has no say in it.
+- **An iframe needs `allowfullscreen`** (or `allow="fullscreen"`), on every frame between the viewer and the top page. Without it `document.fullscreenEnabled` is false inside the frame.
+
+What **happens where it is not allowed**: when `document.fullscreenEnabled` is not true, when the element has no `requestFullscreen` (iPhone Safari; also Safari before 16.4, some iPads included, which has only the `webkit`-prefixed API, and that is not used), and when the browser refuses the request, the same button fills the **window** with CSS instead, as MapLibre's own full-screen control does. In an iframe that has no `allowfullscreen` that means the frame's own box, not the window: the viewer fills the iframe. The fallback puts the class `kart3d-fullscreen-fallback` on the viewer's element (`position: fixed`, `!important` over the height, aspect ratio or transform your page or the Vue component's `height` prop gave it, above everything in its stacking context), sets `overflow: hidden` on **both the `<html>` and the `<body>` element** so that a page that scrolls on either does not scroll behind it (a page that scrolls inside some other element of its own is not held), and listens for Escape on the document. Leaving puts the class, the elements' own inline `overflow` and the window's scroll position back as they were, and so does `destroy()` or unmounting the component. Escape is used up by the viewer that leaves, so with two viewers in the CSS full screen at once one Escape leaves one of them. Two things to know:
+  - An ancestor that makes itself the containing block of fixed boxes makes the viewer fill that ancestor and not the window. That is an ancestor with a `transform`, `translate`, `rotate`, `scale`, `perspective` or `filter`, a `backdrop-filter`, a `will-change` that names `transform`, `perspective` or `filter`, a `contain` of `layout`, `paint`, `strict` or `content`, a `container-type` of `size` or `inline-size` (what Tailwind's `@container` sets) or a `content-visibility` of `auto` or `hidden`. Put the viewer outside such an ancestor, or turn the button off.
+  - The box can only rise above what is in its own stacking context.
+
+In the browser's own full screen the element stays where it is in the DOM, so the theme and your `--kart3d-*` variables (on the element or an ancestor) apply to it unchanged; there is nothing to forward, and the browser's own size rules (`!important`) win over a `height` you gave the box. `fullscreen: false` (the Vue prop `:fullscreen="false"`) leaves the button out, for a page that has its own.
+
+## A marker and a cursor of your own
+
+Neither needs anything from the page's headers. The cursor ([api.md](api.md#a-cursor-you-move)) is a map layer and a tick on the profile; the tick on the scrub bar is placed with the element's style property (CSSOM), which a `style-src 'self'` policy allows, so the smallest policy above is enough. The marker ([api.md](api.md#a-marker-of-your-own)) is **your** element: its markup and CSS are yours, and a policy that forbids inline styles applies to the element's own styling, not to kart3d's placing of it (a `transform` and an `opacity` set through the style property). Runs 20 to 22 of `verify` (full screen, the marker, the cursor) are not served under `DEMO_STRICT`; only the first 17 are. Two things to know about where they stand: your marker element sits above the map's canvas, and the cursor is drawn in the canvas, so your marker hides the cursor where they meet.
+
 ## Translating every word
 
-`strings` takes a `Partial<Strings>`, and a key you leave out falls back to Norwegian, silently. To have the compiler name the key you forgot, build a **whole** `Strings` object, with no spread of `nb` or `en` in front of it (a sketch: it lists three of the 82 keys, so as written it does not compile, which is the point; `test/ui/strings.test.ts` checks that the compiler does say so):
+`strings` takes a `Partial<Strings>`, and a key you leave out falls back to Norwegian, silently. To have the compiler name the key you forgot, build a **whole** `Strings` object, with no spread of `nb` or `en` in front of it (a sketch: it lists three of the 87 keys, so as written it does not compile, which is the point; `test/ui/strings.test.ts` checks that the compiler does say so):
 
 ```ts
 import { computed } from 'vue';

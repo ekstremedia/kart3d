@@ -77,7 +77,7 @@ describe('Clock play and pause', () => {
 });
 
 describe('Clock speed', () => {
-  it.each([0.5, 1, 2, 4])('speed %s moves that many times faster', (speed) => {
+  it.each([0.5, 1, 2, 4, 8])('speed %s moves that many times faster', (speed) => {
     const clock = makeClock();
     clock.setSpeed(speed);
     clock.play(0);

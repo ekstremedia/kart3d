@@ -19,7 +19,7 @@ export function formatKmTick(metres: number, decimalSeparator: string): string {
   return formatKm(metres, decimalSeparator);
 }
 
-/** A flyover speed as a multiple: «0,5×», «1×», «4×». */
+/** A flyover speed as a multiple: «0,5×», «1×», «8×». */
 export function formatSpeed(speed: number, decimalSeparator: string): string {
   return `${String(speed).replace('.', decimalSeparator)}×`;
 }

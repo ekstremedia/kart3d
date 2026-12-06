@@ -1,5 +1,5 @@
 // What the demo reads from its address and from its own storage: the options of the address (?controls=0, ?hud=1,
-// ?theme=...) and the visitor's theme choice. Plain data in, plain data out, so it runs and is tested in Node (test/demo/).
+// ?theme=..., ?marker=arrow, ?cursor=1) and the visitor's theme choice. Plain data in, plain data out, so it runs and is tested in Node (test/demo/).
 // The library never reads or writes storage; the demo may, for its own choice only.
 
 /** The demo's theme choice. `auto` follows the visitor's system setting (the viewer's `theme: 'auto'`). */
@@ -18,6 +18,14 @@ export interface DemoQuery {
   hud: boolean;
   /** `?theme=light|dark|auto` forces a theme for this visit, for checks and screenshots; it is never stored. */
   theme: ThemeChoice | null;
+  /** `?marker=arrow` gives the viewer an arrow element of the page's own as its marker, in place of the round one (`marker` option). */
+  marker: boolean;
+  /** `?markerStart=1` (with `marker=arrow`) shows the arrow at the start of the route while nothing plays (`showAtStart`). */
+  markerStart: boolean;
+  /** `?markerTurn=0` (with `marker=arrow`) leaves the turning to the page: the arrow is not rotated by the viewer (`turn: false`). */
+  markerTurn: boolean;
+  /** `?cursor=1` adds a strip under the map with a slider that moves the viewer's cursor along the route (`setCursor`), as a host's own graph would. */
+  cursor: boolean;
 }
 
 export function isThemeChoice(value: unknown): value is ThemeChoice {
@@ -27,7 +35,15 @@ export function isThemeChoice(value: unknown): value is ThemeChoice {
 export function parseQuery(search: string): DemoQuery {
   const query = new URLSearchParams(search);
   const theme = query.get('theme');
-  return { controls: query.get('controls') !== '0', hud: query.get('hud') === '1', theme: isThemeChoice(theme) ? theme : null };
+  return {
+    controls: query.get('controls') !== '0',
+    hud: query.get('hud') === '1',
+    theme: isThemeChoice(theme) ? theme : null,
+    marker: query.get('marker') === 'arrow',
+    markerStart: query.get('markerStart') === '1',
+    markerTurn: query.get('markerTurn') !== '0',
+    cursor: query.get('cursor') === '1',
+  };
 }
 
 /** The theme to start with: the one the address forces, else the one the visitor chose last time, else `auto`. */

@@ -9,6 +9,7 @@
  * `oklch()` or `color-mix()`.
  */
 
+import { MAP_COLOR_DEFAULTS } from '../map/mapTheme.js';
 import type { Theme } from '../map/mapTheme.js';
 import type { ProfileLayout } from './profileLayout.js';
 
@@ -44,6 +45,8 @@ export interface ProfileColors {
   grid: string;
   /** The surface: the ring round the playhead's dot. */
   bg: string;
+  /** The tick of the host's cursor: the map's cursor colour in this theme, so the tick and the marker on the map read as one. */
+  cursor: string;
   font: string;
 }
 
@@ -62,6 +65,7 @@ export function readProfileColors(element: Element, theme: Theme): ProfileColors
     muted: themeColor(style, '--kart3d-muted', fallbacks.muted),
     grid: themeColor(style, '--kart3d-border', fallbacks.border),
     bg: themeColor(style, '--kart3d-bg', fallbacks.bg),
+    cursor: MAP_COLOR_DEFAULTS[theme].cursor,
     font: `11px ${themeColor(style, '--kart3d-font', 'system-ui, sans-serif')}`,
   };
 }
@@ -82,6 +86,8 @@ export interface ProfileScene {
   marker: ProfileMark;
   /** Where a fine pointer hovers, if it does. */
   hover: ProfileMark | null;
+  /** The host's cursor (`setCursor`), if it has one: a tick through the whole plot, with a ring where it crosses the curve. */
+  cursor?: ProfileMark | null;
 }
 
 export interface ProfileLabels {
@@ -112,6 +118,10 @@ const WALKED_ALPHA = 0.45;
 const AHEAD_LINE_ALPHA = 0.7;
 const MARKER_RADIUS = 4;
 const MARKER_RING = 2;
+/** The host's cursor tick: a line this wide (px) through the plot, and a ring on the curve (an open ring, not the playhead's solid dot). */
+const CURSOR_TICK_PX = 2;
+const CURSOR_RING_RADIUS = 4;
+const CURSOR_RING_PX = 2;
 
 type Path = Array<[number, number]>;
 
@@ -233,6 +243,27 @@ export function drawProfile(ctx: CanvasRenderingContext2D, scene: ProfileScene, 
       ctx.fill();
     }
     ctx.globalAlpha = 1;
+  }
+
+  // The host's cursor: a tick through the whole plot and, on the curve, an open ring (under the playhead, which stays the most important mark).
+  const cursor = scene.cursor;
+  if (cursor) {
+    ctx.strokeStyle = colors.cursor;
+    ctx.lineWidth = CURSOR_TICK_PX;
+    ctx.beginPath();
+    ctx.moveTo(cursor.x, top);
+    ctx.lineTo(cursor.x, bottom);
+    ctx.stroke();
+    if (cursor.y !== null) {
+      ctx.fillStyle = colors.bg;
+      ctx.beginPath();
+      ctx.arc(cursor.x, cursor.y, CURSOR_RING_RADIUS, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.lineWidth = CURSOR_RING_PX;
+      ctx.beginPath();
+      ctx.arc(cursor.x, cursor.y, CURSOR_RING_RADIUS, 0, Math.PI * 2);
+      ctx.stroke();
+    }
   }
 
   // The playhead: a dot on the curve with a ring of the surface colour round it, and a hairline down to the axis. In a gap there is no curve to sit on: the hairline spans the plot.

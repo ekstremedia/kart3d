@@ -175,6 +175,143 @@ describe('RouteLayers', () => {
     map.sources = saved;
   });
 
+  describe('the round position marker, which a host\'s own marker stands in for', () => {
+    const visibility = (map: FakeMap) => map.layoutProps.get(`${ROUTE_LAYER_IDS.position}.visibility`);
+    const layoutOf = (map: FakeMap) => (map.getLayer(ROUTE_LAYER_IDS.position) as unknown as { layout: { visibility: string } }).layout;
+    const points = (map: FakeMap) => (map.getSource(ROUTE_SOURCE_IDS.position) as unknown as { data: { features: Array<{ geometry: { coordinates: number[] } }> } }).data.features;
+
+    it('is shown unless asked otherwise, and the layer says so from the start', () => {
+      const map = new FakeMap();
+      const layers = new RouteLayers(map, () => COLORS);
+      layers.set(buildRouteFeatures(route(10)));
+      expect(layoutOf(map).visibility).toBe('visible');
+      layers.setPosition([10, 60]);
+      expect(points(map)).toHaveLength(1);
+    });
+
+    it('hidden: the layer is not drawn and no point is sent; shown again: it is back at the position the flyover last gave', () => {
+      const map = new FakeMap();
+      const layers = new RouteLayers(map, () => COLORS);
+      layers.set(buildRouteFeatures(route(10)));
+      layers.setPositionMarkerShown(false);
+      expect(visibility(map)).toBe('none');
+      const updates = map.calls.filter(([n, id]) => n === 'setData' && id === ROUTE_SOURCE_IDS.position).length;
+      layers.setPosition([10.5, 60.5]);
+      layers.setPosition([10.6, 60.6]);
+      expect(map.calls.filter(([n, id]) => n === 'setData' && id === ROUTE_SOURCE_IDS.position).length).toBe(updates);
+      layers.setPositionMarkerShown(true);
+      expect(visibility(map)).toBe('visible');
+      expect(points(map)[0]?.geometry.coordinates).toEqual([10.6, 60.6]);
+    });
+
+    it('hidden before the route is drawn: the layer is made hidden, and a new route starts with no point either way', () => {
+      const map = new FakeMap();
+      const layers = new RouteLayers(map, () => COLORS);
+      layers.setPositionMarkerShown(false);
+      expect(map.layers).toHaveLength(0); // nothing to change yet
+      layers.set(buildRouteFeatures(route(10)));
+      expect(layoutOf(map).visibility).toBe('none');
+      layers.setPosition([10.5, 60.5]);
+      layers.set(buildRouteFeatures(route(11)));
+      layers.setPositionMarkerShown(true);
+      expect(points(map)).toHaveLength(0);
+    });
+
+    it('without a style (the graphics context is lost) it does not throw, and syncPositionMarker() applies the choice later', () => {
+      const map = new FakeMap();
+      const layers = new RouteLayers(map, () => COLORS);
+      layers.set(buildRouteFeatures(route(10)));
+      let lost = true;
+      const real = map.setLayoutProperty.bind(map);
+      map.setLayoutProperty = (layer: string, name: string, value: unknown) => {
+        if (lost) throw new TypeError("Cannot read properties of undefined (reading 'setLayoutProperty')");
+        real(layer, name, value);
+      };
+      expect(() => layers.setPositionMarkerShown(false)).not.toThrow();
+      expect(visibility(map)).toBeUndefined();
+      lost = false;
+      layers.syncPositionMarker();
+      expect(visibility(map)).toBe('none');
+    });
+  });
+
+  describe('the host\'s cursor', () => {
+    const cursorData = (map: FakeMap) => (map.getSource(ROUTE_SOURCE_IDS.cursor) as unknown as { data: { features: Array<{ geometry: { coordinates: number[] } }> } }).data.features;
+    const paintOf = (map: FakeMap, id: string, name: string) => (map.getLayer(id) as unknown as { paint: Record<string, unknown> }).paint[name];
+
+    it('has a source and a layer of its own, empty to begin with, on top, and unlike the position marker', () => {
+      const map = new FakeMap();
+      new RouteLayers(map, () => COLORS).set(buildRouteFeatures(route(10)));
+      expect(cursorData(map)).toEqual([]);
+      const ids = map.layers.map((l) => l.id);
+      expect(ids.indexOf(ROUTE_LAYER_IDS.cursor)).toBe(ids.length - 1);
+      expect(paintOf(map, ROUTE_LAYER_IDS.cursor, 'circle-color')).toBe(MAP_COLOR_DEFAULTS.light.cursor);
+      expect(paintOf(map, ROUTE_LAYER_IDS.cursor, 'circle-color')).not.toBe(paintOf(map, ROUTE_LAYER_IDS.position, 'circle-color'));
+      expect(paintOf(map, ROUTE_LAYER_IDS.cursor, 'circle-radius') as number).toBeLessThan(paintOf(map, ROUTE_LAYER_IDS.position, 'circle-radius') as number);
+    });
+
+    it('setCursor draws the point, and null clears it', () => {
+      const map = new FakeMap();
+      const layers = new RouteLayers(map, () => COLORS);
+      layers.set(buildRouteFeatures(route(10)));
+      layers.setCursor([10.5, 60.5]);
+      expect(cursorData(map)[0]?.geometry.coordinates).toEqual([10.5, 60.5]);
+      layers.setCursor(null);
+      expect(cursorData(map)).toEqual([]);
+    });
+
+    it('a cursor set before the route is drawn touches nothing, and is drawn with the route', () => {
+      const map = new FakeMap();
+      const layers = new RouteLayers(map, () => COLORS);
+      layers.setCursor([10.5, 60.5]);
+      expect(map.calls).toEqual([]);
+      layers.set(buildRouteFeatures(route(10)));
+      expect(cursorData(map)[0]?.geometry.coordinates).toEqual([10.5, 60.5]);
+    });
+
+    it('a new route (set) leaves the cursor as the viewer last said: clearing it is the viewer\'s call', () => {
+      const map = new FakeMap();
+      const layers = new RouteLayers(map, () => COLORS);
+      layers.set(buildRouteFeatures(route(10)));
+      layers.setCursor([10.5, 60.5]);
+      layers.set(buildRouteFeatures(route(11)));
+      expect(cursorData(map)).toHaveLength(1);
+      layers.setCursor(null);
+      layers.set(buildRouteFeatures(route(12)));
+      expect(cursorData(map)).toEqual([]);
+    });
+
+    it('refreshColors repaints it in the theme\'s cursor colours, and each theme\'s cursor is its own colour, apart from the position marker and the route', () => {
+      const map = new FakeMap();
+      map.finishLoad();
+      let colors: MapColors = { ...MAP_COLOR_DEFAULTS.light };
+      const layers = new RouteLayers(map, () => colors);
+      layers.set(buildRouteFeatures(route(10)));
+      colors = { ...MAP_COLOR_DEFAULTS.dark };
+      layers.refreshColors();
+      expect(map.paintProps.get(`${ROUTE_LAYER_IDS.cursor}.circle-color`)).toBe(MAP_COLOR_DEFAULTS.dark.cursor);
+      expect(map.paintProps.get(`${ROUTE_LAYER_IDS.cursor}.circle-stroke-color`)).toBe(MAP_COLOR_DEFAULTS.dark.cursorStroke);
+      expect(MAP_COLOR_DEFAULTS.dark.cursor).not.toBe(MAP_COLOR_DEFAULTS.light.cursor);
+      for (const theme of ['light', 'dark'] as const) {
+        expect(MAP_COLOR_DEFAULTS[theme].cursor).not.toBe(MAP_COLOR_DEFAULTS[theme].position);
+        expect(MAP_COLOR_DEFAULTS[theme].cursor).not.toBe(MAP_COLOR_DEFAULTS[theme].route);
+      }
+    });
+
+    it('does not throw while the map has no style, and destroy removes its layer and source with the rest', () => {
+      const map = new FakeMap();
+      const layers = new RouteLayers(map, () => COLORS);
+      layers.set(buildRouteFeatures(route(10)));
+      const saved = new Map(map.sources);
+      map.sources.clear();
+      expect(() => layers.setCursor([10, 60])).not.toThrow();
+      map.sources = saved;
+      layers.destroy();
+      expect(map.layers).toEqual([]);
+      expect(map.sources.size).toBe(0);
+    });
+  });
+
   it('destroy removes every layer and source it added, and nothing else', () => {
     const map = new FakeMap();
     map.addSource('basemap', { type: 'raster' });

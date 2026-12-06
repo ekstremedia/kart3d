@@ -250,6 +250,7 @@ export class FakeMap implements MapLike {
     if (options.bearing !== undefined) this.setBearing(options.bearing);
     if (options.center !== undefined) this.center = options.center;
     if (options.zoom !== undefined) this.zoom = options.zoom;
+    if (options.elevation !== undefined) this.centerElevation = options.elevation;
     this.fireProgrammaticMove();
   }
   jumpTo(options: CameraOptionsLike): void {
@@ -258,6 +259,7 @@ export class FakeMap implements MapLike {
     if (options.bearing !== undefined) this.setBearing(options.bearing);
     if (options.center !== undefined) this.center = options.center;
     if (options.zoom !== undefined) this.zoom = options.zoom;
+    if (options.elevation !== undefined) this.centerElevation = options.elevation;
     this.fireProgrammaticMove();
   }
 
@@ -343,6 +345,21 @@ export class FakeMap implements MapLike {
   getZoom(): number {
     return this.zoom;
   }
+  /** What `jumpTo` or `easeTo` last gave as `elevation` (MapLibre keeps the centre's own height otherwise; 0 stands in for it here). */
+  centerElevation = 0;
+  getCenterElevation(): number {
+    return this.centerElevation;
+  }
+  /** Like MapLibre's: a LngLat ({lng, lat}) whatever form the centre was given in ([lon, lat] or an object); [0, 0] before any. */
+  getCenter(): { lng: number; lat: number } {
+    const c = this.center;
+    if (Array.isArray(c)) return { lng: Number(c[0]), lat: Number(c[1]) };
+    if (c && typeof c === 'object') {
+      const o = c as { lng?: number; lon?: number; lat?: number };
+      return { lng: Number(o.lng ?? o.lon), lat: Number(o.lat) };
+    }
+    return { lng: 0, lat: 0 };
+  }
   /**
    * Where the tile under a point has loaded. MapLibre 6.21 answers 0 (or a coarse parent height) for a point whose tile
    * has not, and null only when terrain is off: `unloadedReading` is what this fake answers there. Default: everywhere loaded.
@@ -362,6 +379,7 @@ export class FakeMap implements MapLike {
     const horizontal = Math.hypot(dx, dy);
     return {
       center: to,
+      elevation: toAlt,
       zoom: 14,
       bearing: ((Math.atan2(dx, dy) * 180) / Math.PI + 360) % 360,
       pitch: (Math.atan2(horizontal, fromAlt - toAlt) * 180) / Math.PI,
@@ -371,6 +389,12 @@ export class FakeMap implements MapLike {
     this.record('fitBounds', bounds, options);
     if (options.pitch !== undefined) this.pitch = options.pitch;
     if (options.bearing !== undefined) this.setBearing(options.bearing);
+  }
+  /** Like MapLibre's `redraw()`: draws now (recorded, and fires `render`); does nothing without a style. */
+  redraw(): this {
+    this.record('redraw');
+    if (!this.contextLost) this.fire('render');
+    return this;
   }
   getContainer(): { clientWidth: number; clientHeight: number } {
     return this.containerSize;

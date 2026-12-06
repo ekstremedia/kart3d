@@ -24,6 +24,7 @@
 import { createEmitter } from './emitter.js';
 import type { Emitter } from './emitter.js';
 import type { MapLike } from './mapLike.js';
+import type { MarkerFactory } from './hostMarker.js';
 import { DEFAULT_BASEMAP, DEFAULT_SOURCES } from './sources.js';
 import type { BasemapId, SourcesConfig } from './sources.js';
 import {
@@ -36,7 +37,7 @@ import {
 } from './style.js';
 import type { ViewMode } from './style.js';
 import { TileHealth } from './tileHealth.js';
-import { BACKGROUND_LAYER, MAP_COLOR_DEFAULTS, MAP_THEMES, normaliseThemeSetting } from './mapTheme.js';
+import { BACKGROUND_LAYER, MAP_COLOR_DEFAULTS, MAP_THEMES, normaliseThemeSetting, rasterPaintFor } from './mapTheme.js';
 import type { MapColors, Theme, ThemeSetting } from './mapTheme.js';
 import { paddingAround } from './fitPadding.js';
 import type { Insets } from './fitPadding.js';
@@ -89,7 +90,7 @@ export interface ViewerState {
 
 /**
  * The state of a route viewer: the base state and, on a viewer with a map, the flyover's discrete
- * state. It changes only when something discrete does (playing, paused by the user, ended, speed,
+ * state. It changes only when something discrete does (playing, following, ended, speed,
  * a new route, a failure). The playhead is not in it: use `getFlyover()` or the `progress` event.
  */
 export interface RouteViewerState extends ViewerState {
@@ -108,8 +109,13 @@ export interface MapViewerOptions {
    * night sky and a dimmed map. Anything else counts as 'auto'. Change it later with `setTheme`.
    */
   theme?: 'auto' | 'light' | 'dark';
-  /** The built-in interface: a rail (map layers, 2D/3D, show whole route, compass, zoom) and a dock (flyover buttons, elevation profile). Default true. Credits and status messages are always shown. */
+  /** The built-in interface: a rail (map layers, 2D/3D, show whole route, compass, zoom, full screen) and a dock (flyover buttons, elevation profile). Default true. Credits and status messages are always shown. */
   controls?: boolean;
+  /**
+   * A full-screen button in the rail (and the `E` key): the viewer's own element, with its whole interface, fills the screen. Default true;
+   * `false` leaves it out. Only a viewer with the built-in `controls` has one. Where the browser has no element full screen it fills the window with CSS instead.
+   */
+  fullscreen?: boolean;
   /** Other tile sources than the Norwegian defaults. */
   sources?: SourcesConfig;
   /** [lon, lat] of the first view, before any route fits. Default: Oslo, `[10.75, 59.91]`. */
@@ -150,6 +156,11 @@ export interface ViewerDeps {
    * and on every theme change. Default: the theme's own colours (`MAP_COLOR_DEFAULTS`).
    */
   readMapColors?(element: HTMLElement, theme: Theme): MapColors;
+  /**
+   * For a host's own marker (`RouteViewerOptions.marker`): makes a MapLibre `Marker` for the map (see `map/hostMarker.ts`). Without it
+   * a host marker cannot be drawn and the round marker stays. The real deps in `maplibre.ts` have it.
+   */
+  createMarker?: MarkerFactory;
   /** For the elevation profile: fetches one terrain tile and returns its pixels unchanged (see `terrain/browserTiles.ts`), or null. Without it the profile can only use the route's own heights. */
   fetchTerrainTile?(tile: TileId, url: string, signal?: AbortSignal): Promise<TileImage | null>;
   /** Draws credits, status messages and (when `controls`) the rail and the dock. Returns a function that removes them. */
@@ -158,7 +169,7 @@ export interface ViewerDeps {
 
 /**
  * What the interface's zoom and compass buttons use. Each move asks the map as the user's own (`by` is the event that asked,
- * which becomes the move's `originalEvent`), so a flyover under way pauses as the user's pause, as it does for a drag.
+ * which becomes the move's `originalEvent`), so a flyover under way lets go of the camera (it goes on playing, «Følg» shows), as it does for a drag.
  * Everything does nothing without a map and after `destroy()`. While the graphics context is lost the calls still reach the
  * map, which starts the move and finishes it when the context is back (see `MapLike`).
  */
@@ -176,6 +187,8 @@ export interface CameraControls {
 /** What `mountUi` is given besides the viewer. */
 export interface MountOptions {
   controls: boolean;
+  /** Whether the rail has a full-screen button (`MapViewerOptions.fullscreen`). Undefined: it has. Only read with `controls`. */
+  fullscreen?: boolean;
   /** Whether the elevation profile starts shown (`RouteViewerOptions.profile`). Undefined: shown, unless the container is short. Only a route viewer has a profile. */
   profile?: boolean;
   camera: CameraControls;
@@ -317,6 +330,7 @@ export class MapViewer {
     }
     this.unmountUi = deps.mountUi(this, element, this.strings, {
       controls: options.controls ?? true,
+      fullscreen: options.fullscreen ?? true,
       profile: options.profile,
       camera: this.cameraControls(),
       coverage: (read) => {
@@ -497,8 +511,8 @@ export class MapViewer {
     if (!map || !this.styleLive) return;
     const theme = MAP_THEMES[this.state.theme];
     map.setPaintProperty(BACKGROUND_LAYER, 'background-color', theme.background);
-    for (const id of Object.keys(this.sources.basemaps)) {
-      for (const [name, value] of Object.entries(theme.raster)) map.setPaintProperty(basemapIds(id).layer, name, value);
+    for (const [id, basemap] of Object.entries(this.sources.basemaps)) {
+      for (const [name, value] of Object.entries(rasterPaintFor(this.state.theme, basemap.keepInDark))) map.setPaintProperty(basemapIds(id).layer, name, value);
     }
     map.setSky({ ...theme.sky }); // MapLibre keeps and returns what it is given: a copy, so MAP_THEMES cannot be changed through the map
     this.onThemeApplied();

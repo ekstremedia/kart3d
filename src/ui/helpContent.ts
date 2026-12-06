@@ -63,6 +63,8 @@ function shortcutText(id: ShortcutId, s: Strings): string {
       return `${s.play} / ${s.pause}`;
     case 'stop':
       return s.stop;
+    case 'follow':
+      return s.follow;
     case 'fit':
       return s.fitRoute;
     case 'mode':
@@ -71,6 +73,8 @@ function shortcutText(id: ShortcutId, s: Strings): string {
       return `${s.profileShow} / ${s.profileHide}`;
     case 'layers':
       return s.basemapLabel;
+    case 'fullscreen':
+      return `${s.fullscreenEnter} / ${s.fullscreenLeave}`;
     case 'slower':
       return s.helpKeySlower;
     case 'faster':
@@ -109,7 +113,7 @@ export function describeHelp({ strings: s, features, route, basemaps, touchFirst
             { term: `${s.play} / ${s.pause}`, text: s.helpFlyPlay },
             { term: s.stop, text: s.helpFlyStop },
             { term: s.speedLabel, text: `${s.helpFlySpeed} ${speeds}` },
-            { term: s.resume, text: s.helpFlyResume },
+            { term: s.follow, text: s.helpFlyFollow },
           ],
         },
       ],
@@ -136,7 +140,8 @@ export function describeHelp({ strings: s, features, route, basemaps, touchFirst
     { term: `${s.mode2d} / ${s.mode3d}`, text: s.helpViewMode },
   ];
   if (features.fit) view.push({ term: s.fitRoute, text: s.helpViewFit });
-  view.push({ term: s.compassLabel, text: s.helpViewNorth });
+  view.push({ term: s.compassLabel, text: features.flyover ? `${s.helpViewNorth} ${s.helpViewNorthFlyover}` : s.helpViewNorth });
+  if (features.fullscreen) view.push({ term: `${s.fullscreenEnter} / ${s.fullscreenLeave}`, text: s.helpViewFullscreen });
   sections.push({ id: 'view', heading: s.helpViewHeading, groups: [{ rows: view }] });
 
   if (route) {

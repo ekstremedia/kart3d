@@ -5,6 +5,7 @@ import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import 'kart3d/style.css';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
+import { createArrow } from './arrow';
 import { watchDrops } from './dropFiles';
 import { createErrorReporter } from './errors';
 import { EXAMPLE_ROUTE_URL } from './example';
@@ -18,9 +19,13 @@ maplibregl.setWorkerUrl(workerUrl);
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 
+/** How many of the viewer's first `frame` events the page keeps for the browser checks (`kart3dDemo.firstFrames`). */
+const FIRST_FRAMES_KEPT = 5;
+
 // The options of the address: ?controls=0 hides the built-in controls (credits and messages stay), for checking the headless
 // mode; ?hud=1 shows rolling frame times (for reading the numbers off a phone, docs/performance.md); ?theme=light|dark|auto
-// forces a theme for this visit (for checks and screenshots; it is not remembered).
+// forces a theme for this visit (for checks and screenshots; it is not remembered); ?marker=arrow puts the page's own arrow on the
+// route (?markerStart=1 shows it at the start, ?markerTurn=0 does not let the viewer turn it).
 const query = parseQuery(location.search);
 const storage = browserStorage();
 // The page's chrome gets its theme at once; the viewer gets the same one when it is made, and each later choice.
@@ -29,11 +34,32 @@ if (query.hud) startHud(document.querySelector('.demo-bar') as Element);
 
 async function main(): Promise<void> {
   const { createRouteViewer, parseGpxInWorker, MAX_GPX_SIZE, GpxError, RouteError } = await import('kart3d/route');
-  const viewer = createRouteViewer($('map'), { basemap: 'topo', mode: '3d', controls: query.controls, theme: themeSwitch.choice });
+  // ?marker=arrow: the page's own arrow in place of the round marker (see arrow.ts, and docs/api.md, "A marker of your own").
+  const marker = query.marker ? { element: createArrow(), turn: query.markerTurn, showAtStart: query.markerStart } : null;
+  // The frames the viewer sends before the page could listen with `on('frame')` (the route's first one is drawn while it is made): kept
+  // for the browser checks, the first few only.
+  const firstFrames: unknown[] = [];
+  const onFrame = query.marker ? (frame: unknown): void => void (firstFrames.length < FIRST_FRAMES_KEPT && firstFrames.push(frame)) : undefined;
+  const viewer = createRouteViewer($('map'), { basemap: 'topo', mode: '3d', controls: query.controls, theme: themeSwitch.choice, marker, onFrame });
   themeSwitch.onChange((choice) => viewer.setTheme(choice));
+  // ?cursor=1: a slider outside the viewer moves the viewer's cursor along the route, as a host's own graph would (docs/api.md, "A cursor you move").
+  if (query.cursor) {
+    const slider = $<HTMLInputElement>('demo-cursor');
+    const readout = $('demo-cursor-out');
+    $('demo-cursor-bar').hidden = false;
+    slider.addEventListener('input', () => {
+      const length = viewer.getFlyover()?.length_m ?? 0;
+      viewer.setCursor(length > 0 ? { distance: (Number(slider.value) / Number(slider.max)) * length } : null);
+    });
+    $('demo-cursor-clear').addEventListener('click', () => viewer.setCursor(null));
+    viewer.on('cursor', (cursor) => {
+      readout.textContent = cursor ? `${Math.round(cursor.distance)} m` : 'av';
+    });
+  }
   // For the browser checks in demo/scripts/verify.mjs.
   // (`createRouteViewer` too, so the checks can open and close viewers on their own elements.)
-  (window as unknown as { kart3dDemo: unknown }).kart3dDemo = { viewer, createRouteViewer };
+  // (`createArrow` and `firstFrames` too, for the marker checks.)
+  (window as unknown as { kart3dDemo: unknown }).kart3dDemo = { viewer, createRouteViewer, createArrow, firstFrames };
 
   // An error is shown where the visitor is looking: in the dialog while it is open, in the page's box otherwise.
   const dialogElement = $<HTMLDialogElement>('demo-dialog');

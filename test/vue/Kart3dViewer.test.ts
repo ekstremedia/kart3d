@@ -19,6 +19,8 @@ function fakeViewer(initialState: Record<string, unknown> = { mode: '3d', ready:
     setBasemap: vi.fn(),
     setMode: vi.fn(),
     setTheme: vi.fn(),
+    setMarker: vi.fn(),
+    setCursor: vi.fn(),
     destroy: vi.fn(),
     play: vi.fn(),
     getState: () => state,
@@ -82,17 +84,17 @@ describe('Kart3dViewer', () => {
     const s = setup();
     const strings = { play: 'Play' };
     const sources = { basemaps: {}, terrain: {} } as never;
-    mountIt(s, { route: routeA, strings, basemap: 'toporaster', mode: '2d', theme: 'dark', profile: false, controls: false, autoplay: true, sources, drawBudget: 500 });
+    mountIt(s, { route: routeA, strings, basemap: 'toporaster', mode: '2d', theme: 'dark', profile: false, controls: false, fullscreen: false, autoplay: true, sources, drawBudget: 500 });
     s.release();
     await flushPromises();
-    expect(s.createRouteViewer.mock.calls[0]?.[1]).toEqual({ route: routeA, strings, basemap: 'toporaster', mode: '2d', theme: 'dark', profile: false, controls: false, autoplay: true, sources, drawBudget: 500 });
+    expect(s.createRouteViewer.mock.calls[0]?.[1]).toEqual({ route: routeA, strings, basemap: 'toporaster', mode: '2d', theme: 'dark', profile: false, controls: false, fullscreen: false, autoplay: true, sources, drawBudget: 500 });
 
     const bare = setup();
     mountIt(bare);
     bare.release();
     await flushPromises();
-    // controls is on unless said otherwise; the others are left to the viewer's own defaults.
-    expect(bare.createRouteViewer.mock.calls[0]?.[1]).toEqual({ controls: true, autoplay: false });
+    // controls and fullscreen are on unless said otherwise; the others are left to the viewer's own defaults.
+    expect(bare.createRouteViewer.mock.calls[0]?.[1]).toEqual({ controls: true, fullscreen: true, autoplay: false });
   });
 
   it('emits ready with the viewer, and exposes it', async () => {
@@ -246,6 +248,179 @@ describe('Kart3dViewer', () => {
     expect(wrapper.emitted('progress')).toEqual([[{ metres: 5 }]]);
     expect(wrapper.emitted('cut')).toEqual([[{ from: 1 }]]);
     expect(wrapper.emitted('profile')).toEqual([[{ status: 'ready' }]]);
+  });
+
+  it('hands the viewer the host\'s marker as an option, and follows the marker prop through setMarker', async () => {
+    const a = { element: document.createElement('div'), showAtStart: true };
+    const b = { element: document.createElement('div'), turn: false };
+    const s = setup();
+    const wrapper = mountIt(s, { marker: a });
+    s.release();
+    await flushPromises();
+    expect(s.createRouteViewer.mock.calls[0]?.[1]).toEqual({ controls: true, fullscreen: true, autoplay: false, marker: a });
+    expect(s.fake.viewer.setMarker).not.toHaveBeenCalled();
+    await wrapper.setProps({ marker: b });
+    expect(s.fake.viewer.setMarker).toHaveBeenLastCalledWith(b);
+    await wrapper.setProps({ marker: null });
+    expect(s.fake.viewer.setMarker).toHaveBeenLastCalledWith(null);
+    expect(s.createRouteViewer).toHaveBeenCalledTimes(1);
+  });
+
+  it('gives the viewer the plain marker object, not the reactive proxy of a ref', async () => {
+    const element = document.createElement('div');
+    const marker = ref({ element });
+    const s = setup();
+    const Host = defineComponent({ setup: () => () => h(s.Component, { marker: marker.value }) });
+    mounted.push(mount(Host));
+    s.release();
+    await flushPromises();
+    const given = (s.createRouteViewer.mock.calls[0]?.[1] as { marker: { element: HTMLElement } }).marker;
+    expect(isReactive(given)).toBe(false);
+    expect(given.element).toBe(element);
+  });
+
+  it('a change to turn, showAtStart or element on the same reactive marker sets it again, with the plain object', async () => {
+    const element = document.createElement('div');
+    const marker = ref<{ element: HTMLElement; turn?: boolean; showAtStart?: boolean }>({ element });
+    const s = setup();
+    const Host = defineComponent({ setup: () => () => h(s.Component, { marker: marker.value }) });
+    mounted.push(mount(Host));
+    s.release();
+    await flushPromises();
+    expect(s.fake.viewer.setMarker).not.toHaveBeenCalled();
+    marker.value.turn = false;
+    await nextTick();
+    expect(s.fake.viewer.setMarker).toHaveBeenCalledTimes(1);
+    const given = s.fake.viewer.setMarker.mock.calls[0]?.[0] as { turn?: boolean };
+    expect(isReactive(given)).toBe(false);
+    expect(given.turn).toBe(false);
+    marker.value.showAtStart = true;
+    await nextTick();
+    expect(s.fake.viewer.setMarker).toHaveBeenCalledTimes(2);
+    marker.value.element = document.createElement('div');
+    await nextTick();
+    expect(s.fake.viewer.setMarker).toHaveBeenCalledTimes(3);
+    // A change to something else on it is nothing to set again.
+    (marker.value as { other?: number }).other = 1;
+    await nextTick();
+    expect(s.fake.viewer.setMarker).toHaveBeenCalledTimes(3);
+  });
+
+  it('a marker given before the engine has loaded is not lost', async () => {
+    const a = { element: document.createElement('div') };
+    const s = setup();
+    const wrapper = mountIt(s);
+    await wrapper.setProps({ marker: a });
+    s.release();
+    await flushPromises();
+    expect((s.createRouteViewer.mock.calls[0]?.[1] as { marker?: unknown }).marker).toBe(a);
+  });
+
+  it('reports a marker the viewer refuses as an error event, and carries on', async () => {
+    const s = setup();
+    s.fake.viewer.setMarker.mockImplementation(() => {
+      throw new TypeError('bad marker');
+    });
+    const wrapper = mountIt(s);
+    s.release();
+    await flushPromises();
+    await wrapper.setProps({ marker: { element: document.createElement('div') } });
+    expect(wrapper.emitted('error')?.[0]?.[0]).toBeInstanceOf(TypeError);
+  });
+
+  it('follows the cursor prop through setCursor: a distance, a coordinate and null, as plain values', async () => {
+    const s = setup();
+    const wrapper = mountIt(s);
+    s.release();
+    await flushPromises();
+    expect(s.fake.viewer.setCursor).not.toHaveBeenCalled();
+    await wrapper.setProps({ cursor: { distance: 1200 } });
+    expect(s.fake.viewer.setCursor).toHaveBeenLastCalledWith({ distance: 1200 });
+    await wrapper.setProps({ cursor: [10.1, 60.2] });
+    expect(s.fake.viewer.setCursor).toHaveBeenLastCalledWith([10.1, 60.2]);
+    await wrapper.setProps({ cursor: null });
+    expect(s.fake.viewer.setCursor).toHaveBeenLastCalledWith(null);
+    expect(s.fake.viewer.setCursor).toHaveBeenCalledTimes(3);
+    expect(s.createRouteViewer).toHaveBeenCalledTimes(1);
+  });
+
+  it('a new object with the same place is no change; a distance of 0 is one', async () => {
+    const s = setup();
+    const wrapper = mountIt(s, { cursor: { distance: 500 } });
+    s.release();
+    await flushPromises();
+    expect(s.fake.viewer.setCursor).toHaveBeenCalledTimes(1);
+    await wrapper.setProps({ cursor: { distance: 500 } });
+    expect(s.fake.viewer.setCursor).toHaveBeenCalledTimes(1);
+    await wrapper.setProps({ cursor: { distance: 0 } });
+    expect(s.fake.viewer.setCursor).toHaveBeenCalledTimes(2);
+    expect(s.fake.viewer.setCursor).toHaveBeenLastCalledWith({ distance: 0 });
+  });
+
+  it('a cursor given from the start is set once the viewer exists, and one given while the engine loads is not lost', async () => {
+    const early = setup();
+    mountIt(early, { cursor: [10, 60] });
+    early.release();
+    await flushPromises();
+    expect(early.fake.viewer.setCursor).toHaveBeenCalledWith([10, 60]);
+    expect(early.createRouteViewer.mock.calls[0]?.[1]).not.toHaveProperty('cursor'); // not an option: it is a place on a route, which the viewer has by then
+
+    const late = setup();
+    const wrapper = mountIt(late);
+    await wrapper.setProps({ cursor: { distance: 42 } });
+    expect(late.fake.viewer.setCursor).not.toHaveBeenCalled();
+    late.release();
+    await flushPromises();
+    expect(late.fake.viewer.setCursor).toHaveBeenCalledWith({ distance: 42 });
+  });
+
+  it('gives the viewer plain values, not the reactive proxy of a ref', async () => {
+    const place = ref<{ distance: number }>({ distance: 10 });
+    const coord = ref<[number, number]>([10, 60]);
+    const which = ref<'distance' | 'coord'>('distance');
+    const s = setup();
+    const Host = defineComponent({ setup: () => () => h(s.Component, { cursor: which.value === 'distance' ? place.value : coord.value }) });
+    mounted.push(mount(Host));
+    s.release();
+    await flushPromises();
+    which.value = 'coord';
+    await nextTick();
+    for (const [given] of s.fake.viewer.setCursor.mock.calls) expect(isReactive(given)).toBe(false);
+    expect(s.fake.viewer.setCursor).toHaveBeenLastCalledWith([10, 60]);
+    coord.value[1] = 61; // a change inside the array is seen
+    await nextTick();
+    expect(s.fake.viewer.setCursor).toHaveBeenLastCalledWith([10, 61]);
+  });
+
+  it('reports a cursor the viewer refuses as an error event, and carries on', async () => {
+    const s = setup();
+    s.fake.viewer.setCursor.mockImplementation(() => {
+      throw new TypeError('bad cursor');
+    });
+    const wrapper = mountIt(s);
+    s.release();
+    await flushPromises();
+    await wrapper.setProps({ cursor: { distance: 5 } });
+    expect(wrapper.emitted('error')?.[0]?.[0]).toBeInstanceOf(TypeError);
+  });
+
+  it('sends frames as the frame event only when the host listens, as an option so the first frame is not missed', async () => {
+    const quiet = setup();
+    mountIt(quiet);
+    quiet.release();
+    await flushPromises();
+    expect(quiet.createRouteViewer.mock.calls[0]?.[1]).not.toHaveProperty('onFrame');
+
+    const listening = setup();
+    const onFrame = vi.fn();
+    const wrapper = mountIt(listening, {}, { onFrame });
+    listening.release();
+    await flushPromises();
+    const option = (listening.createRouteViewer.mock.calls[0]?.[1] as { onFrame: (f: unknown) => void }).onFrame;
+    option({ progress_m: 5 });
+    option(null);
+    expect(wrapper.emitted('frame')).toEqual([[{ progress_m: 5 }], [null]]);
+    expect(onFrame).toHaveBeenCalledTimes(2);
   });
 
   it('does not ask for the profile (which fetches terrain tiles) when nobody listens and there are no controls', async () => {

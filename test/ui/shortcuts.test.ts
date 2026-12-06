@@ -5,7 +5,7 @@ import { SHORTCUT_KEYS, availableShortcuts, mountShortcuts } from '../../src/ui/
 import type { ShortcutId, ShortcutTargets } from '../../src/ui/shortcuts.js';
 
 type ButtonId = Exclude<keyof ShortcutTargets, 'speed'>;
-const BUTTONS: ButtonId[] = ['play', 'stop', 'fit', 'mode', 'profile', 'layers', 'help'];
+const BUTTONS: ButtonId[] = ['play', 'stop', 'fit', 'mode', 'profile', 'layers', 'fullscreen', 'help'];
 
 /** A viewer's element: the map's canvas (outside the overlay) and the overlay with a button for each shortcut, a text field and a list. */
 function setup() {
@@ -59,6 +59,7 @@ const KEY_TO_BUTTON: Array<[string, ButtonId]> = [
   ['3', 'mode'],
   ['h', 'profile'],
   ['l', 'layers'],
+  ['e', 'fullscreen'],
   ['?', 'help'],
 ];
 
@@ -278,7 +279,8 @@ describe('the shortcuts', () => {
   });
 
   it('lists the shortcuts a viewer has by what it has', () => {
-    expect(availableShortcuts({ flyover: true, profile: true, fit: true })).toEqual<ShortcutId[]>(['play', 'stop', 'fit', 'mode', 'profile', 'layers', 'slower', 'faster', 'help']);
-    expect(availableShortcuts({ flyover: false, profile: false, fit: false })).toEqual<ShortcutId[]>(['mode', 'layers', 'help']);
+    expect(availableShortcuts({ flyover: true, profile: true, fit: true, fullscreen: true })).toEqual<ShortcutId[]>(['play', 'stop', 'follow', 'fit', 'mode', 'profile', 'layers', 'fullscreen', 'slower', 'faster', 'help']);
+    expect(availableShortcuts({ flyover: true, profile: true, fit: true, fullscreen: false })).not.toContain('fullscreen');
+    expect(availableShortcuts({ flyover: false, profile: false, fit: false, fullscreen: false })).toEqual<ShortcutId[]>(['mode', 'layers', 'help']);
   });
 });

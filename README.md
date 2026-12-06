@@ -3,7 +3,7 @@
 A toolkit for 3D maps on the web, on top of [MapLibre GL JS](https://maplibre.org/). It shows a route on real terrain with Kartverket's Norwegian maps draped over it, and flies a camera along the route. MapLibre does all the drawing; kart3d decides what to show, keeps an honest state, and adds a small interface that you can restyle or replace.
 
 - **Routes on real terrain.** Kartverket's topographic maps (Kart, Turkart, Gråtone) over Mapterhorn's elevation model, with a 2D/3D switch, credits and a state that never lies about what is on screen.
-- **A flyover.** One camera path along the route: speeds, pause and resume, gaps in the route as cuts, an elevation profile that doubles as the timeline.
+- **A flyover.** One camera path along the route: speeds, pause and play, look around while it flies and a «Følg» button to bring the camera back, gaps in the route as cuts, an elevation profile that doubles as the timeline.
 - **A GPX parser** that runs in a worker for big files.
 - **A Vue 3 component**, and **a command**, `kart3d prepare`, that gives a route honest heights from the terrain on a server.
 - **A demo app** (`demo/`) that opens on the map, and a GPX file can be opened or dropped on; see Development below.
@@ -137,14 +137,21 @@ The summary goes to stderr; **only the route goes to stdout** (or to `--out file
 
 ## Flyover, controls, and your own interface
 
-`play()`, `pause()`, `resume()`, `stop()`, `seek(metres)` and `setSpeed(0.5 | 1 | 2 | 4)` drive the flyover. It is one camera path, so the walked line, the marker and the elevation profile follow the same clock. `viewer.on('progress', ...)` gives `progress_m`, `fraction`, position and heading, `'cut'` fires when a gap in the route is crossed, `'profile'` when the elevation profile is ready (`getProfile()` for the data).
+`play()`, `pause()`, `stop()`, `seek(metres)`, `follow()` and `setSpeed(0.5 | 1 | 2 | 4 | 8)` drive the flyover. It is one camera path, so the walked line, the marker and the elevation profile follow the same clock. A move the visitor makes on the map during the flyover (a drag, the wheel, a pinch, the zoom buttons, «Vis hele ruta», the compass in 3D) does not stop it: the camera is let go (`following` is `false` in the state), the flyover plays on, and `follow()` (the «Følg» button, key `C`) brings the camera back to it. In 2D the map turns with the route; `setNorthUp(true)` (the compass, while a 2D flyover plays) keeps north up while the camera still follows the marker, and `setNorthUp(false)` turns the map with the route again. `viewer.on('progress', ...)` gives `progress_m`, `fraction`, position and heading, `'cut'` fires when a gap in the route is crossed, `'profile'` when the elevation profile is ready (`getProfile()` for the data).
+
+**For a page that has its own interface around the viewer** (each is in [docs/api.md](docs/api.md)):
+
+- `setMarker({ element })` puts an element of yours (an arrow, a picture) at the playhead in place of the round marker, lying on the ground and turning with the route; `setMarker(null)` gives the round one back.
+- `setCursor({ distance })` or `setCursor([lon, lat])` shows a second, differently coloured marker on the route and a tick on the elevation profile for a place your own graph points at, and never moves the camera or the playhead; `setCursor(null)` removes it. A `[lon, lat]` snaps to the nearest place on the route (a route that passes near itself: send a distance), and one further than 200 m away clears the cursor.
+- `setTheme('auto' | 'light' | 'dark')` and your `--kart3d-*` variables set the look. In dark every basemap is dimmed; a basemap you add that is already dark says `keepInDark: true` in its source and is left alone.
+- Full screen is the rail's button or the `E` key (`fullscreen: false` leaves it out); [docs/hosting.md](docs/hosting.md) says what the page around the viewer must allow.
 
 **The built-in controls** are made for a phone first and follow the size of the viewer's own box, not the window:
 
-- **A rail** at the top, on the right: map layers (a list), one 2D/3D toggle, «Vis hele ruta» (route viewers only), a compass, with a mouse (a fine pointer or hover) zoom in and out, and «?» last. The compass needle shows the bearing all the time, also during a flyover; a press turns north up and keeps the tilt. In a short box (under about 420 px high, or 540 where the mouse's zoom buttons make the rail longer) the rail wraps into a second column before it could reach the controls below.
+- **A rail** at the top, on the right: map layers (a list), one 2D/3D toggle, «Vis hele ruta» (route viewers only), a compass, with a mouse (a fine pointer or hover) zoom in and out, full screen, and «?» last. The compass needle shows the bearing all the time, also during a flyover; a press turns north up and keeps the tilt. While a 2D flyover plays and the camera follows the marker, a press instead keeps north up (the button is pressed) and the camera goes on following the marker; another press lets the map turn with the route again. **Full screen** (the button before «?», or the `E` key) makes the viewer's own box, with its whole interface, fill the screen; a second press, Escape or the browser's own control leaves it, and the button follows what the browser really did. Where the browser has no element full screen (iPhone Safari, Safari before 16.4, an iframe without `allowfullscreen`) the same button fills the window with CSS instead, and the page behind it does not scroll. What a host must allow is in [Hosting](docs/hosting.md#full-screen); `fullscreen: false` leaves the button out. In a short box (under about 500 px high, or 590 where the mouse's zoom buttons make the rail longer) the rail wraps into a second column before it could reach the controls below.
 - **Help** («?», or the `?` key): a modal sheet inside the viewer's own box (a bottom sheet in a narrow box, a centred panel in a wide one, scrollable, resting above the credits line, which stays on screen). It explains the gestures (the group that fits the device first: touch where a finger is the main input, otherwise the mouse), the flyover, the elevation profile, the view buttons, a legend of the route line, the part already flown, start, end and the position dot (each next to a swatch in the colour drawn on the map in the current theme, your `--kart3d-route` and `--kart3d-walked` included), the keyboard (left out on a device with no keyboard to speak of: no mouse, trackpad or hover, such as a phone) and the map data as links. What it says is read when it opens: a profile with no data, or a route viewer with no route yet, is left out, and the map data follow the basemap. Focus moves in and stays in, and the rest of the viewer (the rail, the dock, the map) is inert while it is open, but the credits line stays live; Escape, the close button and a press outside close it and focus goes back to «?». A wheel or a finger on the dim part does not scroll your page. Opening it never changes the flyover. Every word is a `Strings` key (`help…`, `key…`).
 - **A route card** at the top left (route viewers only): the route's title and the totals you supplied in `route.stats`, each with an icon: distance, ascent, descent and highest point, in whole metres or kilometres with the language's decimal separator («5,0 km», «173 m»). Without `stats.distance_m` the distance is the length along the drawn route. A missing or negative figure is left out, a long title is cut with an ellipsis (whole in its tooltip), and the duration, times and start are never shown. A route with no title and no figure has no card.
-- **A dock** at the bottom (route viewers only): the elevation profile, and under it play/pause, stop, how far along you are («0,4 km / 5,0 km»: metres along the route over its length, never a time), the speed (a list of 0.5×, 1×, 2×, 4×) and a button that shows or hides the profile. The profile is a filled graph with the part behind the playhead tinted, a dot on the curve at the playhead's height, and the lowest and highest heights labelled; press or drag on it to seek, and a small readout gives the distance and height under your finger or (with a mouse) pointer. It starts shown, except in a viewer lower than 420 px, and `profile: false` starts it hidden. Hidden, while its heights load or when they cannot be had, a slim scrub bar stands in with the same keys and drag, so seeking never goes away. Zoom, compass and «Vis hele ruta» pressed during playback pause the flyover as your own pause, and a «Fortsett» button above the dock carries on from the same metre.
+- **A dock** at the bottom (route viewers only): the elevation profile, and under it play/pause, stop, how far along you are («0,4 km / 5,0 km»: metres along the route over its length, never a time), the speed (a list of 0.5×, 1×, 2×, 4×, 8×) and a button that shows or hides the profile. The profile is a filled graph with the part behind the playhead tinted, a dot on the curve at the playhead's height, and the lowest and highest heights labelled; press or drag on it to seek, and a small readout gives the distance and height under your finger or (with a mouse) pointer. It starts shown, except in a viewer lower than 420 px, and `profile: false` starts it hidden. Hidden, while its heights load or when they cannot be had, a slim scrub bar stands in with the same keys and drag, so seeking never goes away. Zoom, compass and «Vis hele ruta» pressed during playback let go of the camera and the flyover plays on under your view, and a «Følg» button above the dock brings the camera back to it.
 - **A status line** for «terrain unavailable» and the like, and the credits at the very bottom.
 
 **Keyboard shortcuts** work only while focus is inside the viewer (on the map or on a control in it): never from the page, never with Ctrl, Meta or Alt held, never during an input-method composition, never while a text field, a list or the help has the key. Each one presses the button that does the same thing, so it works only where that button is there and enabled. None of them is a key MapLibre's own keyboard handler uses (the arrow keys, `+`, `-`, `=`, and Shift with the arrows, which still move, zoom, turn and (in 3D) tilt the map, while the map itself has focus). One case is shared: on a Nordic layout (nb, sv, da) `?` is Shift and the `+` key, which MapLibre zooms on, so there the `?` press that opens the help is kept from the map (it does not also zoom).
@@ -154,15 +161,17 @@ The summary goes to stderr; **only the route goes to stdout** (or to `--out file
 | Space | Play and pause, only while the map itself has focus (on a button, Space presses that button) |
 | K | Play and pause |
 | S | Stop, back to the start |
+| C | «Følg»: bring the camera back to the flyover (while the button shows) |
 | F | Show the whole route |
 | 3 | Switch between 2D and 3D |
 | H | Show or hide the elevation profile |
 | L | Open the map layers list |
-| `,` and `.` | Slower and faster, one step along 0.5×, 1×, 2×, 4× |
+| E | Full screen on or off (F is «show the whole route») |
+| `,` and `.` | Slower and faster, one step along 0.5×, 1×, 2×, 4×, 8× |
 | `?` | Open the help |
-| Esc | Close the open list or the help |
+| Esc | Close the open list or the help, otherwise leave the CSS full screen |
 
-Play, stop and the speed keys need a route viewer with a route; F is a route viewer's; H needs the profile's button to be there. A plain map viewer has only 3, L and `?`.
+Play, stop and the speed keys need a route viewer with a route; F is a route viewer's; H needs the profile's button to be there; E needs the full-screen button (the `fullscreen` option is not off). A plain map viewer has only 3, L, E and `?`.
 
 On a touch screen every target is at least 44 × 44 px, and there are no zoom buttons: pinching zooms. The lists close on a choice, on Escape (the focus goes back to the button) and on a press outside; the arrow keys move in them. The surfaces are translucent with a blur, and solid for a visitor who asks for reduced transparency (or in a browser without `backdrop-filter`). Motion is off under reduced motion. The overlay never blocks a map gesture outside its buttons. «Vis hele ruta» and the opening view put the route in the part of the map the controls do not cover.
 
@@ -173,12 +182,12 @@ const viewer = createRouteViewer(el, { route, controls: false });
 const off = viewer.on('state', (s) => {
   const f = s.flyover;                 // discrete: re-render only when it changes
   playButton.textContent = f?.playing ? 'Pause' : 'Play';
-  resumeButton.hidden = !f?.pausedByUser;
+  followButton.hidden = !(f?.playing && !f.following);
 });
 viewer.on('progress', (p) => { timeLabel.textContent = `${(p.progress_m / 1000).toFixed(1)} km`; }); // about 10 Hz
 playButton.onclick = () => (viewer.getState().flyover?.playing ? viewer.pause() : viewer.play());
-resumeButton.onclick = () => viewer.resume();
-speedSelect.onchange = () => viewer.setSpeed(Number(speedSelect.value) as 0.5 | 1 | 2 | 4);
+followButton.onclick = () => viewer.follow();
+speedSelect.onchange = () => viewer.setSpeed(Number(speedSelect.value) as 0.5 | 1 | 2 | 4 | 8);
 const offProfile = viewer.on('profile', ({ status, data }) => drawMyProfile(status, data)); // asking for it starts the terrain fetch
 // ... later: offProfile(); off(); viewer.destroy();
 ```
@@ -229,7 +238,7 @@ npm --prefix demo run verify   # checks in headless Chrome, needs network (see t
 
 Layout, decisions and hosting notes are in [`docs/architecture.md`](docs/architecture.md). GPX files are ignored by git everywhere except `test/fixtures/`, which holds synthetic files only: never commit a real activity track.
 
-The demo is a Vite app in `demo/` that opens on the map. «Åpne rute» in its bar opens a dialog with a file picker, the example route and the trip type; you can also drop a GPX file anywhere on the page. The file is read in the browser and not uploaded. Its bar has a theme switch (Auto, Lys, Mørk, remembered by the demo; `?theme=dark` or `?theme=light` forces one for a visit), and `?controls=0` and `?hud=1` (frame times, see `docs/performance.md`) work as before. `DEMO_STRICT=1` makes the demo's preview server (`vite preview`) send a strict Content-Security-Policy and a no-referrer meta, for the checks in `docs/hosting.md`; it is off by default.
+The demo is a Vite app in `demo/` that opens on the map. «Åpne rute» in its bar opens a dialog with a file picker, the example route and the trip type; you can also drop a GPX file anywhere on the page. The file is read in the browser and not uploaded. Its bar has a theme switch (Auto, Lys, Mørk, remembered by the demo; `?theme=dark` or `?theme=light` forces one for a visit), and `?controls=0` and `?hud=1` (frame times, see `docs/performance.md`) work as before. `?marker=arrow` puts an arrow element of the page's own on the route in place of the round marker (`&markerStart=1` shows it at the start, `&markerTurn=0` leaves the turning to the page), see [A marker of your own](docs/api.md#a-marker-of-your-own). `DEMO_STRICT=1` makes the demo's preview server (`vite preview`) send a strict Content-Security-Policy and a no-referrer meta, for the checks in `docs/hosting.md`; it is off by default.
 
 To work on the library with the demo open, keep a dev server running and rebuild the library as you go; the page reloads itself and shows the new build, with no restart and no `--force`:
 

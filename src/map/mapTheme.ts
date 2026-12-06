@@ -74,6 +74,15 @@ export const MAP_THEMES: Readonly<Record<Theme, Readonly<MapTheme>>> = Object.fr
 });
 
 /**
+ * The raster paint of a basemap in a theme. In the dark theme every basemap is dimmed, except one whose source says `keepInDark` (it has a
+ * dark look of its own): that one keeps MapLibre's own raster paint, which is what the light theme sets. The style is built with this, a
+ * theme change sets it again, and a basemap switch only shows the layer, so all three agree.
+ */
+export function rasterPaintFor(theme: Theme, keepInDark: boolean | undefined): Readonly<RasterPaint> {
+  return theme === 'dark' && keepInDark === true ? MAP_THEMES.light.raster : MAP_THEMES[theme].raster;
+}
+
+/**
  * The colours the map draws the route layers with, in a form MapLibre's own parser reads: a hex colour (the
  * defaults) or `rgb()`/`rgba()` (a host's colour, converted by the browser). `route` and `walked` follow the
  * host's CSS variables; the rest are the theme's own and are not host settings. Everything the route layers
@@ -96,6 +105,10 @@ export interface MapColors {
   position: string;
   /** The ring round the position marker. */
   positionStroke: string;
+  /** The host's cursor marker (`setCursor`), also the tick on the elevation profile. Not the position marker's yellow: a viewer shows both at once. */
+  cursor: string;
+  /** The ring round the cursor marker. */
+  cursorStroke: string;
 }
 
 /**
@@ -114,6 +127,8 @@ export const MAP_COLOR_DEFAULTS: Readonly<Record<Theme, Readonly<MapColors>>> = 
     markerStroke: '#ffffff',
     position: '#ffd400',
     positionStroke: '#111111',
+    cursor: '#7c3aed',
+    cursorStroke: '#ffffff',
   }),
   dark: Object.freeze({
     route: '#e63946',
@@ -124,5 +139,7 @@ export const MAP_COLOR_DEFAULTS: Readonly<Record<Theme, Readonly<MapColors>>> = 
     markerStroke: '#ffffff',
     position: '#ffd400',
     positionStroke: '#111111',
+    cursor: '#b79cff',
+    cursorStroke: '#ffffff',
   }),
 });

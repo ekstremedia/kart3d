@@ -52,6 +52,11 @@ export interface MapLike {
   setMaxPitch(pitch: number): unknown;
   getPitch(): number;
   getBearing(): number;
+  /** The camera as it is on screen now (a user's move included), the other half of `jumpTo`: the flyover reads it when «Følg» starts blending back to its own camera. */
+  getCenter(): { lng: number; lat: number };
+  getZoom(): number;
+  /** Metres above sea level of the centre point; with terrain MapLibre keeps it up to date as the map moves. */
+  getCenterElevation(): number;
   easeTo(options: CameraOptionsLike): unknown;
   jumpTo(options: CameraOptionsLike): unknown;
   /** The camera that looks from `from` at height `fromAlt` (metres above sea level) to `to` at `toAlt`. Use with `jumpTo` once per frame. */
@@ -85,6 +90,13 @@ export interface MapLike {
    * (`movestart`, and `rotatestart` if it turns) and finishes when the context is back, like `zoomIn`.
    */
   resetNorth(options?: CameraOptionsLike, eventData?: { originalEvent?: unknown }): unknown;
+  /**
+   * Draws the map now, in the middle of the caller's own frame, and drops the draw that `jumpTo` had asked for next frame (no second
+   * one is made). Without it a DOM element placed in the same frame as a camera move is shown with the canvas of the frame before: the
+   * map draws in its own animation frame, which runs ahead of the flyover's. MapLibre 6.21's `redraw()` does nothing while the map
+   * has no style (a lost graphics context) and returns the map.
+   */
+  redraw(): unknown;
   getContainer(): { clientWidth: number; clientHeight: number };
   /** The element the map's own gestures listen on (wheel, touch, mouse). */
   getCanvasContainer(): { addEventListener(type: string, listener: (event: any) => void, options?: any): void; removeEventListener(type: string, listener: (event: any) => void, options?: any): void };
