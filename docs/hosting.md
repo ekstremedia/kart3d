@@ -146,9 +146,20 @@ watch(() => props.palette, () => map.value?.viewer?.setTheme(props.theme), { flu
 
 (The component exposes only `viewer`, and no other method; `viewer` is `null` until the engine has loaded.)
 
+## Full screen
+
+The rail's full-screen button makes the viewer's own element fill the screen with the browser's Fullscreen API, and needs nothing from your code. What the page must **allow**:
+
+- **No `Permissions-Policy: fullscreen=()`** on the page. The feature's default is `self`, so a header that does not mention `fullscreen` is fine. Content Security Policy has no say in it.
+- **An iframe needs `allowfullscreen`** (or `allow="fullscreen"`), on every frame between the viewer and the top page. Without it `document.fullscreenEnabled` is false inside the frame.
+
+What **happens where it is not allowed**: when `document.fullscreenEnabled` is not true, when the element has no `requestFullscreen` (iPhone Safari), and when the browser refuses the request, the same button fills the **window** with CSS instead, as MapLibre's own full-screen control does. In an iframe that has no `allowfullscreen` that means the frame's own box, not the window: the viewer fills the iframe. The fallback puts the class `kart3d-fullscreen-fallback` on the viewer's element (`position: fixed`, `!important` over the height your page or the Vue component's `height` prop gave it, above everything in its stacking context), sets `overflow: hidden` on the `<html>` element so that the page does not scroll behind it, and listens for Escape on the document. Leaving puts the class and the page's own `overflow` back as they were, and so does `destroy()` or unmounting the component. Two things to know: an ancestor with a `transform`, `filter`, `perspective` or `contain` makes a fixed box fill that ancestor and not the window (put the viewer outside such an ancestor, or turn the button off), and the box can only rise above what is in its own stacking context.
+
+In the browser's own full screen the element stays where it is in the DOM, so the theme and your `--kart3d-*` variables (on the element or an ancestor) apply to it unchanged; there is nothing to forward, and the browser's own size rules (`!important`) win over a `height` you gave the box. `fullscreen: false` (the Vue prop `:fullscreen="false"`) leaves the button out, for a page that has its own.
+
 ## Translating every word
 
-`strings` takes a `Partial<Strings>`, and a key you leave out falls back to Norwegian, silently. To have the compiler name the key you forgot, build a **whole** `Strings` object, with no spread of `nb` or `en` in front of it (a sketch: it lists three of the 82 keys, so as written it does not compile, which is the point; `test/ui/strings.test.ts` checks that the compiler does say so):
+`strings` takes a `Partial<Strings>`, and a key you leave out falls back to Norwegian, silently. To have the compiler name the key you forgot, build a **whole** `Strings` object, with no spread of `nb` or `en` in front of it (a sketch: it lists three of the 87 keys, so as written it does not compile, which is the point; `test/ui/strings.test.ts` checks that the compiler does say so):
 
 ```ts
 import { computed } from 'vue';

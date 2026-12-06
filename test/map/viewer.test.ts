@@ -66,12 +66,17 @@ describe('MapViewer: start', () => {
     const args = mountUi.mock.calls[0] as unknown as [MapViewer, HTMLElement, typeof nb, { controls: boolean }];
     expect(args[0]).toBe(viewer);
     expect(args[2]).toEqual({ ...nb, fitRoute: 'Zoom' });
-    expect(args[3]).toEqual({ controls: false, camera: expect.any(Object), coverage: expect.any(Function), onThemeRefresh: expect.any(Function), onRouteChange: expect.any(Function) });
+    expect(args[3]).toEqual({ controls: false, fullscreen: true, camera: expect.any(Object), coverage: expect.any(Function), onThemeRefresh: expect.any(Function), onRouteChange: expect.any(Function) });
   });
 
   it('controls default to on', () => {
     const { mountUi } = setup();
     expect(uiOptions(mountUi).controls).toBe(true);
+  });
+
+  it('the full-screen button is on by default, and the fullscreen option turns it off', () => {
+    expect(uiOptions(setup().mountUi).fullscreen).toBe(true);
+    expect(uiOptions(setup({}, { fullscreen: false }).mountUi).fullscreen).toBe(false);
   });
 });
 

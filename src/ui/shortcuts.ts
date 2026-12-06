@@ -12,7 +12,7 @@
  */
 
 /** What a shortcut does. */
-export type ShortcutId = 'play' | 'stop' | 'follow' | 'fit' | 'mode' | 'profile' | 'layers' | 'slower' | 'faster' | 'help';
+export type ShortcutId = 'play' | 'stop' | 'follow' | 'fit' | 'mode' | 'profile' | 'layers' | 'fullscreen' | 'slower' | 'faster' | 'help';
 
 /** What the viewer has, which decides the shortcuts that exist. */
 export interface ShortcutFeatures {
@@ -22,9 +22,14 @@ export interface ShortcutFeatures {
   profile: boolean;
   /** The viewer can fit a route in view. */
   fit: boolean;
+  /** The viewer has a full-screen button (the `fullscreen` option is not off). */
+  fullscreen: boolean;
 }
 
-/** The keys of each shortcut as `KeyboardEvent.key` (letters in lower case: Shift or Caps Lock does not matter). */
+/**
+ * The keys of each shortcut as `KeyboardEvent.key` (letters in lower case: Shift or Caps Lock does not matter). Full screen is `e`
+ * (expand) and not the usual `f`, which is «show the whole route» (fit).
+ */
 export const SHORTCUT_KEYS: Readonly<Record<ShortcutId, readonly string[]>> = {
   play: ['k', ' '],
   stop: ['s'],
@@ -33,6 +38,7 @@ export const SHORTCUT_KEYS: Readonly<Record<ShortcutId, readonly string[]>> = {
   mode: ['3'],
   profile: ['h'],
   layers: ['l'],
+  fullscreen: ['e'],
   slower: [','],
   faster: ['.'],
   help: ['?'],
@@ -46,6 +52,7 @@ export function availableShortcuts(features: ShortcutFeatures): ShortcutId[] {
   ids.push('mode');
   if (features.profile) ids.push('profile');
   ids.push('layers');
+  if (features.fullscreen) ids.push('fullscreen');
   if (features.flyover) ids.push('slower', 'faster');
   ids.push('help');
   return ids;
@@ -61,6 +68,7 @@ export interface ShortcutTargets {
   mode?: HTMLButtonElement | null;
   profile?: HTMLButtonElement | null;
   layers?: HTMLButtonElement | null;
+  fullscreen?: HTMLButtonElement | null;
   help?: HTMLButtonElement | null;
   /** One step down (-1) or up (+1) the flyover's speeds, as the speed list's own choice would do; true if the control is enabled. */
   speed?: { enabled(): boolean; step(direction: -1 | 1): void } | null;
@@ -150,6 +158,9 @@ export function mountShortcuts({ element, overlay, targets, helpOpen }: Shortcut
         break;
       case 'l':
         done = press(targets.layers);
+        break;
+      case 'e':
+        done = press(targets.fullscreen);
         break;
       case ',':
       case '.': {

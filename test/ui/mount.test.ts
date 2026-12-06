@@ -36,11 +36,11 @@ function fakeViewer(initial: Partial<ViewerState> = {}, options: { fit?: boolean
   };
 }
 
-function mount(initial: Partial<ViewerState> = {}, opts: { controls?: boolean; fit?: boolean; northUp?: boolean; strings?: typeof nb; sources?: SourcesConfig } = {}) {
+function mount(initial: Partial<ViewerState> = {}, opts: { controls?: boolean; fit?: boolean; fullscreen?: boolean; northUp?: boolean; strings?: typeof nb; sources?: SourcesConfig } = {}) {
   const element = document.createElement('div');
   document.body.append(element);
   const fake = fakeViewer(initial, opts);
-  const ui = uiOptions(opts.controls ?? true);
+  const ui = uiOptions(opts.controls ?? true, opts.fullscreen === undefined ? {} : { fullscreen: opts.fullscreen });
   const unmount = mountUi(fake.viewer, element, opts.strings ?? nb, ui.options);
   const q = <T extends Element>(sel: string) => element.querySelector(sel) as T;
   const qa = <T extends Element>(sel: string) => [...element.querySelectorAll(sel)] as T[];
@@ -107,9 +107,15 @@ describe('mountUi: credits', () => {
 describe('mountUi: the rail', () => {
   it('has the map layers, 2D/3D, the compass and zoom, and «Vis hele ruta» only for a viewer that can fit a route', () => {
     const names = (m: ReturnType<typeof mount>) => railButtons(m).map((b) => b.getAttribute('aria-label'));
-    expect(names(mount())).toEqual(['Kartlag', 'Visning: 3D', 'Nord opp', 'Zoom inn', 'Zoom ut', 'Hjelp']);
-    expect(names(mount({}, { fit: true }))).toEqual(['Kartlag', 'Visning: 3D', 'Vis hele ruta', 'Nord opp', 'Zoom inn', 'Zoom ut', 'Hjelp']);
-    expect(names(mount({}, { strings: en, fit: true }))).toEqual(['Map layer', 'View: 3D', 'Show whole route', 'North up', 'Zoom in', 'Zoom out', 'Help']);
+    expect(names(mount())).toEqual(['Kartlag', 'Visning: 3D', 'Nord opp', 'Zoom inn', 'Zoom ut', 'Fullskjerm', 'Hjelp']);
+    expect(names(mount({}, { fit: true }))).toEqual(['Kartlag', 'Visning: 3D', 'Vis hele ruta', 'Nord opp', 'Zoom inn', 'Zoom ut', 'Fullskjerm', 'Hjelp']);
+    expect(names(mount({}, { strings: en, fit: true }))).toEqual(['Map layer', 'View: 3D', 'Show whole route', 'North up', 'Zoom in', 'Zoom out', 'Full screen', 'Help']);
+  });
+
+  it('has no full-screen button when the fullscreen option is off', () => {
+    const m = mount({}, { fit: true, fullscreen: false });
+    expect(railButtons(m).map((b) => b.getAttribute('aria-label'))).toEqual(['Kartlag', 'Visning: 3D', 'Vis hele ruta', 'Nord opp', 'Zoom inn', 'Zoom ut', 'Hjelp']);
+    expect(m.q('.kart3d-fullscreen')).toBeNull();
   });
 
   it('is a labelled group, at the inline end of the top zone, beside the card slot and the status line', () => {
@@ -313,11 +319,14 @@ describe('mountUi: the rail', () => {
     m.q<HTMLButtonElement>('.kart3d-layers').click();
     expect(railButtons(m).every((b) => !b.disabled)).toBe(true);
     m.push({ mode: '2d', terrain: 'unavailable', error: { code: 'webgl_missing', message: nb.webglMissing } });
-    // Everything but «Hjelp»: the help says how the interface works, which it can with no map as well.
-    const [help, ...mapButtons] = railButtons(m).reverse();
+    // Everything but «Hjelp» and «Fullskjerm»: the help says how the interface works, which it can with no map as well, and full
+    // screen is the page's (a viewer in the CSS full screen must always be able to leave it).
+    const [help, fullscreen, ...mapButtons] = railButtons(m).reverse();
     expect(mapButtons.every((b) => b.disabled)).toBe(true);
     expect(help?.getAttribute('aria-label')).toBe('Hjelp');
     expect(help?.disabled).toBe(false);
+    expect(fullscreen?.getAttribute('aria-label')).toBe('Fullskjerm');
+    expect(fullscreen?.disabled).toBe(false);
     expect(m.qa<HTMLElement>('.kart3d-popover').every((p) => p.hidden)).toBe(true);
     for (const b of mapButtons) b.click();
     expect(m.raw.setMode).not.toHaveBeenCalled();

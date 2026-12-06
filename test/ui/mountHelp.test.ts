@@ -168,7 +168,7 @@ describe('the «?» button and the help in the interface', () => {
     const m = mount({ plain: true });
     m.helpButton().click();
     expect(m.qa('.kart3d-help h3').map((h) => h.textContent)).toEqual(['Kartet', 'Visning', 'Tastatur', 'Kartdata']);
-    expect(m.qa('.kart3d-help-keyboard kbd').map((k) => k.textContent)).toEqual(['3', 'L', '?', 'Esc', 'Piltaster', '+', '-']);
+    expect(m.qa('.kart3d-help-keyboard kbd').map((k) => k.textContent)).toEqual(['3', 'L', 'E', '?', 'Esc', 'Piltaster', '+', '-']);
   });
 
   it('hides the keyboard where there is no keyboard to speak of (a phone), and puts the touch gestures first', () => {

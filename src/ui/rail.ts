@@ -1,8 +1,8 @@
 /**
  * The rail: one column of buttons at the inline end of the map. Map layers (a list of the basemaps), 2D/3D (one toggle), show
  * the whole route (only on a route viewer), the compass (its needle follows the bearing, a press turns north up), and zoom in
- * and out (the stylesheet shows these only where there is a mouse: on a touch screen, pinch zooms). It draws what the viewer's
- * state says and asks the viewer to act.
+ * and out (the stylesheet shows these only where there is a mouse: on a touch screen, pinch zooms), and full screen (unless the
+ * `fullscreen` option is off). It draws what the viewer's state says and asks the viewer to act.
  *
  * The help button («?») is last in the column. It is not part of the map's controls: it opens the help (`help.ts`), which works
  * with no map as well, so it is never disabled.
@@ -10,8 +10,9 @@
 
 import type { FlyoverSnapshot } from '../flyover/types.js';
 import type { CameraControls, MapViewer, RouteViewerState, ViewerState } from '../map/viewer.js';
-import { iconButton, setLabel } from './buttons.js';
+import { iconButton, setIcon, setLabel } from './buttons.js';
 import { el } from './dom.js';
+import type { Fullscreen } from './fullscreen.js';
 import { createPopover } from './popover.js';
 import type { Popover } from './popover.js';
 import { basemapLabel } from './strings.js';
@@ -23,7 +24,7 @@ export type RailHost = Pick<MapViewer, 'getSources' | 'getState' | 'setBasemap' 
 export interface Rail {
   element: HTMLElement;
   /** The buttons the keyboard shortcuts press (`fit` only on a route viewer). */
-  buttons: { layers: HTMLButtonElement; mode: HTMLButtonElement; fit: HTMLButtonElement | null; help: HTMLButtonElement };
+  buttons: { layers: HTMLButtonElement; mode: HTMLButtonElement; fit: HTMLButtonElement | null; fullscreen: HTMLButtonElement | null; help: HTMLButtonElement };
   /** Draws the state; `disabled` is true when there is no map to control. */
   update(state: ViewerState, disabled: boolean): void;
   dispose(): void;
@@ -35,6 +36,8 @@ export interface RailOptions {
   strings: Strings;
   /** The overlay the basemap list opens in. */
   overlay: HTMLElement;
+  /** The viewer's full screen, which the button toggles and follows. Absent: no button (the `fullscreen` option is off). */
+  fullscreen?: Fullscreen | null;
 }
 
 /** The compass needle turns by less than this many degrees: not worth a style change. */
@@ -51,7 +54,7 @@ function northUpToggle(viewer: RailHost, state: ViewerState = viewer.getState())
   return flyover.playing && flyover.following ? flyover : null;
 }
 
-export function createRail({ viewer, camera, strings, overlay }: RailOptions): Rail {
+export function createRail({ viewer, camera, strings, overlay, fullscreen = null }: RailOptions): Rail {
   const element = el('div', 'kart3d-rail');
   element.setAttribute('role', 'group');
   element.setAttribute('aria-label', strings.mapControlsLabel);
@@ -108,13 +111,33 @@ export function createRail({ viewer, camera, strings, overlay }: RailOptions): R
   const zoomOut = iconButton('kart3d-zoom kart3d-zoom-out', strings.zoomOut, 'minus');
   listen(zoomIn, (event) => camera.zoomIn(event));
   listen(zoomOut, (event) => camera.zoomOut(event));
+  element.append(compass, zoomIn, zoomOut);
+
+  // Full screen: the button follows what the page really says (a `fullscreenchange` the browser made counts), in its icon, its name
+  // and `aria-pressed`. It is the page's and not the map's, like «?»: never disabled, so a viewer in the CSS full screen can always be left.
+  let fullscreenButton: HTMLButtonElement | null = null;
+  if (fullscreen) {
+    const toggle = iconButton('kart3d-fullscreen', strings.fullscreenEnter, 'fullscreen');
+    fullscreenButton = toggle;
+    const showFullscreen = (): void => {
+      const on = fullscreen.active();
+      toggle.setAttribute('aria-pressed', String(on));
+      setLabel(toggle, on ? strings.fullscreenLeave : strings.fullscreenEnter);
+      setIcon(toggle, on ? 'fullscreenExit' : 'fullscreen');
+    };
+    showFullscreen();
+    listen(toggle, () => fullscreen.toggle());
+    cleanups.push(fullscreen.onChange(showFullscreen));
+    element.append(toggle);
+  }
+
   const help = iconButton('kart3d-help-button', strings.helpLabel, 'help');
-  element.append(compass, zoomIn, zoomOut, help);
+  element.append(help);
 
   const buttons = [layers, mode, ...(fit ? [fit] : []), compass, zoomIn, zoomOut];
   return {
     element,
-    buttons: { layers, mode, fit, help },
+    buttons: { layers, mode, fit, fullscreen: fullscreenButton, help },
     update(state, disabled) {
       const threeD = state.mode === '3d';
       mode.setAttribute('aria-pressed', String(threeD));

@@ -82,17 +82,17 @@ describe('Kart3dViewer', () => {
     const s = setup();
     const strings = { play: 'Play' };
     const sources = { basemaps: {}, terrain: {} } as never;
-    mountIt(s, { route: routeA, strings, basemap: 'toporaster', mode: '2d', theme: 'dark', profile: false, controls: false, autoplay: true, sources, drawBudget: 500 });
+    mountIt(s, { route: routeA, strings, basemap: 'toporaster', mode: '2d', theme: 'dark', profile: false, controls: false, fullscreen: false, autoplay: true, sources, drawBudget: 500 });
     s.release();
     await flushPromises();
-    expect(s.createRouteViewer.mock.calls[0]?.[1]).toEqual({ route: routeA, strings, basemap: 'toporaster', mode: '2d', theme: 'dark', profile: false, controls: false, autoplay: true, sources, drawBudget: 500 });
+    expect(s.createRouteViewer.mock.calls[0]?.[1]).toEqual({ route: routeA, strings, basemap: 'toporaster', mode: '2d', theme: 'dark', profile: false, controls: false, fullscreen: false, autoplay: true, sources, drawBudget: 500 });
 
     const bare = setup();
     mountIt(bare);
     bare.release();
     await flushPromises();
-    // controls is on unless said otherwise; the others are left to the viewer's own defaults.
-    expect(bare.createRouteViewer.mock.calls[0]?.[1]).toEqual({ controls: true, autoplay: false });
+    // controls and fullscreen are on unless said otherwise; the others are left to the viewer's own defaults.
+    expect(bare.createRouteViewer.mock.calls[0]?.[1]).toEqual({ controls: true, fullscreen: true, autoplay: false });
   });
 
   it('emits ready with the viewer, and exposes it', async () => {

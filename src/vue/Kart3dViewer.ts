@@ -11,7 +11,7 @@
  * need Vue's compiler in the library build, for a component that is one `<div>`.
  *
  * Only `route`, `basemap`, `mode` and `theme` are followed after the viewer exists. `strings`,
- * `profile`, `controls`, `autoplay`, `sources` and `drawBudget` are read once, when the viewer is
+ * `profile`, `controls`, `fullscreen`, `autoplay`, `sources` and `drawBudget` are read once, when the viewer is
  * made; give the component a new `:key` to make a new viewer with new values.
  */
 
@@ -53,6 +53,8 @@ export interface Kart3dViewerProps {
   profile?: boolean;
   /** The built-in controls: the rail, the flyover buttons and the elevation profile. Default true. */
   controls?: boolean;
+  /** The full-screen button in the rail (it needs `controls`): the viewer's own box fills the screen. Default true; `false` leaves the button out. Read once. */
+  fullscreen?: boolean;
   /** Start the flyover as soon as the route is drawn. Default false; it never starts for a visitor who has asked for reduced motion. */
   autoplay?: boolean;
   /** Other tile sources than the Norwegian defaults. */
@@ -93,6 +95,7 @@ export function defineKart3dViewer(loadEngine: () => Promise<RouteEngine>) {
       // `default: undefined` keeps the viewer's own default (a Boolean prop would otherwise be false when left out).
       profile: { type: Boolean, default: undefined },
       controls: { type: Boolean, default: true },
+      fullscreen: { type: Boolean, default: true },
       autoplay: { type: Boolean, default: false },
       sources: { type: Object as PropType<SourcesConfig>, default: undefined },
       drawBudget: { type: Number, default: undefined },
@@ -132,7 +135,7 @@ export function defineKart3dViewer(loadEngine: () => Promise<RouteEngine>) {
         const element = container.value;
         if (unmounted || !element) return;
 
-        const options: RouteViewerOptions = { controls: props.controls, autoplay: props.autoplay };
+        const options: RouteViewerOptions = { controls: props.controls, fullscreen: props.fullscreen, autoplay: props.autoplay };
         if (props.route) options.route = toRaw(props.route);
         if (props.strings) options.strings = props.strings;
         if (props.basemap !== undefined) options.basemap = props.basemap;

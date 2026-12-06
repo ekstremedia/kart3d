@@ -108,8 +108,13 @@ export interface MapViewerOptions {
    * night sky and a dimmed map. Anything else counts as 'auto'. Change it later with `setTheme`.
    */
   theme?: 'auto' | 'light' | 'dark';
-  /** The built-in interface: a rail (map layers, 2D/3D, show whole route, compass, zoom) and a dock (flyover buttons, elevation profile). Default true. Credits and status messages are always shown. */
+  /** The built-in interface: a rail (map layers, 2D/3D, show whole route, compass, zoom, full screen) and a dock (flyover buttons, elevation profile). Default true. Credits and status messages are always shown. */
   controls?: boolean;
+  /**
+   * A full-screen button in the rail (and the `E` key): the viewer's own element, with its whole interface, fills the screen. Default true;
+   * `false` leaves it out. Only a viewer with the built-in `controls` has one. Where the browser has no element full screen it fills the window with CSS instead.
+   */
+  fullscreen?: boolean;
   /** Other tile sources than the Norwegian defaults. */
   sources?: SourcesConfig;
   /** [lon, lat] of the first view, before any route fits. Default: Oslo, `[10.75, 59.91]`. */
@@ -176,6 +181,8 @@ export interface CameraControls {
 /** What `mountUi` is given besides the viewer. */
 export interface MountOptions {
   controls: boolean;
+  /** Whether the rail has a full-screen button (`MapViewerOptions.fullscreen`). Undefined: it has. Only read with `controls`. */
+  fullscreen?: boolean;
   /** Whether the elevation profile starts shown (`RouteViewerOptions.profile`). Undefined: shown, unless the container is short. Only a route viewer has a profile. */
   profile?: boolean;
   camera: CameraControls;
@@ -317,6 +324,7 @@ export class MapViewer {
     }
     this.unmountUi = deps.mountUi(this, element, this.strings, {
       controls: options.controls ?? true,
+      fullscreen: options.fullscreen ?? true,
       profile: options.profile,
       camera: this.cameraControls(),
       coverage: (read) => {

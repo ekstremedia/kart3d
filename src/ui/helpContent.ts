@@ -73,6 +73,8 @@ function shortcutText(id: ShortcutId, s: Strings): string {
       return `${s.profileShow} / ${s.profileHide}`;
     case 'layers':
       return s.basemapLabel;
+    case 'fullscreen':
+      return `${s.fullscreenEnter} / ${s.fullscreenLeave}`;
     case 'slower':
       return s.helpKeySlower;
     case 'faster':
@@ -139,6 +141,7 @@ export function describeHelp({ strings: s, features, route, basemaps, touchFirst
   ];
   if (features.fit) view.push({ term: s.fitRoute, text: s.helpViewFit });
   view.push({ term: s.compassLabel, text: features.flyover ? `${s.helpViewNorth} ${s.helpViewNorthFlyover}` : s.helpViewNorth });
+  if (features.fullscreen) view.push({ term: `${s.fullscreenEnter} / ${s.fullscreenLeave}`, text: s.helpViewFullscreen });
   sections.push({ id: 'view', heading: s.helpViewHeading, groups: [{ rows: view }] });
 
   if (route) {

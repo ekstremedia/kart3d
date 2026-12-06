@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { icon } from '../../src/ui/icons.js';
 import type { IconName } from '../../src/ui/icons.js';
 
-const NAMES: IconName[] = ['layers', 'fit', 'compass', 'plus', 'minus', 'play', 'pause', 'stop', 'chevron', 'profile', 'distance', 'ascent', 'descent', 'peak', 'help', 'close'];
+const NAMES: IconName[] = ['layers', 'fit', 'fullscreen', 'fullscreenExit', 'compass', 'plus', 'minus', 'play', 'pause', 'stop', 'chevron', 'profile', 'distance', 'ascent', 'descent', 'peak', 'help', 'close'];
 
 describe('the icons', () => {
   it.each(NAMES)('%s is an SVG element made with createElementNS, hidden from screen readers, with paths', (name) => {
@@ -21,6 +21,16 @@ describe('the icons', () => {
 
   it('every call makes a new element, so an icon can be in two places', () => {
     expect(icon('plus')).not.toBe(icon('plus'));
+  });
+
+  it('«show the whole route» is not drawn like full screen, and full screen has one drawing for entering and another for leaving', () => {
+    const paths = (name: IconName) => [...icon(name).querySelectorAll('path')].map((path) => path.getAttribute('d'));
+    expect(paths('fullscreen')).toHaveLength(4);
+    expect(paths('fullscreenExit')).toHaveLength(4);
+    expect(paths('fullscreenExit')).not.toEqual(paths('fullscreen'));
+    for (const name of ['fullscreen', 'fullscreenExit'] as const) {
+      expect(paths(name).filter((d) => paths('fit').includes(d))).toEqual([]);
+    }
   });
 
   it('the compass has a needle group that turns, with a north and a south half the stylesheet colours', () => {

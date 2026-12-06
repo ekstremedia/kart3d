@@ -27,6 +27,9 @@ export interface Strings {
   compassLabel: string;
   /** The compass while a 2D flyover plays with north up (the button is pressed): a press lets the map turn with the route again. */
   compassTurnLabel: string;
+  /** The full-screen button, named for what a press does now: `fullscreenEnter` while the viewer is in the page, `fullscreenLeave` while it fills the screen. */
+  fullscreenEnter: string;
+  fullscreenLeave: string;
   /** The name of the group of flyover buttons for screen readers. */
   flyoverLabel: string;
   basemap_topo: string;
@@ -108,6 +111,8 @@ export interface Strings {
   helpViewNorth: string;
   /** Added after `helpViewNorth` where there is a flyover: what the compass does while a 2D flyover plays. */
   helpViewNorthFlyover: string;
+  /** Read after the full-screen button's name (`fullscreenEnter` / `fullscreenLeave`). */
+  helpViewFullscreen: string;
   /** The legend: what the line and the dots on the map are, each next to a swatch in the colour drawn on the map. */
   helpLegendHeading: string;
   helpLegendRoute: string;
@@ -142,6 +147,8 @@ export const nb: Readonly<Strings> = Object.freeze<Strings>({
   zoomOut: 'Zoom ut',
   compassLabel: 'Nord opp',
   compassTurnLabel: 'Snu kartet med ruta',
+  fullscreenEnter: 'Fullskjerm',
+  fullscreenLeave: 'Avslutt fullskjerm',
   flyoverLabel: 'Flyvning',
   basemap_topo: 'Kart',
   basemap_toporaster: 'Turkart',
@@ -199,6 +206,7 @@ export const nb: Readonly<Strings> = Object.freeze<Strings>({
   helpViewFit: 'Viser hele ruta i kartet.',
   helpViewNorth: 'Snur kartet så nord er opp, og beholder vippingen.',
   helpViewNorthFlyover: 'Mens en 2D-flyvning spilles av og kameraet følger markøren, holder trykket nord opp; et nytt trykk lar kartet snu seg med ruta igjen.',
+  helpViewFullscreen: 'Fyller skjermen med kartet og hele grensesnittet. Esc eller samme knapp går ut igjen.',
   helpLegendHeading: 'Tegnforklaring',
   helpLegendRoute: 'Ruta',
   helpLegendWalked: 'Delen som er fløyet',
@@ -230,6 +238,8 @@ export const en: Readonly<Strings> = Object.freeze<Strings>({
   zoomOut: 'Zoom out',
   compassLabel: 'North up',
   compassTurnLabel: 'Turn the map with the route',
+  fullscreenEnter: 'Full screen',
+  fullscreenLeave: 'Exit full screen',
   flyoverLabel: 'Flyover',
   basemap_topo: 'Map',
   basemap_toporaster: 'Hiking map',
@@ -287,6 +297,7 @@ export const en: Readonly<Strings> = Object.freeze<Strings>({
   helpViewFit: 'Shows the whole route in the map.',
   helpViewNorth: 'Turns the map north up, and keeps the tilt.',
   helpViewNorthFlyover: 'While a 2D flyover plays and the camera follows the marker, a press keeps north up; another press lets the map turn with the route again.',
+  helpViewFullscreen: 'Fills the screen with the map and its whole interface. Esc or the same button leaves.',
   helpLegendHeading: 'Legend',
   helpLegendRoute: 'The route',
   helpLegendWalked: 'The part already flown',
