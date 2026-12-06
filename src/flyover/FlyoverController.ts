@@ -93,12 +93,13 @@ export interface FlyoverDeps {
    */
   showAtStart?(): boolean;
   /**
-   * Called at the end of a frame that moved the camera, with that frame's timestamp: the place to make sure the map is drawn in this
-   * frame too, so that something placed in it (a host's DOM marker) and the canvas reach the screen together. If the map's own draw
-   * ran earlier in the same animation frame it showed the frame before, and the element would be one frame ahead of the canvas
-   * (about 12 px at 8x, measured). Default: nothing.
+   * Called at the end of every frame that moved the camera: the place to draw the map now, so that something placed in this frame
+   * (a host's DOM marker) and the canvas reach the screen together. The map's own draw, asked for by the camera move, can run in
+   * the next animation frame (after a draw that ended clean, MapLibre asks for the next one inside a frame callback) or, when it
+   * ran earlier in this one, have shown the frame before: the element would be a frame ahead of the canvas (about 12 px at 8x,
+   * measured). Default: nothing.
    */
-  drawNow?(frameStart: number): void;
+  drawNow?(): void;
   /**
    * The height at a metre along the route from another source (the elevation profile, when it has loaded), used
    * when the route has no height of its own and the map does not know the ground. Null if there is none.
@@ -468,8 +469,8 @@ export class FlyoverController {
     this.lastFrame = now;
     // The next frame is asked for BEFORE this one moves the camera. Animation frames run in the order they were asked for, and the
     // camera move asks the map to draw: asked for first, the flyover's next frame runs before the map's draw, which then shows the
-    // camera this frame set (a DOM marker placed in the same frame is then in step with the canvas, see `drawNow`). Asked for
-    // last, the map's draw would run first and show the frame before. A frame that ends the flyover takes the request back.
+    // camera this frame set (see `drawNow`, which then draws it at once: the one draw of the frame). Asked for last, the map's draw
+    // would run first and show the frame before. A frame that ends the flyover takes the request back.
     this.ensureLoop();
     // The whole frame is guarded (the camera, the marker, the walked line, the listeners): an exception must neither end the
     // loop while the state says "playing", nor go on failing silently at 60 Hz. A frame that fails is skipped; five in a row pause.
@@ -773,7 +774,7 @@ export class FlyoverController {
     this.deps.sink.setPosition(this.position);
     this.emitFrame(position);
     this.flushDrawing(now, force);
-    if (cameraMoved) this.deps.drawNow?.(now);
+    if (cameraMoved) this.deps.drawNow?.();
   }
 
   /** A `frame` for the playhead at `position` metres, from what the last render left: where it is, its heading, whether it plays. */

@@ -90,7 +90,9 @@ export interface FlyoverProgress {
 /**
  * The payload of the `frame` event (and of the `onFrame` option): where the marker belongs, sent for every frame the flyover
  * draws, at the frame rate (the `progress` event is throttled to about 10 a second). `null` instead of a frame says the marker is
- * hidden: before the first frame, after `stop()`, after a new route and, with no route, always.
+ * hidden: before the first frame, after `stop()` and after a new route, and with no route, always. With a host marker that has
+ * `showAtStart` a frame with `playing: false` at the first point comes in place of the `null` after `stop()` and after a new route.
+ * The event is sent whether or not a host marker is set; only the viewer's own placing of the element needs one.
  */
 export interface FlyoverFrame {
   /** Metres along the route. */

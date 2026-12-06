@@ -278,6 +278,33 @@ describe('Kart3dViewer', () => {
     expect(given.element).toBe(element);
   });
 
+  it('a change to turn, showAtStart or element on the same reactive marker sets it again, with the plain object', async () => {
+    const element = document.createElement('div');
+    const marker = ref<{ element: HTMLElement; turn?: boolean; showAtStart?: boolean }>({ element });
+    const s = setup();
+    const Host = defineComponent({ setup: () => () => h(s.Component, { marker: marker.value }) });
+    mounted.push(mount(Host));
+    s.release();
+    await flushPromises();
+    expect(s.fake.viewer.setMarker).not.toHaveBeenCalled();
+    marker.value.turn = false;
+    await nextTick();
+    expect(s.fake.viewer.setMarker).toHaveBeenCalledTimes(1);
+    const given = s.fake.viewer.setMarker.mock.calls[0]?.[0] as { turn?: boolean };
+    expect(isReactive(given)).toBe(false);
+    expect(given.turn).toBe(false);
+    marker.value.showAtStart = true;
+    await nextTick();
+    expect(s.fake.viewer.setMarker).toHaveBeenCalledTimes(2);
+    marker.value.element = document.createElement('div');
+    await nextTick();
+    expect(s.fake.viewer.setMarker).toHaveBeenCalledTimes(3);
+    // A change to something else on it is nothing to set again.
+    (marker.value as { other?: number }).other = 1;
+    await nextTick();
+    expect(s.fake.viewer.setMarker).toHaveBeenCalledTimes(3);
+  });
+
   it('a marker given before the engine has loaded is not lost', async () => {
     const a = { element: document.createElement('div') };
     const s = setup();

@@ -12,7 +12,9 @@
 // This measures the page on a desktop GPU. It says nothing about a phone.
 //
 // Env: CHROME (default macOS Google Chrome), W, H, DPR (viewport, default 1280x800 @1),
-//      ONLY (a case name, e.g. "bike20 8x", to run one), BASE (a running dev server).
+//      ONLY (a case name, e.g. "bike20 8x", to run one), BASE (a running dev server),
+//      MARKER (e.g. "arrow": the demo's ?marker= value, to measure with a marker of the page's own),
+//      THROTTLE (a CPU slowdown factor such as 4; default 1).
 import { chromium } from 'playwright-core';
 import { preview } from 'vite';
 import { readFileSync } from 'node:fs';
@@ -28,6 +30,9 @@ const W = Number(process.env.W ?? 1280), H = Number(process.env.H ?? 800), DPR =
 const server = process.env.BASE ? null : await preview({ root: demoDir, base: process.env.DEMO_BASE ?? '/kart3d/', preview: { port: 4175, strictPort: false, open: false } });
 const URL_ = process.env.BASE ?? server.resolvedUrls.local[0];
 const V = 'window.kart3dDemo.viewer';
+// MARKER=arrow opens the demo with ?marker=arrow (the page's own marker element in place of the round one), to measure what it costs.
+const MARKER = process.env.MARKER ?? '';
+const THROTTLE = Number(process.env.THROTTLE ?? 1);
 
 const cases = [
   { name: 'walk5 2x', file: 'synthetic-walk-5km.gpx', speed: 2 },
@@ -53,13 +58,19 @@ const row = (name, st, extra = '') => `| ${name} | ${st.n} | ${f1(st.avg)} | ${f
 async function open() {
   const ctx = await browser.newContext({ viewport: { width: W, height: H }, deviceScaleFactor: DPR });
   const page = await ctx.newPage();
-  await page.goto(URL_, { waitUntil: 'domcontentloaded' });
+  // THROTTLE=4 slows the page's CPU four times (as docs/performance.md does), so a cost shows on a GPU and a CPU as fast as this one.
+  if (THROTTLE > 1) await (await ctx.newCDPSession(page)).send('Emulation.setCPUThrottlingRate', { rate: THROTTLE });
+  await page.goto(MARKER ? `${URL_}?marker=${MARKER}` : URL_, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction('window.kart3dDemo && window.kart3dDemo.viewer', null, { timeout: 30000 });
   await page.waitForFunction(`${V}.getState().terrain === 'ok' && ${V}.getRoute() !== null`, null, { timeout: 60000 });
   return { ctx, page };
 }
 async function dropGpx(page, file, activity = '') {
-  await page.locator('#activity').selectOption(activity);
+  // «Type tur» is in the dialog of «Åpne rute» (closed until it is opened), so only a case that sets one opens it.
+  if (activity) {
+    await page.locator('#demo-open').click();
+    await page.locator('#activity').selectOption(activity);
+  }
   const text = readFileSync(join(here, '../../test/fixtures', file), 'utf8');
   await page.evaluate(({ text }) => {
     const dt = new DataTransfer();

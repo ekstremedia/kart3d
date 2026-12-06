@@ -54,8 +54,10 @@ export interface Kart3dViewerProps {
   profile?: boolean;
   /**
    * Your own marker in place of the round one: a DOM element kart3d puts at the playhead, on the ground, flat on the map and turned to
-   * the route's heading (`HostMarker`). Changing it calls `setMarker`; `null` brings the round marker back. Give the element to kart3d
-   * (make it with `document.createElement` or from a template ref that Vue does not render): it is moved into the map.
+   * the route's heading (`HostMarker`). A new object, a new `element`, `turn` or `showAtStart` calls `setMarker` (a change to the
+   * fields of a reactive object is seen; a plain object that is mutated is not: give a new one); `null` brings the round marker
+   * back. Give the element to kart3d (make it with `document.createElement` or from a template ref that Vue does not render): it
+   * is moved into the map.
    */
   marker?: HostMarker | null;
   /** The built-in controls: the rail, the flyover buttons and the elevation profile. Default true. */
@@ -201,7 +203,17 @@ export function defineKart3dViewer(loadEngine: () => Promise<RouteEngine>) {
       watch(() => props.route, (route) => guarded((v) => v.setRoute(route ? toRaw(route) : null)));
       watch(() => props.basemap, (basemap) => basemap !== undefined && guarded((v) => v.setBasemap(basemap)));
       watch(() => props.mode, (mode) => mode !== undefined && guarded((v) => v.setMode(mode)));
-      watch(() => props.marker, (marker) => guarded((v) => v.setMarker(marker ? toRaw(marker) : null)));
+      // The three fields as well as the object: `turn` and `showAtStart` changed on a reactive marker set it again.
+      watch(
+        () => {
+          const marker = props.marker;
+          return marker ? [marker, marker.element, marker.turn, marker.showAtStart] : null;
+        },
+        () => {
+          const marker = props.marker;
+          guarded((v) => v.setMarker(marker ? toRaw(marker) : null));
+        },
+      );
       // After the render (`flush: 'post'`): `setTheme` reads the CSS variables at once, and a host that sets its own attribute from the
       // same state (`<div :data-theme="t"><Kart3dViewer :theme="t" />`) has it patched on the ancestor only after this component's
       // pre-flush watchers have run, so before the render the viewer would read the old tokens.

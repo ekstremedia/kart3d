@@ -287,24 +287,32 @@ describe('the host marker at the start (showAtStart)', () => {
 describe('the map is drawn in the frame of the marker', () => {
   const redraws = (map: FakeMap): number => map.calls.filter(([n]) => n === 'redraw').length;
 
-  it('when the map drew earlier in the same animation frame (it then showed the frame before), the viewer draws it again now', () => {
+  const jumps = (map: FakeMap): number => map.calls.filter(([n]) => n === 'jumpTo').length;
+
+  it('every frame that moved the camera is drawn at once, whatever the map did before: exactly one draw per frame, after the arrow is placed', () => {
     const { viewer, frames, map } = setup({ route: NORTH, marker: { element: arrow() } });
     viewer.play();
-    const before = redraws(map);
-    // The map's own draw runs first in this frame: `render` fires at a time on or after the frame's start.
-    frames.now += 16;
-    map.fire('render'); // at the fake clock's `now`, which is the frame's timestamp
-    frames.frame(0);
-    expect(redraws(map)).toBe(before + 1);
+    const jumpsBefore = jumps(map);
+    const redrawsBefore = redraws(map);
+    // The steady case: the map's own draw, which a camera move asks for, may not come in this frame at all.
+    frames.run(500);
+    const moved = jumps(map) - jumpsBefore;
+    expect(moved).toBeGreaterThan(20);
+    expect(redraws(map) - redrawsBefore).toBe(moved);
   });
 
-  it('when it did not (the flyover ran first), it is left alone: one draw per frame, the map\'s own', () => {
-    const { viewer, frames, map } = setup({ route: NORTH, marker: { element: arrow() } });
+  it('the draw comes after the camera move and the arrow\'s placing in the same frame, never before them', () => {
+    const { viewer, frames, map, markers } = setup({ route: NORTH, marker: { element: arrow() } });
     viewer.play();
+    const order: string[] = [];
+    const jumpTo = map.jumpTo.bind(map);
+    const redraw = map.redraw.bind(map);
+    map.jumpTo = (o) => (order.push('jumpTo'), jumpTo(o));
+    map.redraw = () => (order.push('redraw'), redraw());
+    const setLngLat = markers[0]!.setLngLat.bind(markers[0]);
+    markers[0]!.setLngLat = (p) => (order.push('place'), setLngLat(p));
     frames.frame();
-    const before = redraws(map);
-    frames.run(500);
-    expect(redraws(map)).toBe(before); // the redraw of the first frame made the order right, and nothing asked for another
+    expect(order).toEqual(['jumpTo', 'place', 'redraw']);
   });
 
   it('never without a host marker: the round marker is drawn by the map in its own draw', () => {
@@ -321,7 +329,16 @@ describe('the map is drawn in the frame of the marker', () => {
     frames.run(200);
     map.fireUserMove();
     const before = redraws(map);
-    map.fire('render');
+    frames.run(300);
+    expect(redraws(map)).toBe(before);
+  });
+
+  it('not once the marker is cleared', () => {
+    const { viewer, frames, map } = setup({ route: NORTH, marker: { element: arrow() } });
+    viewer.play();
+    frames.run(200);
+    viewer.setMarker(null);
+    const before = redraws(map);
     frames.run(300);
     expect(redraws(map)).toBe(before);
   });
@@ -332,17 +349,16 @@ describe('the map is drawn in the frame of the marker', () => {
       throw new Error('Style is not done loading.');
     };
     viewer.play();
-    map.fire('render');
     frames.run(500);
     expect(viewer.getState().flyover?.failed).toBe(false);
     expect(viewer.getFlyover()?.playing).toBe(true);
   });
 
-  it('stops listening to the map\'s draws when the marker is cleared and when the viewer is destroyed', () => {
+  it('adds no listener to the map, and leaves none after clearing or destroy()', () => {
     const { viewer, map } = setup({ route: NORTH });
     const base = map.listenerCount();
     viewer.setMarker({ element: arrow() });
-    expect(map.listenerCount()).toBe(base + 1);
+    expect(map.listenerCount()).toBe(base);
     viewer.setMarker(null);
     expect(map.listenerCount()).toBe(base);
     viewer.setMarker({ element: arrow() });
@@ -468,6 +484,41 @@ describe('taking it off', () => {
     expect(() => viewer.setMarker({ element: 'nope' } as never)).toThrow(TypeError);
     expect(markers).toHaveLength(1);
     expect(markers[0]?.onMap).toBe(true);
+  });
+
+  it('a turn or showAtStart that is not a boolean throws a TypeError the same way, in the options and in setMarker', () => {
+    const map = new FakeMap();
+    const create = vi.fn(() => map);
+    const frames = new FakeFrames();
+    const deps: ViewerDeps = { hasWebGl: () => true, createMap: create, mountUi: () => () => {}, frames: { raf: frames.raf, cancelRaf: frames.cancel, now: frames.nowFn } };
+    expect(() => new RouteViewer({} as HTMLElement, { marker: { element: arrow(), turn: 'false' as never } }, deps)).toThrow(/marker\.turn/);
+    expect(() => new RouteViewer({} as HTMLElement, { marker: { element: arrow(), showAtStart: 1 as never } }, deps)).toThrow(/marker\.showAtStart/);
+    expect(create).not.toHaveBeenCalled();
+    const { viewer } = setup({ route: NORTH });
+    expect(() => viewer.setMarker({ element: arrow(), turn: 0 as never })).toThrow(TypeError);
+  });
+
+  it('a marker factory that throws does not leave the viewer half made: it exists, the round marker stays, and the map and the interface are not left behind', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const el = arrow();
+    const unmount = vi.fn();
+    const { viewer, map, roundVisibility } = setup(
+      { route: NORTH, marker: { element: el } },
+      {
+        createMarker: () => {
+          throw new Error('no marker for you');
+        },
+        mountUi: () => unmount,
+      },
+    );
+    expect(viewer.getFlyover()?.hasRoute).toBe(true);
+    expect(roundVisibility()).toBe('visible');
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(el.className).toBe('arrow');
+    viewer.destroy();
+    expect(unmount).toHaveBeenCalled();
+    expect(map.listenersAtRemove).toBe(0);
+    warn.mockRestore();
   });
 
   it('without a map (no WebGL) every part of it is a no-op', () => {

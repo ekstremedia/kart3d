@@ -3225,14 +3225,24 @@ console.log('\n== 21. A marker of the page\'s own: an arrow element on the groun
       let ts = 0;
       const raf = window.requestAnimationFrame.bind(window);
       window.requestAnimationFrame = (cb) => raf((t) => { ts = Math.round(t * 10); cb(t); });
-      v.on('frame', (f) => { window.__frames.push(f); window.__order.push(['f', ts]); });
-      v.map.on('render', () => window.__order.push(['r', ts]));
+      let last = null;
+      v.on('frame', (f) => { last = f; window.__frames.push(f); window.__order.push(['f', ts]); });
+      // At every draw: where the arrow is (its translate) and where the map puts the position of the frame that was just placed.
+      window.__spots = [];
+      v.map.on('render', () => {
+        window.__order.push(['r', ts]);
+        const a = document.querySelector('[data-demo-arrow]');
+        const m = a && last && last.playing ? /translate\(([-\d.e]+)px, ([-\d.e]+)px\)/.exec(a.style.transform) : null;
+        if (!m) return;
+        const p = v.map.project(last.position);
+        window.__spots.push([Number(m[1]), Number(m[2]), p.x, p.y]);
+      });
       window.__progress = 0;
       v.on('progress', () => window.__progress++);
     });
     return r;
   };
-  const resetRecords = (page) => page.evaluate(() => { window.__frames.length = 0; window.__order.length = 0; window.__progress = 0; });
+  const resetRecords = (page) => page.evaluate(() => { window.__frames.length = 0; window.__order.length = 0; window.__spots.length = 0; window.__progress = 0; });
 
   // ---- The arrow at the start of the route, the round marker not drawn, and a play in 3D.
   {
@@ -3251,7 +3261,7 @@ console.log('\n== 21. A marker of the page\'s own: an arrow element on the groun
     await resetRecords(page);
     await page.evaluate(() => { window.__xs = []; window.__t = setInterval(() => window.__xs.push(document.querySelector('[data-demo-arrow]').style.transform), 16); });
     await sleep(page, 2000);
-    const run = await page.evaluate(() => { clearInterval(window.__t); return { frames: window.__frames.slice(), order: window.__order.slice(), progress: window.__progress, xs: window.__xs.slice() }; });
+    const run = await page.evaluate(() => { clearInterval(window.__t); return { frames: window.__frames.slice(), order: window.__order.slice(), progress: window.__progress, xs: window.__xs.slice(), spots: window.__spots.slice() }; });
     const drawn = run.frames.filter((f) => f !== null);
     const perSecond = drawn.length / 2;
     check('host marker: the host is told about every drawn frame, at the frame rate (not the 10 Hz of progress)', perSecond >= 45 && run.progress / 2 <= 12 && perSecond > 3 * (run.progress / 2), `${perSecond.toFixed(0)} frames/s, ${(run.progress / 2).toFixed(0)} progress/s`);
@@ -3263,8 +3273,12 @@ console.log('\n== 21. A marker of the page\'s own: an arrow element on the groun
     check('host marker: while it plays the arrow is on the map and the round marker is not; the arrow keeps its own class and its one child', !!during && during.connected && during.round === 'none' && during.className.startsWith('demo-arrow') && during.children === 1, JSON.stringify(during));
     const centre = await page.evaluate(() => { const r = document.querySelector('.maplibregl-canvas').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; });
     check('host marker: following, it stays about where the camera looks (near the middle of the map)', !!during && Math.hypot(during.centre[0] - centre[0], during.centre[1] - centre[1]) < 120, JSON.stringify({ arrow: during?.centre, centre }));
-    const fractional = run.xs.filter((t) => { const m = /translate\(([-\d.e]+)px, ([-\d.e]+)px\)/.exec(t); return m && (Number(m[1]) % 1 !== 0 || Number(m[2]) % 1 !== 0); }).length;
-    check('host marker: it moves smoothly: its position changes in nearly every frame and is not rounded to whole pixels', new Set(run.xs).size > 40 && fractional > run.xs.length * 0.3, `${new Set(run.xs).size} distinct of ${run.xs.length}, fractional in ${fractional}`);
+    // While the camera follows, the arrow is held near the middle of the map by the camera itself, so its place is not what moves; what is checked is that
+    // at every draw it is exactly where the map puts the playhead of the frame just placed (the arrow and the canvas agree), and that it does not jump
+    // between draws. That it is not rounded to whole pixels is checked with the camera let go, below, where its place does change by fractions.
+    const agree = run.spots.filter(([tx, ty, px, py]) => Math.hypot(tx - px, ty - py) <= 0.05).length;
+    const jumps = run.spots.slice(1).filter(([tx, ty], i) => Math.hypot(tx - run.spots[i][0], ty - run.spots[i][1]) < 1).length;
+    check('host marker: following, at every draw the arrow is where the map puts the playhead (within 0.05 px, in 95 % of the draws or more) and moves under 1 px between draws (off-whole-pixel placing is the detached twin below)', run.spots.length > 50 && agree >= run.spots.length * 0.95 && jumps >= (run.spots.length - 1) * 0.95, `${agree} of ${run.spots.length} agree, ${jumps} of ${run.spots.length - 1} steps under 1 px, first ${JSON.stringify(run.spots[0])}`);
     check('host marker: in 3D the arrow\'s rotation is the route\'s heading less the map\'s bearing (it points up the screen while the map turns with the route)', turnError(during.rotateZ, last.heading, during.bearing) < 3, JSON.stringify({ rotateZ: during.rotateZ, heading: last.heading, bearing: during.bearing }));
     // The element and the canvas reach the screen together: in each animation frame the map draws once, after the flyover has placed the arrow
     // (so with the same camera). A map that draws first shows the frame before, and the arrow is a frame ahead of the line (about 12 px at 8x).
@@ -3363,6 +3377,52 @@ console.log('\n== 21. A marker of the page\'s own: an arrow element on the groun
     await browser.close();
   }
 
+  // ---- A steady scene: the same stretch played twice (the second time its tiles are cached), in 3D and in 2D, at 1x and 8x. In every animation
+  // frame the flyover places the arrow in, the map must draw once after it. MapLibre asks for its next draw inside a frame callback once a draw
+  // has ended clean, so left to itself it can skip a frame, and the arrow would stand a frame ahead of a canvas that did not change.
+  {
+    const { browser, page, log } = await startMarker('marker=arrow');
+    await page.evaluate(() => {
+      window.__ev = [];
+      let ts = 0;
+      const raf = window.requestAnimationFrame.bind(window);
+      window.requestAnimationFrame = (cb) => raf((t) => { ts = Math.round(t * 10); cb(t); });
+      window.kart3dDemo.viewer.on('frame', (f) => { if (f && f.playing) window.__ev.push(['f', ts]); });
+      window.kart3dDemo.viewer.map.on('render', () => window.__ev.push(['r', ts]));
+    });
+    for (const mode of ['3d', '2d']) {
+      for (const speed of [1, 8]) {
+        await page.evaluate(([m, s]) => { const v = window.kart3dDemo.viewer; v.setMode(m); v.setSpeed(s); }, [mode, speed]);
+        await sleep(page, 2500);
+        for (const pass of [1, 2]) {
+          await page.evaluate(() => { window.kart3dDemo.viewer.seek(1200); });
+          await sleep(page, 1500);
+          await page.evaluate(() => window.kart3dDemo.viewer.play());
+          await sleep(page, speed === 8 ? 3500 : 5500); // past the ease to the flyover's camera
+          await page.evaluate(() => { window.__ev.length = 0; });
+          await sleep(page, 3000);
+          const ev = await page.evaluate(() => { const e = window.__ev.slice(); window.kart3dDemo.viewer.pause(); return e; });
+          const per = new Map();
+          for (const [kind, ts] of ev) {
+            const e = per.get(ts) ?? { sawFrame: false, after: 0, before: 0 };
+            if (kind === 'f') e.sawFrame = true;
+            else if (e.sawFrame) e.after++;
+            else e.before++;
+            per.set(ts, e);
+          }
+          const fs = [...per.values()].filter((e) => e.sawFrame);
+          const noDrawAfter = fs.filter((e) => e.after === 0).length;
+          const before = fs.filter((e) => e.before > 0).length;
+          const twice = fs.filter((e) => e.after + e.before > 1).length;
+          // Pass 2 is the steady one: nothing is loading, the case MapLibre skips frames in. Pass 1 may be loading tiles, so one draw before is excused there.
+          check(`host marker (${mode}, ${speed}x, pass ${pass}${pass === 2 ? ', cached' : ''}): one map draw after the arrow's placing in every flyover frame`, fs.length > 100 && noDrawAfter === 0 && before <= 2 && twice <= 2, JSON.stringify({ frames: fs.length, noDrawAfter, drawnBeforeTheArrow: before, moreThanOnce: twice }));
+        }
+      }
+    }
+    await noErrors('host marker (steady scene, 2D and 3D, 1x and 8x): no page errors and no console errors', page, log);
+    await browser.close();
+  }
+
   // ---- The element the host keeps: given, cleared, given again, destroyed. What placing added is taken off each time.
   {
     const { browser, page, log } = await startPage({}, `${URL_}?theme=light`);
@@ -3374,6 +3434,10 @@ console.log('\n== 21. A marker of the page\'s own: an arrow element on the groun
       el.classList.add('hosts-own');
       el.style.width = '30px';
       const before = { cls: el.className, style: el.getAttribute('style'), html: el.innerHTML };
+      // MapLibre's marker puts a mousedown listener (and one for dragstart) on its element for good: how many times it is asked for one.
+      let mousedownListeners = 0;
+      const add = el.addEventListener.bind(el);
+      el.addEventListener = (type, ...rest) => { if (type === 'mousedown') mousedownListeners++; return add(type, ...rest); };
       v.setMarker({ element: el, showAtStart: true });
       await new Promise((done) => setTimeout(done, 600));
       const during = { cls: el.className, style: el.getAttribute('style'), connected: el.isConnected, round: v.map.getLayoutProperty('kart3d-route-position-marker', 'visibility') };
@@ -3387,11 +3451,12 @@ console.log('\n== 21. A marker of the page\'s own: an arrow element on the groun
       const count = document.querySelectorAll('.maplibregl-marker').length;
       v.destroy();
       await new Promise((done) => setTimeout(done, 300));
-      return { before, during, cleared, again, count, destroyed: { connected: el.isConnected, cls: el.className, style: el.getAttribute('style'), html: el.innerHTML } };
+      return { before, during, cleared, again, count, mousedownListeners, destroyed: { connected: el.isConnected, cls: el.className, style: el.getAttribute('style'), html: el.innerHTML } };
     });
     check('host marker: placed, the element has MapLibre\'s marker classes and a transform, is on the map, and the round marker is not drawn', r.during.connected && /maplibregl-marker/.test(r.during.cls) && /transform/.test(r.during.style) && r.during.round === 'none', JSON.stringify(r.during));
     check('host marker: cleared, the element is off the map and exactly as the host made it (its classes, its own style, its content), and the round marker is back', !r.cleared.connected && r.cleared.cls === r.before.cls && r.cleared.style === r.before.style && r.cleared.html === r.before.html && r.cleared.round === 'visible', JSON.stringify({ before: r.before, cleared: r.cleared }));
     check('host marker: the same element can be given again, and there is one marker on the map', r.again.connected && r.count === 1, JSON.stringify({ again: r.again, count: r.count }));
+    check('host marker: one MapLibre marker per element: given twice, it got one mousedown listener, not two (they would pile up for good)', r.mousedownListeners === 1, String(r.mousedownListeners));
     check('host marker: destroy() takes it off the map and gives it back as it was', !r.destroyed.connected && r.destroyed.cls === r.before.cls && r.destroyed.style === r.before.style && r.destroyed.html === r.before.html, JSON.stringify(r.destroyed));
     await noErrors('host marker (cleared, given again, destroyed): no page errors and no console errors', page, log);
     await browser.close();

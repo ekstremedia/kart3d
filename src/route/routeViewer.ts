@@ -113,7 +113,7 @@ export class RouteViewer extends MapViewer {
     if (options.onFrame) this.extra.on('frame', options.onFrame);
     if (this.map) {
       this.layers = new RouteLayers(this.map, () => this.mapColors());
-      this.hostMarker = new HostMarkerPlacer(this.map, deps.createMarker, (deps.frames ?? pageFrames()).now);
+      this.hostMarker = new HostMarkerPlacer(this.map, deps.createMarker);
       this.hostMarker.set(options.marker ?? null);
       this.layers.setPositionMarkerShown(!this.hostMarker.active);
       this.startFlyover(this.map, this.layers, deps);
@@ -139,11 +139,11 @@ export class RouteViewer extends MapViewer {
       referenceHeight: (metres) => profileHeightAt(this.profile?.data ?? null, metres),
       showAtStart: () => this.hostMarker?.showAtStart === true,
       // Only a DOM marker needs it: the round marker is drawn by the map itself, in the same draw as the camera.
-      drawNow: (frameStart) => {
-        // The map draws in an animation frame of its own: when that ran before this one it drew the camera of the frame before, and the
-        // DOM marker placed now would be one frame ahead of the canvas. Draw now, once; the next frame is asked for before the map's
-        // draw is (see `FlyoverController.frame`), so the flyover then runs first and no more redraws are needed.
-        if (!this.hostMarker?.active || !this.hostMarker.drawnSince(frameStart)) return;
+      drawNow: () => {
+        // The DOM marker is placed in this frame, so the canvas must show this frame's camera too, and the map's own draw (asked for
+        // by the camera move) can come a frame late: once a draw has ended clean, MapLibre asks for the next one inside a frame
+        // callback, which runs a frame later. `redraw` draws now and cancels that request, so there is still one draw per frame.
+        if (!this.hostMarker?.active) return;
         try {
           map.redraw();
         } catch {

@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, expect, it, vi } from 'vitest';
-import { HOST_MARKER_ALIGNMENT, HostMarkerPlacer, assertHostMarker } from '../../src/map/hostMarker.js';
+import { HOST_MARKER_ALIGNMENT, HostMarkerPlacer, assertHostMarker, markerFactory } from '../../src/map/hostMarker.js';
 import type { MarkerFactory } from '../../src/map/hostMarker.js';
 import type { FlyoverFrame } from '../../src/flyover/types.js';
 import { FakeMap } from '../helpers/fakeMap.js';
@@ -174,5 +174,118 @@ describe('assertHostMarker', () => {
     for (const bad of [{}, { element: 'x' }, { element: {} }, arrow(), 'arrow', 7, true, [], { element: null }]) {
       expect(() => assertHostMarker(bad)).toThrow(TypeError);
     }
+  });
+
+  it('throws a TypeError for a turn or showAtStart that is given and is not a boolean', () => {
+    for (const bad of ['false', 0, 1, null, {}, []]) {
+      expect(() => assertHostMarker({ element: arrow(), turn: bad })).toThrow(/marker\.turn/);
+      expect(() => assertHostMarker({ element: arrow(), showAtStart: bad })).toThrow(/marker\.showAtStart/);
+    }
+    expect(() => assertHostMarker({ element: arrow(), turn: undefined, showAtStart: undefined })).not.toThrow();
+  });
+});
+
+describe('a marker that cannot be made', () => {
+  it('is told, leaves nothing on the element, and the marker is not active (the round one stays)', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const element = arrow();
+    element.style.transform = 'scale(2)';
+    const factory: MarkerFactory = (_map, init) => {
+      init.element.classList.add('maplibregl-marker');
+      init.element.style.opacity = '0.5';
+      throw new Error('boom');
+    };
+    const placer = new HostMarkerPlacer(new FakeMap(), factory);
+    expect(() => placer.set({ element })).not.toThrow();
+    expect(placer.active).toBe(false);
+    expect(element.className).toBe('arrow');
+    expect(element.style.transform).toBe('scale(2)');
+    expect(element.style.opacity).toBe('');
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(() => placer.place(frame(10, 0))).not.toThrow();
+    warn.mockRestore();
+  });
+});
+
+describe('markerFactory: one marker per element', () => {
+  /** What MapLibre's `Marker` does that matters here: classes and two listeners at construction, and nothing undone by `remove()`. */
+  class RealLike {
+    static made = 0;
+    rotation = 0;
+    mapsAddedTo: unknown[] = [];
+    constructor(readonly element: HTMLElement) {
+      RealLike.made++;
+      element.classList.add('maplibregl-marker', 'maplibregl-marker-anchor-center');
+      element.addEventListener('mousedown', (e) => e.preventDefault());
+      element.addEventListener('dragstart', (e) => e.preventDefault());
+    }
+    setLngLat(): this {
+      return this;
+    }
+    setRotation(degrees: number): this {
+      this.rotation = degrees;
+      return this;
+    }
+    addTo(map: unknown): this {
+      this.mapsAddedTo.push(map);
+      return this;
+    }
+    remove(): this {
+      return this;
+    }
+  }
+
+  it('makes the real marker once for an element, however often it is given, so its listeners do not pile up', () => {
+    RealLike.made = 0;
+    const raw: RealLike[] = [];
+    const factory = markerFactory((i) => {
+      const marker = new RealLike(i.element);
+      raw.push(marker);
+      return marker;
+    });
+    const map = new FakeMap();
+    const element = arrow();
+    const listeners = vi.spyOn(element, 'addEventListener');
+    for (let i = 0; i < 3; i++) {
+      const placer = new HostMarkerPlacer(map, factory);
+      placer.set({ element });
+      placer.place(frame(10, 90));
+      placer.destroy();
+    }
+    expect(RealLike.made).toBe(1);
+    expect(listeners).toHaveBeenCalledTimes(2); // one mousedown and one dragstart, not six
+    expect(raw).toHaveLength(1);
+    expect(raw[0]?.mapsAddedTo).toHaveLength(3);
+  });
+
+  it('puts back the classes the placer took off, and starts the rotation from 0 again', () => {
+    const raw: RealLike[] = [];
+    const factory = markerFactory((i) => {
+      const marker = new RealLike(i.element);
+      raw.push(marker);
+      return marker;
+    });
+    const element = arrow();
+    const placer = new HostMarkerPlacer(new FakeMap(), factory);
+    placer.set({ element });
+    placer.place(frame(10, 90));
+    expect(raw[0]?.rotation).toBe(90);
+    expect(element.classList.contains('maplibregl-marker')).toBe(true);
+    placer.set(null);
+    expect(element.className).toBe('arrow');
+    placer.set({ element, turn: false });
+    expect(element.className).toBe('arrow maplibregl-marker maplibregl-marker-anchor-center');
+    expect(raw[0]?.rotation).toBe(0);
+  });
+
+  it('makes a marker of its own for each element', () => {
+    RealLike.made = 0;
+    const factory = markerFactory((i) => new RealLike(i.element));
+    const map = new FakeMap();
+    for (const element of [arrow(), arrow()]) {
+      const placer = new HostMarkerPlacer(map, factory);
+      placer.set({ element });
+    }
+    expect(RealLike.made).toBe(2);
   });
 });

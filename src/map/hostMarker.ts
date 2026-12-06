@@ -90,12 +90,61 @@ export function isElement(value: unknown): value is HTMLElement {
   return typeof value === 'object' && value !== null && (value as { nodeType?: unknown }).nodeType === 1;
 }
 
-/** Throws a `TypeError` for a host marker that is not `null`, `undefined` or an object with an `element`. Called before anything is made. */
+/**
+ * Throws a `TypeError` for a host marker that is not `null`, `undefined` or an object with an `element` that is a DOM element, and
+ * for a `turn` or `showAtStart` that is given and is not a boolean (a string such as `'false'` would otherwise count as true or
+ * false by accident). Called before anything is made.
+ */
 export function assertHostMarker(marker: unknown): asserts marker is HostMarker | null | undefined {
   if (marker === null || marker === undefined) return;
   if (typeof marker !== 'object' || !isElement((marker as { element?: unknown }).element)) {
     throw new TypeError('kart3d: marker must be null or an object with an `element` that is a DOM element.');
   }
+  for (const name of ['turn', 'showAtStart'] as const) {
+    const value = (marker as Record<string, unknown>)[name];
+    if (value !== undefined && typeof value !== 'boolean') {
+      throw new TypeError(`kart3d: marker.${name} must be a boolean when it is given.`);
+    }
+  }
+}
+
+/** What `markerFactory` needs of a MapLibre `Marker`: the class itself satisfies it, a test's fake does too. */
+export interface RawMarker {
+  setLngLat(lngLat: [number, number]): unknown;
+  setRotation(degrees: number): unknown;
+  addTo(map: MapLike): unknown;
+  remove(): unknown;
+}
+
+/**
+ * The `MarkerFactory` over a constructor of real markers, with ONE marker per element: a MapLibre `Marker` puts two listeners
+ * on its element that it never takes off (a press must not drag the map), so a marker made anew for the same element at every
+ * `setMarker` would pile them up. The marker is kept for its element (weakly) and used again; what its constructor put on the
+ * element (`maplibregl-marker` and the anchor class), which `HostMarkerPlacer` takes off when the marker is cleared, is put back,
+ * and the rotation starts from 0 as in a new marker.
+ */
+export function markerFactory(construct: (init: MarkerInit) => RawMarker): MarkerFactory {
+  const made = new WeakMap<HTMLElement, { marker: RawMarker; classes: string[] }>();
+  return (map, init) => {
+    const { element } = init;
+    let entry = made.get(element);
+    if (entry) {
+      for (const name of entry.classes) element.classList.add(name);
+      entry.marker.setRotation(0);
+    } else {
+      const before = new Set(element.classList);
+      const marker = construct(init);
+      entry = { marker, classes: [...element.classList].filter((name) => !before.has(name)) };
+      made.set(element, entry);
+    }
+    const { marker } = entry;
+    return {
+      setLngLat: (lngLat) => marker.setLngLat(lngLat),
+      setRotation: (degrees) => marker.setRotation(degrees),
+      show: () => marker.addTo(map),
+      remove: () => marker.remove(),
+    };
+  };
 }
 
 /** Places the host's element at each frame. One per route viewer; it holds at most one element at a time. */
@@ -103,23 +152,10 @@ export class HostMarkerPlacer {
   private placed: Placed | null = null;
   private warned = false;
 
-  /** When the map last drew, on the page's clock (`now`); only kept while a marker is set. */
-  private drawnAt = Number.NEGATIVE_INFINITY;
-  private readonly onRender = (): void => {
-    this.drawnAt = this.now();
-  };
-
-  /** `now` is the page's clock in milliseconds, the one an animation frame's timestamp is on (`performance.now`). */
   constructor(
     private readonly map: MapLike,
     private readonly createMarker: MarkerFactory | undefined,
-    private readonly now: () => number = () => 0,
   ) {}
-
-  /** The map has drawn at or after `since` (an animation frame's timestamp): in that frame it drew before the caller did. */
-  drawnSince(since: number): boolean {
-    return this.drawnAt >= since;
-  }
 
   /** A host marker is set and can be drawn: kart3d's own round marker is left out. */
   get active(): boolean {
@@ -137,15 +173,22 @@ export class HostMarkerPlacer {
     if (!host || !this.createMarker) return;
     const { element } = host;
     const untouched: Untouched = { classes: new Set(element.classList), transform: element.style.transform, opacity: element.style.opacity };
-    const marker = this.createMarker(this.map, {
-      element,
-      rotationAlignment: HOST_MARKER_ALIGNMENT,
-      pitchAlignment: HOST_MARKER_ALIGNMENT,
-      subpixelPositioning: true,
-    });
+    let marker: MarkerLike;
+    try {
+      marker = this.createMarker(this.map, {
+        element,
+        rotationAlignment: HOST_MARKER_ALIGNMENT,
+        pitchAlignment: HOST_MARKER_ALIGNMENT,
+        subpixelPositioning: true,
+      });
+    } catch (error) {
+      // A marker that cannot be made must not take the viewer down with it (this runs in its constructor): the round marker stays,
+      // and whatever the factory put on the element before it threw is taken off again.
+      this.restore(element, untouched);
+      console.warn('kart3d: the host marker could not be made; the round marker stays.', error);
+      return;
+    }
     this.placed = { host, turn: host.turn !== false, marker, untouched, onMap: false, heading: null };
-    this.drawnAt = Number.NEGATIVE_INFINITY;
-    this.map.on('render', this.onRender);
   }
 
   /** Puts the element at the frame's position, turned to its heading (unless the host turns it), and on the map if it was off. */
@@ -183,10 +226,12 @@ export class HostMarkerPlacer {
     const placed = this.placed;
     if (!placed) return;
     this.placed = null;
-    this.map.off('render', this.onRender);
     this.guarded(() => placed.marker.remove());
-    const { element } = placed.host;
-    const { untouched } = placed;
+    this.restore(placed.host.element, placed.untouched);
+  }
+
+  /** Gives the element back as it was before it was a marker: MapLibre's classes off, its own `transform` and `opacity` back. */
+  private restore(element: HTMLElement, untouched: Untouched): void {
     for (const name of [...element.classList]) {
       if (name.startsWith(MAPLIBRE_MARKER_CLASS_PREFIX) && !untouched.classes.has(name)) element.classList.remove(name);
     }
