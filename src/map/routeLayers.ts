@@ -39,6 +39,10 @@ const zoomWidth = (low: number, high: number) => ['interpolate', ['linear'], ['z
 
 export class RouteLayers {
   private added = false;
+  /** The round position marker is drawn (false while a host's own marker stands in for it). */
+  private positionShown = true;
+  /** Where the flyover last put the marker, kept for when the round one is shown again. */
+  private lastPosition: [number, number] | null = null;
 
   /** `colors` is asked for when the layers are made and again by `refreshColors()`. */
   constructor(
@@ -70,6 +74,7 @@ export class RouteLayers {
     // A new route starts unwalked.
     this.source(ROUTE_SOURCE_IDS.walked)?.setData(EMPTY_LINES);
     this.source(ROUTE_SOURCE_IDS.position)?.setData(EMPTY_POINTS);
+    this.lastPosition = null;
   }
 
   /**
@@ -77,7 +82,37 @@ export class RouteLayers {
    * before the route has been drawn (the layers, and perhaps the style, are not there yet).
    */
   setPosition(lonLat: [number, number] | null): void {
+    this.lastPosition = lonLat;
+    // A host's own marker stands in for the round one: nothing is drawn, so no point is sent to the map every frame.
+    if (!this.added || !this.positionShown) return;
+    this.drawPosition();
+  }
+
+  /**
+   * Shows or hides the round position marker (a host's own marker replaces it). Hidden, the layer is not drawn and the source is not
+   * updated; shown again, the layer is back at the position the flyover last gave. Does nothing to the map before the route is drawn
+   * (`ensure` applies it) and while the map has no style (`syncPositionMarker` applies it again).
+   */
+  setPositionMarkerShown(shown: boolean): void {
+    if (this.positionShown === shown) return;
+    this.positionShown = shown;
+    this.syncPositionMarker();
+  }
+
+  /** Puts the round marker's visibility, and its point, as `setPositionMarkerShown` and the flyover last left them. */
+  syncPositionMarker(): void {
     if (!this.added) return;
+    try {
+      this.map.setLayoutProperty(ROUTE_LAYER_IDS.position, 'visibility', this.positionShown ? 'visible' : 'none');
+    } catch {
+      // The map has no style (its graphics context is lost): it makes the layer again from what it had, and the next style load calls this again.
+      return;
+    }
+    if (this.positionShown) this.drawPosition();
+  }
+
+  private drawPosition(): void {
+    const lonLat = this.lastPosition;
     const data: PointCollection = lonLat
       ? { type: 'FeatureCollection', features: [{ type: 'Feature', properties: { kind: 'end' }, geometry: { type: 'Point', coordinates: lonLat } }] }
       : EMPTY_POINTS;
@@ -151,6 +186,7 @@ export class RouteLayers {
       id: ROUTE_LAYER_IDS.position,
       type: 'circle',
       source: ROUTE_SOURCE_IDS.position,
+      layout: { visibility: this.positionShown ? 'visible' : 'none' },
       paint: { 'circle-radius': 8, 'circle-color': c.position, 'circle-stroke-color': c.positionStroke, 'circle-stroke-width': 2.5 },
     });
     this.added = true;

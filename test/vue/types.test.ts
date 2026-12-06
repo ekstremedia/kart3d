@@ -1,7 +1,8 @@
 import { describe, expectTypeOf, it } from 'vitest';
 import type { Kart3dViewer, Kart3dViewerInstance, Kart3dViewerProps } from '../../src/vue/index.js';
 import type { RouteViewer } from '../../src/route/routeViewer.js';
-import type { CutEvent, FlyoverProgress } from '../../src/flyover/types.js';
+import type { CutEvent, FlyoverFrame, FlyoverProgress } from '../../src/flyover/types.js';
+import type { HostMarker } from '../../src/map/hostMarker.js';
 import type { RouteViewerState, ViewerError } from '../../src/map/viewer.js';
 import type { ProfileInfo } from '../../src/terrain/profileLoader.js';
 
@@ -17,6 +18,7 @@ describe('<Kart3dViewer> event payloads are typed', () => {
     expectTypeOf<Payload<'onProgress'>>().toEqualTypeOf<FlyoverProgress>();
     expectTypeOf<Payload<'onCut'>>().toEqualTypeOf<CutEvent>();
     expectTypeOf<Payload<'onProfile'>>().toEqualTypeOf<ProfileInfo>();
+    expectTypeOf<Payload<'onFrame'>>().toEqualTypeOf<FlyoverFrame | null>();
     expectTypeOf<Payload<'onReady'>>().toEqualTypeOf<RouteViewer>();
     expectTypeOf<Payload<'onError'>>().toEqualTypeOf<Error | ViewerError>();
   });
@@ -38,6 +40,8 @@ describe('the exported prop and instance types', () => {
     expectTypeOf<Props['theme']>().toExtend<Kart3dViewerProps['theme']>();
     expectTypeOf<Props['profile']>().toExtend<Kart3dViewerProps['profile']>();
     expectTypeOf<Props['route']>().toExtend<Kart3dViewerProps['route']>();
+    expectTypeOf<Kart3dViewerProps['marker']>().toEqualTypeOf<HostMarker | null | undefined>();
+    expectTypeOf<Props['marker']>().toExtend<Kart3dViewerProps['marker']>();
   });
 
   it('a template ref gives the viewer, null until it exists', () => {

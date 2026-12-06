@@ -19,6 +19,7 @@ function fakeViewer(initialState: Record<string, unknown> = { mode: '3d', ready:
     setBasemap: vi.fn(),
     setMode: vi.fn(),
     setTheme: vi.fn(),
+    setMarker: vi.fn(),
     destroy: vi.fn(),
     play: vi.fn(),
     getState: () => state,
@@ -246,6 +247,76 @@ describe('Kart3dViewer', () => {
     expect(wrapper.emitted('progress')).toEqual([[{ metres: 5 }]]);
     expect(wrapper.emitted('cut')).toEqual([[{ from: 1 }]]);
     expect(wrapper.emitted('profile')).toEqual([[{ status: 'ready' }]]);
+  });
+
+  it('hands the viewer the host\'s marker as an option, and follows the marker prop through setMarker', async () => {
+    const a = { element: document.createElement('div'), showAtStart: true };
+    const b = { element: document.createElement('div'), turn: false };
+    const s = setup();
+    const wrapper = mountIt(s, { marker: a });
+    s.release();
+    await flushPromises();
+    expect(s.createRouteViewer.mock.calls[0]?.[1]).toEqual({ controls: true, fullscreen: true, autoplay: false, marker: a });
+    expect(s.fake.viewer.setMarker).not.toHaveBeenCalled();
+    await wrapper.setProps({ marker: b });
+    expect(s.fake.viewer.setMarker).toHaveBeenLastCalledWith(b);
+    await wrapper.setProps({ marker: null });
+    expect(s.fake.viewer.setMarker).toHaveBeenLastCalledWith(null);
+    expect(s.createRouteViewer).toHaveBeenCalledTimes(1);
+  });
+
+  it('gives the viewer the plain marker object, not the reactive proxy of a ref', async () => {
+    const element = document.createElement('div');
+    const marker = ref({ element });
+    const s = setup();
+    const Host = defineComponent({ setup: () => () => h(s.Component, { marker: marker.value }) });
+    mounted.push(mount(Host));
+    s.release();
+    await flushPromises();
+    const given = (s.createRouteViewer.mock.calls[0]?.[1] as { marker: { element: HTMLElement } }).marker;
+    expect(isReactive(given)).toBe(false);
+    expect(given.element).toBe(element);
+  });
+
+  it('a marker given before the engine has loaded is not lost', async () => {
+    const a = { element: document.createElement('div') };
+    const s = setup();
+    const wrapper = mountIt(s);
+    await wrapper.setProps({ marker: a });
+    s.release();
+    await flushPromises();
+    expect((s.createRouteViewer.mock.calls[0]?.[1] as { marker?: unknown }).marker).toBe(a);
+  });
+
+  it('reports a marker the viewer refuses as an error event, and carries on', async () => {
+    const s = setup();
+    s.fake.viewer.setMarker.mockImplementation(() => {
+      throw new TypeError('bad marker');
+    });
+    const wrapper = mountIt(s);
+    s.release();
+    await flushPromises();
+    await wrapper.setProps({ marker: { element: document.createElement('div') } });
+    expect(wrapper.emitted('error')?.[0]?.[0]).toBeInstanceOf(TypeError);
+  });
+
+  it('sends frames as the frame event only when the host listens, as an option so the first frame is not missed', async () => {
+    const quiet = setup();
+    mountIt(quiet);
+    quiet.release();
+    await flushPromises();
+    expect(quiet.createRouteViewer.mock.calls[0]?.[1]).not.toHaveProperty('onFrame');
+
+    const listening = setup();
+    const onFrame = vi.fn();
+    const wrapper = mountIt(listening, {}, { onFrame });
+    listening.release();
+    await flushPromises();
+    const option = (listening.createRouteViewer.mock.calls[0]?.[1] as { onFrame: (f: unknown) => void }).onFrame;
+    option({ progress_m: 5 });
+    option(null);
+    expect(wrapper.emitted('frame')).toEqual([[{ progress_m: 5 }], [null]]);
+    expect(onFrame).toHaveBeenCalledTimes(2);
   });
 
   it('does not ask for the profile (which fetches terrain tiles) when nobody listens and there are no controls', async () => {

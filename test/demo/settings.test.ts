@@ -19,7 +19,18 @@ function fakeStorage(initial: Record<string, string> = {}, throws = false) {
 
 describe('parseQuery', () => {
   it('has the controls on, no frame-time readout and no forced theme by default', () => {
-    expect(parseQuery('')).toEqual({ controls: true, hud: false, theme: null });
+    expect(parseQuery('')).toEqual({ controls: true, hud: false, theme: null, marker: false, markerStart: false, markerTurn: true });
+  });
+
+  it('puts the page\'s own arrow on the route only with marker=arrow; markerStart=1 shows it at the start, markerTurn=0 does not let the viewer turn it', () => {
+    expect(parseQuery('?marker=arrow').marker).toBe(true);
+    expect(parseQuery('?marker=round').marker).toBe(false);
+    expect(parseQuery('?marker=').marker).toBe(false);
+    expect(parseQuery('?markerStart=1').markerStart).toBe(true);
+    expect(parseQuery('?markerStart=0').markerStart).toBe(false);
+    expect(parseQuery('?markerTurn=0').markerTurn).toBe(false);
+    expect(parseQuery('?markerTurn=1').markerTurn).toBe(true);
+    expect(parseQuery('?markerTurn=').markerTurn).toBe(true);
   });
 
   it('turns the controls off only with controls=0, and the readout on only with hud=1', () => {
@@ -41,7 +52,7 @@ describe('parseQuery', () => {
   });
 
   it('reads the options together', () => {
-    expect(parseQuery('?controls=0&hud=1&theme=dark')).toEqual({ controls: false, hud: true, theme: 'dark' });
+    expect(parseQuery('?controls=0&hud=1&theme=dark')).toEqual({ controls: false, hud: true, theme: 'dark', marker: false, markerStart: false, markerTurn: true });
   });
 });
 

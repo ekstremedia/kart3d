@@ -10,7 +10,9 @@ import { validateRoute } from '../core/route.js';
 import { createEmitter } from '../map/emitter.js';
 import type { Emitter } from '../map/emitter.js';
 import { FlyoverController } from '../flyover/FlyoverController.js';
-import type { CutEvent, FlyoverProgress, FlyoverSpeed, FlyoverState } from '../flyover/types.js';
+import type { CutEvent, FlyoverFrame, FlyoverProgress, FlyoverSpeed, FlyoverState } from '../flyover/types.js';
+import { HostMarkerPlacer, assertHostMarker } from '../map/hostMarker.js';
+import type { HostMarker } from '../map/hostMarker.js';
 import { pageFrames, pageReducedMotion, pageVisibility } from '../flyover/env.js';
 import { NO_PROFILE, loadProfile } from '../terrain/profileLoader.js';
 import type { ProfileInfo } from '../terrain/profileLoader.js';
@@ -40,9 +42,19 @@ export interface RouteViewerOptions extends MapViewerOptions {
    * the built-in controls (`controls: false`) there is neither.
    */
   profile?: boolean;
+  /**
+   * Your own marker, in place of kart3d's round one: a DOM element kart3d puts on the ground at the playhead, flat on the map and turned
+   * to the route's heading. See `HostMarker`. Change it later with `setMarker`. Default: none, the round marker.
+   */
+  marker?: HostMarker | null;
+  /**
+   * Called for every frame the flyover draws, at the frame rate, with where the marker belongs, and with null when it is hidden: the
+   * `frame` event, from the start (a listener added with `on` misses the frame a route given in `route` draws at the start).
+   */
+  onFrame?: (frame: FlyoverFrame | null) => void;
 }
 
-type ExtraEvents = { progress: FlyoverProgress; cut: CutEvent; profile: ProfileInfo };
+type ExtraEvents = { progress: FlyoverProgress; cut: CutEvent; profile: ProfileInfo; frame: FlyoverFrame | null };
 
 /** The options of `setRoute`. */
 export interface SetRouteOptions {
@@ -75,6 +87,8 @@ export class RouteViewer extends MapViewer {
   private drawn = false;
   private readonly drawBudget: number;
   private flyover: FlyoverController | null = null;
+  /** Places the host's own marker; made with the flyover, so only a viewer with a map has one. */
+  private hostMarker: HostMarkerPlacer | null = null;
   private profile: ProfileInfo = NO_PROFILE;
   private profileAbort: AbortController | null = null;
   /** The validated route the profile is (to be) made of, and whether its load has started. */
@@ -91,12 +105,17 @@ export class RouteViewer extends MapViewer {
     // Bad input must throw before a map and a UI exist, or they would be left behind.
     const drawBudget = options.drawBudget ?? DEFAULT_DRAW_BUDGET;
     const initial = prepare(options.route ?? null, drawBudget);
+    assertHostMarker(options.marker);
     super(element, options, deps);
     this.drawBudget = drawBudget;
     this.autoplay = options.autoplay ?? false;
     this.viewerDeps = deps;
+    if (options.onFrame) this.extra.on('frame', options.onFrame);
     if (this.map) {
       this.layers = new RouteLayers(this.map, () => this.mapColors());
+      this.hostMarker = new HostMarkerPlacer(this.map, deps.createMarker, (deps.frames ?? pageFrames()).now);
+      this.hostMarker.set(options.marker ?? null);
+      this.layers.setPositionMarkerShown(!this.hostMarker.active);
       this.startFlyover(this.map, this.layers, deps);
     }
     if (options.route) this.show(options.route, initial.valid, initial.features, true);
@@ -118,10 +137,29 @@ export class RouteViewer extends MapViewer {
       getMode: () => this.getState().mode,
       showWholeRoute: () => this.fitRoute(),
       referenceHeight: (metres) => profileHeightAt(this.profile?.data ?? null, metres),
+      showAtStart: () => this.hostMarker?.showAtStart === true,
+      // Only a DOM marker needs it: the round marker is drawn by the map itself, in the same draw as the camera.
+      drawNow: (frameStart) => {
+        // The map draws in an animation frame of its own: when that ran before this one it drew the camera of the frame before, and the
+        // DOM marker placed now would be one frame ahead of the canvas. Draw now, once; the next frame is asked for before the map's
+        // draw is (see `FlyoverController.frame`), so the flyover then runs first and no more redraws are needed.
+        if (!this.hostMarker?.active || !this.hostMarker.drawnSince(frameStart)) return;
+        try {
+          map.redraw();
+        } catch {
+          // A map that cannot draw now (a style half loaded): the frame goes on, the next draw is the map's own.
+        }
+      },
     });
     controller.on('state', (flyover) => this.setState({ flyover }));
     controller.on('progress', (p) => this.extra.emit('progress', p));
     controller.on('cut', (c) => this.extra.emit('cut', c));
+    controller.on('frame', (frame) => {
+      // The host's element first, so a listener that reads it hears it where the frame puts it.
+      if (frame) this.hostMarker?.place(frame);
+      else this.hostMarker?.hide();
+      this.extra.emit('frame', frame);
+    });
     this.flyover = controller;
     this.setState({ flyover: controller.getSnapshot() });
   }
@@ -131,12 +169,13 @@ export class RouteViewer extends MapViewer {
     return super.getState() as RouteViewerState;
   }
 
-  /** Subscribes to `state` (with the flyover's discrete state), `progress` (throttled), `cut` (a gap is crossed) and `profile`. Returns the unsubscribe function. */
+  /** Subscribes to `state` (with the flyover's discrete state), `progress` (throttled), `frame` (every drawn frame, null when the marker is hidden), `cut` (a gap is crossed) and `profile`. Returns the unsubscribe function. */
   override on(event: 'state', listener: (payload: RouteViewerState) => void): () => void;
   override on(event: 'progress', listener: (payload: FlyoverProgress) => void): () => void;
+  override on(event: 'frame', listener: (payload: FlyoverFrame | null) => void): () => void;
   override on(event: 'cut', listener: (payload: CutEvent) => void): () => void;
   override on(event: 'profile', listener: (payload: ProfileInfo) => void): () => void;
-  override on(event: 'state' | 'progress' | 'cut' | 'profile', listener: (payload: never) => void): () => void {
+  override on(event: 'state' | 'progress' | 'frame' | 'cut' | 'profile', listener: (payload: never) => void): () => void {
     if (event === 'state') return super.on('state', listener as (payload: ViewerState) => void);
     // Someone wants the profile: start it first, so the listener hears the changes after this moment (read the current one with getProfile()).
     if (event === 'profile') this.ensureProfile();
@@ -146,9 +185,10 @@ export class RouteViewer extends MapViewer {
   /** Removes a listener added with `on` (the function `on` returned does the same). */
   override off(event: 'state', listener: (payload: RouteViewerState) => void): void;
   override off(event: 'progress', listener: (payload: FlyoverProgress) => void): void;
+  override off(event: 'frame', listener: (payload: FlyoverFrame | null) => void): void;
   override off(event: 'cut', listener: (payload: CutEvent) => void): void;
   override off(event: 'profile', listener: (payload: ProfileInfo) => void): void;
-  override off(event: 'state' | 'progress' | 'cut' | 'profile', listener: (payload: never) => void): void {
+  override off(event: 'state' | 'progress' | 'frame' | 'cut' | 'profile', listener: (payload: never) => void): void {
     if (event === 'state') super.off('state', listener as (payload: ViewerState) => void);
     else this.extra.off(event, listener as never);
   }
@@ -189,6 +229,22 @@ export class RouteViewer extends MapViewer {
    */
   setNorthUp(northUp: boolean): void {
     this.flyover?.setNorthUp(northUp);
+  }
+
+  /**
+   * Your own marker in place of the round one, or the round one back with `null`: a DOM element kart3d puts at the playhead on every
+   * frame, on the ground, flat on the map and turned to the route's heading (`HostMarker`). Takes the one before off the map. Throws a
+   * `TypeError` for anything but `null` or an object with an `element`, and leaves things as they were then. A marker set while the
+   * flyover is paused or idle is placed at once (at the playhead, or with `showAtStart` at the start of the route). Does nothing
+   * without a map.
+   */
+  setMarker(marker: HostMarker | null): void {
+    assertHostMarker(marker);
+    const placer = this.hostMarker;
+    if (this.destroyed || !placer) return;
+    placer.set(marker ?? null);
+    this.layers?.setPositionMarkerShown(!placer.active);
+    this.flyover?.refreshFrame();
   }
 
   /** The graphics context is lost: the flyover is paused and may not run (or move the camera) until the browser gives it back. */
@@ -262,6 +318,7 @@ export class RouteViewer extends MapViewer {
 
   protected override onStyleReady(): void {
     this.draw();
+    this.layers?.syncPositionMarker(); // a visibility set while the map had no style
   }
 
   /** The theme changed (or was asked for again): the route and the walked line take the colours the host's variables give now. */
@@ -308,6 +365,8 @@ export class RouteViewer extends MapViewer {
     this.profileAbort = null;
     this.flyover?.destroy();
     this.flyover = null;
+    this.hostMarker?.destroy(); // the host's element is taken off the map before the map is removed
+    this.hostMarker = null;
     this.extraEmitter?.clear();
     this.layers?.destroy();
     this.layers = null;

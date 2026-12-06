@@ -90,6 +90,13 @@ export interface MapLike {
    * (`movestart`, and `rotatestart` if it turns) and finishes when the context is back, like `zoomIn`.
    */
   resetNorth(options?: CameraOptionsLike, eventData?: { originalEvent?: unknown }): unknown;
+  /**
+   * Draws the map now, in the middle of the caller's own frame, and drops the draw that `jumpTo` had asked for next frame (no second
+   * one is made). Without it a DOM element placed in the same frame as a camera move is shown with the canvas of the frame before: the
+   * map draws in its own animation frame, which runs ahead of the flyover's. MapLibre 6.21's `redraw()` does nothing while the map
+   * has no style (a lost graphics context) and returns the map.
+   */
+  redraw(): unknown;
   getContainer(): { clientWidth: number; clientHeight: number };
   /** The element the map's own gestures listen on (wheel, touch, mouse). */
   getCanvasContainer(): { addEventListener(type: string, listener: (event: any) => void, options?: any): void; removeEventListener(type: string, listener: (event: any) => void, options?: any): void };

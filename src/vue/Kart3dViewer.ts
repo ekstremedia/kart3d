@@ -10,7 +10,7 @@
  * It is a `defineComponent` in a `.ts` file, not a `.vue` file: a single-file component would
  * need Vue's compiler in the library build, for a component that is one `<div>`.
  *
- * Only `route`, `basemap`, `mode` and `theme` are followed after the viewer exists. `strings`,
+ * Only `route`, `basemap`, `mode`, `theme` and `marker` are followed after the viewer exists. `strings`,
  * `profile`, `controls`, `fullscreen`, `autoplay`, `sources` and `drawBudget` are read once, when the viewer is
  * made; give the component a new `:key` to make a new viewer with new values.
  */
@@ -18,7 +18,8 @@
 import { defineComponent, getCurrentInstance, h, onBeforeUnmount, onMounted, shallowRef, toRaw, watch } from 'vue';
 import type { PropType } from 'vue';
 import type { RouteDocument } from '../core/route.js';
-import type { CutEvent, FlyoverProgress } from '../flyover/types.js';
+import type { CutEvent, FlyoverFrame, FlyoverProgress } from '../flyover/types.js';
+import type { HostMarker } from '../map/hostMarker.js';
 import type { RouteViewer, RouteViewerOptions } from '../route/routeViewer.js';
 import type { SourcesConfig } from '../map/sources.js';
 import type { ThemeSetting } from '../map/mapTheme.js';
@@ -32,7 +33,7 @@ export interface RouteEngine {
   createRouteViewer(element: HTMLElement, options?: RouteViewerOptions): RouteViewer;
 }
 
-/** The props of `<Kart3dViewer>`. Only `route`, `basemap`, `mode` and `theme` are followed after the viewer exists; the others are read once. */
+/** The props of `<Kart3dViewer>`. Only `route`, `basemap`, `mode`, `theme` and `marker` are followed after the viewer exists; the others are read once. */
 export interface Kart3dViewerProps {
   /** The route to show; null for none. Changing it calls `setRoute` on the viewer. */
   route?: RouteDocument | null;
@@ -51,6 +52,12 @@ export interface Kart3dViewerProps {
   theme?: 'auto' | 'light' | 'dark';
   /** Whether the elevation profile starts shown. Unset: shown, but hidden in a box under 420 px high. Read once. */
   profile?: boolean;
+  /**
+   * Your own marker in place of the round one: a DOM element kart3d puts at the playhead, on the ground, flat on the map and turned to
+   * the route's heading (`HostMarker`). Changing it calls `setMarker`; `null` brings the round marker back. Give the element to kart3d
+   * (make it with `document.createElement` or from a template ref that Vue does not render): it is moved into the map.
+   */
+  marker?: HostMarker | null;
   /** The built-in controls: the rail, the flyover buttons and the elevation profile. Default true. */
   controls?: boolean;
   /** The full-screen button in the rail (it needs `controls`): the viewer's own box fills the screen. Default true; `false` leaves the button out. Read once. */
@@ -94,6 +101,7 @@ export function defineKart3dViewer(loadEngine: () => Promise<RouteEngine>) {
       theme: { type: String as PropType<ThemeSetting>, default: undefined },
       // `default: undefined` keeps the viewer's own default (a Boolean prop would otherwise be false when left out).
       profile: { type: Boolean, default: undefined },
+      marker: { type: Object as PropType<HostMarker | null>, default: null },
       controls: { type: Boolean, default: true },
       fullscreen: { type: Boolean, default: true },
       autoplay: { type: Boolean, default: false },
@@ -104,6 +112,7 @@ export function defineKart3dViewer(loadEngine: () => Promise<RouteEngine>) {
     emits: {
       state: (_state: RouteViewerState) => true,
       progress: (_progress: FlyoverProgress) => true,
+      frame: (_frame: FlyoverFrame | null) => true,
       cut: (_cut: CutEvent) => true,
       profile: (_profile: ProfileInfo) => true,
       ready: (_viewer: RouteViewer) => true,
@@ -144,6 +153,10 @@ export function defineKart3dViewer(loadEngine: () => Promise<RouteEngine>) {
         if (props.profile !== undefined) options.profile = props.profile;
         if (props.sources) options.sources = props.sources;
         if (props.drawBudget !== undefined) options.drawBudget = props.drawBudget;
+        if (props.marker) options.marker = toRaw(props.marker);
+        // As an option, not a listener added after the viewer exists: a route given now draws a first frame (the marker at the
+        // start) inside the factory. Only when the host listens: a frame is sent at the frame rate.
+        if (instance?.vnode.props?.onFrame) options.onFrame = (frame) => emit('frame', frame);
 
         let created: RouteViewer;
         try {
@@ -188,6 +201,7 @@ export function defineKart3dViewer(loadEngine: () => Promise<RouteEngine>) {
       watch(() => props.route, (route) => guarded((v) => v.setRoute(route ? toRaw(route) : null)));
       watch(() => props.basemap, (basemap) => basemap !== undefined && guarded((v) => v.setBasemap(basemap)));
       watch(() => props.mode, (mode) => mode !== undefined && guarded((v) => v.setMode(mode)));
+      watch(() => props.marker, (marker) => guarded((v) => v.setMarker(marker ? toRaw(marker) : null)));
       // After the render (`flush: 'post'`): `setTheme` reads the CSS variables at once, and a host that sets its own attribute from the
       // same state (`<div :data-theme="t"><Kart3dViewer :theme="t" />`) has it patched on the ancestor only after this component's
       // pre-flush watchers have run, so before the render the viewer would read the old tokens.

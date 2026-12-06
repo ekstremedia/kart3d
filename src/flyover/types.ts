@@ -87,6 +87,26 @@ export interface FlyoverProgress {
   heading: number | null;
 }
 
+/**
+ * The payload of the `frame` event (and of the `onFrame` option): where the marker belongs, sent for every frame the flyover
+ * draws, at the frame rate (the `progress` event is throttled to about 10 a second). `null` instead of a frame says the marker is
+ * hidden: before the first frame, after `stop()`, after a new route and, with no route, always.
+ */
+export interface FlyoverFrame {
+  /** Metres along the route. */
+  progress_m: number;
+  /** 0 to 1. */
+  fraction: number;
+  /** [lon, lat] of the playhead. */
+  position: [number, number];
+  /** The route's heading at the playhead in degrees, 0 = north, whatever the map's bearing is. */
+  heading: number;
+  /** How fast the playhead moves along the route while it runs, in metres per second: the base pace times the playback speed. Also set in a frame drawn while paused; use `playing`. */
+  speed_mps: number;
+  /** The flyover is playing (including a cut). `false` in a frame drawn while it is not: the start of the route, a seek while paused, the pause and the end. */
+  playing: boolean;
+}
+
 /** The payload of the `cut` event: a gap in the route is being crossed. */
 export interface CutEvent {
   /** Metres along the route where the gap is. */

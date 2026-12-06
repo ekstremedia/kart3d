@@ -24,6 +24,7 @@
 import { createEmitter } from './emitter.js';
 import type { Emitter } from './emitter.js';
 import type { MapLike } from './mapLike.js';
+import type { MarkerFactory } from './hostMarker.js';
 import { DEFAULT_BASEMAP, DEFAULT_SOURCES } from './sources.js';
 import type { BasemapId, SourcesConfig } from './sources.js';
 import {
@@ -155,6 +156,11 @@ export interface ViewerDeps {
    * and on every theme change. Default: the theme's own colours (`MAP_COLOR_DEFAULTS`).
    */
   readMapColors?(element: HTMLElement, theme: Theme): MapColors;
+  /**
+   * For a host's own marker (`RouteViewerOptions.marker`): makes a MapLibre `Marker` for the map (see `map/hostMarker.ts`). Without it
+   * a host marker cannot be drawn and the round marker stays. The real deps in `maplibre.ts` have it.
+   */
+  createMarker?: MarkerFactory;
   /** For the elevation profile: fetches one terrain tile and returns its pixels unchanged (see `terrain/browserTiles.ts`), or null. Without it the profile can only use the route's own heights. */
   fetchTerrainTile?(tile: TileId, url: string, signal?: AbortSignal): Promise<TileImage | null>;
   /** Draws credits, status messages and (when `controls`) the rail and the dock. Returns a function that removes them. */

@@ -40,7 +40,7 @@ import type { MapLike } from '../map/mapLike.js';
 import { EMPTY_LINES } from '../map/routeFeatures.js';
 import type { LineCollection } from '../map/routeFeatures.js';
 import { CUT_MS, DEFAULT_SPEED, EASE_MS, MAX_FRAME_FAILURES, PROGRESS_INTERVAL_MS, SPEEDS, WALKED_INTERVAL_MS } from './types.js';
-import type { CutEvent, FlyoverProgress, FlyoverSnapshot, FlyoverSpeed, FlyoverState } from './types.js';
+import type { CutEvent, FlyoverFrame, FlyoverProgress, FlyoverSnapshot, FlyoverSpeed, FlyoverState } from './types.js';
 
 /** The whole route takes this many seconds per kilometre at 1x, within the limits below. */
 export const FLYOVER_SECONDS_PER_KM = 16;
@@ -65,7 +65,8 @@ function finiteOrNull(read: () => number | null | undefined): number | null {
   }
 }
 
-type Events = { state: FlyoverSnapshot; progress: FlyoverProgress; cut: CutEvent };
+/** `frame` carries null when the marker is hidden. */
+type Events = { state: FlyoverSnapshot; progress: FlyoverProgress; cut: CutEvent; frame: FlyoverFrame | null };
 
 export interface FlyoverSink {
   setPosition(lonLat: [number, number] | null): void;
@@ -86,6 +87,18 @@ export interface FlyoverDeps {
   showWholeRoute(): void;
   /** Ease length in ms. Default `EASE_MS`; 0 skips the ease (tests). */
   easeMs?: number;
+  /**
+   * Whether a marker is wanted at the start of the route while nothing plays (a host's own marker, `HostMarker.showAtStart`). Asked
+   * whenever the playhead is back at the start (a new route, a stop) and by `refreshFrame()`. Default: no, the marker is hidden then.
+   */
+  showAtStart?(): boolean;
+  /**
+   * Called at the end of a frame that moved the camera, with that frame's timestamp: the place to make sure the map is drawn in this
+   * frame too, so that something placed in it (a host's DOM marker) and the canvas reach the screen together. If the map's own draw
+   * ran earlier in the same animation frame it showed the frame before, and the element would be one frame ahead of the canvas
+   * (about 12 px at 8x, measured). Default: nothing.
+   */
+  drawNow?(frameStart: number): void;
   /**
    * The height at a metre along the route from another source (the elevation profile, when it has loaded), used
    * when the route has no height of its own and the map does not know the ground. Null if there is none.
@@ -222,8 +235,20 @@ export class FlyoverController {
     }
     this.deps.sink.setPosition(null);
     this.deps.sink.setWalked(EMPTY_LINES);
+    this.emitIdleFrame();
     this.emitState();
     this.emitProgress();
+  }
+
+  /**
+   * Tells the `frame` listeners where the marker belongs now, when no frame is drawing it: at the playhead where one was drawn (a
+   * pause, the end, a seek), at the start of the route if the host asked for that (`showAtStart`), else hidden. Nothing happens while
+   * the flyover is active (its next frame says it). The host's marker calls this when it is set or cleared.
+   */
+  refreshFrame(): void {
+    if (this.destroyed || this.isActive()) return;
+    if (this.position) this.emitFrame(this.clock?.position ?? 0);
+    else this.emitIdleFrame();
   }
 
   // ------------------------------------------------------------------------------------ controls
@@ -332,6 +357,7 @@ export class FlyoverController {
     this.resetPlayhead();
     this.deps.sink.setPosition(null);
     this.deps.sink.setWalked(EMPTY_LINES);
+    this.emitIdleFrame();
     // The fit goes through the host and calls `userMoved`: after a stop the flyover is back on the rig's side, not detached.
     this.ignoreUserMoves = true;
     try {
@@ -440,6 +466,11 @@ export class FlyoverController {
     if (this.destroyed || !this.rig || !this.clock || !this.isActive()) return;
     const dt = this.lastFrame === null ? 0 : Math.min(MAX_DT_S, Math.max(0, (now - this.lastFrame) / 1000));
     this.lastFrame = now;
+    // The next frame is asked for BEFORE this one moves the camera. Animation frames run in the order they were asked for, and the
+    // camera move asks the map to draw: asked for first, the flyover's next frame runs before the map's draw, which then shows the
+    // camera this frame set (a DOM marker placed in the same frame is then in step with the canvas, see `drawNow`). Asked for
+    // last, the map's draw would run first and show the frame before. A frame that ends the flyover takes the request back.
+    this.ensureLoop();
     // The whole frame is guarded (the camera, the marker, the walked line, the listeners): an exception must neither end the
     // loop while the state says "playing", nor go on failing silently at 60 Hz. A frame that fails is skipped; five in a row pause.
     try {
@@ -458,7 +489,7 @@ export class FlyoverController {
     } catch (error) {
       this.frameFailed(error, now);
     }
-    if (this.isActive()) this.ensureLoop();
+    if (!this.isActive()) this.cancelLoop();
   }
 
   private frameFailed(error: unknown, now: number): void {
@@ -480,6 +511,7 @@ export class FlyoverController {
     this.phase = 'paused';
     this.settleNorth();
     try {
+      this.emitFrame(this.clock?.position ?? 0);
       this.emitState();
     } catch {
       // A state listener's problem; the emitter already guards listeners.
@@ -548,6 +580,7 @@ export class FlyoverController {
     this.blend = null;
     this.settleNorth();
     this.flushDrawing(this.deps.now(), true);
+    this.emitFrame(this.clock?.position ?? 0); // the last frame said playing: this one says it does not any more
     this.emitState();
   }
 
@@ -575,6 +608,7 @@ export class FlyoverController {
     this.phase = this.clock.state === 'ended' ? 'ended' : 'paused';
     this.settleNorth();
     this.flushDrawing(now, true);
+    this.emitFrame(this.clock.position);
     this.emitState();
     return true;
   }
@@ -720,12 +754,14 @@ export class FlyoverController {
     this.stepNorth(dt, mode);
     const { p, pose } = this.poseAt(position, dt, segment);
     // The pose is worked out detached too (the marker, the heading and the camera filters go on), but the camera is only touched while following.
+    let cameraMoved = false;
     if (this.following) {
       try {
         const rigCamera = this.cameraFor(pose, mode);
         this.deps.map.jumpTo(this.blended(rigCamera, now));
         this.cameraOnRig = this.blend === null;
         this.cameraMode = mode;
+        cameraMoved = true;
       } catch {
         // MapLibre refuses some cameras (one at the target itself) and throws while a style is half loaded.
         // Skip this frame: an exception here would end the loop and leave the flyover "playing" and frozen.
@@ -735,7 +771,45 @@ export class FlyoverController {
     this.altitude = mode === '3d' ? pose.camera.alt : null;
     this.heading = pose.heading;
     this.deps.sink.setPosition(this.position);
+    this.emitFrame(position);
     this.flushDrawing(now, force);
+    if (cameraMoved) this.deps.drawNow?.(now);
+  }
+
+  /** A `frame` for the playhead at `position` metres, from what the last render left: where it is, its heading, whether it plays. */
+  private emitFrame(position: number): void {
+    const { rig, clock } = this;
+    if (!rig || !clock || !this.position || this.heading === null) return;
+    this.emitter.emit('frame', {
+      progress_m: position,
+      fraction: rig.length_m > 0 ? position / rig.length_m : 0,
+      position: [this.position[0], this.position[1]],
+      heading: this.heading,
+      speed_mps: clock.rate * clock.speed,
+      playing: this.isActive(),
+    });
+  }
+
+  /**
+   * The playhead is back at the start and no frame has drawn it: at the start of the route if the host wants the marker there, else
+   * hidden. The round marker is not part of this (it stays hidden), and neither are `progress` and the state's `position`: they say
+   * "no frame yet" as before.
+   */
+  private emitIdleFrame(): void {
+    const { rig, clock } = this;
+    if (!rig || !clock || !this.deps.showAtStart?.()) {
+      this.emitter.emit('frame', null);
+      return;
+    }
+    const start = rig.at(0, 0);
+    this.emitter.emit('frame', {
+      progress_m: 0,
+      fraction: 0,
+      position: [start.lon, start.lat],
+      heading: start.heading,
+      speed_mps: clock.rate * clock.speed,
+      playing: false,
+    });
   }
 
   /** The walked line (about 4 Hz) and the progress event (about 10 Hz); `force` draws now. */

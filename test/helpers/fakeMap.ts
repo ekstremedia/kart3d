@@ -390,6 +390,12 @@ export class FakeMap implements MapLike {
     if (options.pitch !== undefined) this.pitch = options.pitch;
     if (options.bearing !== undefined) this.setBearing(options.bearing);
   }
+  /** Like MapLibre's `redraw()`: draws now (recorded, and fires `render`); does nothing without a style. */
+  redraw(): this {
+    this.record('redraw');
+    if (!this.contextLost) this.fire('render');
+    return this;
+  }
   getContainer(): { clientWidth: number; clientHeight: number } {
     return this.containerSize;
   }

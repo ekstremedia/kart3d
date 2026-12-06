@@ -8,6 +8,7 @@ Everything here is a browser API except the route model, the GPX parser and the 
 - [createMapViewer and createRouteViewer](#createmapviewer-and-createrouteviewer)
 - [Options](#options)
 - [Methods](#methods)
+- [A marker of your own](#a-marker-of-your-own)
 - [Events](#events)
 - [State](#state)
 - [Errors](#errors)
@@ -24,7 +25,7 @@ Everything here is a browser API except the route model, the GPX parser and the 
 | Import | Exports |
 |---|---|
 | `kart3d` | `createMapViewer`, `BASEMAPS`, `DEFAULT_SOURCES`, `TERRAIN`, `nb`, `en`; types `MapViewer`, `MapViewerOptions`, `ViewerState`, `ViewerError`, `ViewMode`, `TerrainStatus`, `FitOptions`, `BasemapId`, `BasemapSource`, `TerrainSource`, `SourcesConfig`, `Strings` |
-| `kart3d/route` | `createRouteViewer`, `parseGpx`, `parseGpxInWorker`, `MAX_GPX_SIZE`, `GpxError`, `RouteError`, `validateRoute`, `routeBounds`, `routeLength`, `nb`, `en`; types `RouteViewer`, `RouteViewerOptions`, `SetRouteOptions`, `MapViewerOptions`, `ViewerState`, `RouteViewerState`, `ViewerError`, `ViewMode`, `TerrainStatus`, `FitOptions`, `FlyoverState`, `FlyoverSnapshot`, `FlyoverProgress`, `FlyoverSpeed`, `CutEvent`, `PresetName`, `ProfileInfo`, `ProfileStatus`, `ProfileData`, `HeightSourceKind`, `BasemapId`, `BasemapSource`, `TerrainSource`, `SourcesConfig`, `Strings`, `RouteDocument`, `RouteSegment`, `RouteStats`, `RoutePoint`, `RoutePointKind`, `Coord`, `Bounds`, `Activity`, `EleSource`, `GpxErrorCode`, `RouteErrorCode` |
+| `kart3d/route` | `createRouteViewer`, `parseGpx`, `parseGpxInWorker`, `MAX_GPX_SIZE`, `GpxError`, `RouteError`, `validateRoute`, `routeBounds`, `routeLength`, `nb`, `en`; types `RouteViewer`, `RouteViewerOptions`, `SetRouteOptions`, `MapViewerOptions`, `ViewerState`, `RouteViewerState`, `ViewerError`, `ViewMode`, `TerrainStatus`, `FitOptions`, `FlyoverState`, `FlyoverSnapshot`, `FlyoverProgress`, `FlyoverFrame`, `HostMarker`, `FlyoverSpeed`, `CutEvent`, `PresetName`, `ProfileInfo`, `ProfileStatus`, `ProfileData`, `HeightSourceKind`, `BasemapId`, `BasemapSource`, `TerrainSource`, `SourcesConfig`, `Strings`, `RouteDocument`, `RouteSegment`, `RouteStats`, `RoutePoint`, `RoutePointKind`, `Coord`, `Bounds`, `Activity`, `EleSource`, `GpxErrorCode`, `RouteErrorCode` |
 | `kart3d/vue` | `Kart3dViewer`; types `Kart3dViewerProps`, `Kart3dViewerInstance` |
 | `kart3d/style.css` | The interface styling (the only file with a side effect) |
 | `kart3d` (command) | `kart3d prepare`, see [the command](#the-command-kart3d-prepare) |
@@ -69,6 +70,8 @@ The element needs a size (for example `height: 100vh`); MapLibre does not size i
 | `route` | `RouteDocument \| null` | none | A route to open on. The viewer opens still, in 3D, fitted on the whole route. |
 | `drawBudget` | `number` | `20000` | The most vertices drawn over the whole route. A longer route is drawn simplified; `getRoute()` and the flyover keep the whole one. |
 | `autoplay` | `boolean` | `false` | Start the flyover as soon as the route is drawn. Never starts for a visitor who has asked for reduced motion (`prefers-reduced-motion`). |
+| `marker` | `HostMarker \| null` | `null` | An element of your own in place of the round position marker: see [A marker of your own](#a-marker-of-your-own). A value that is not `null` or an object with a DOM `element` throws a `TypeError` before anything is made. Change it later with `setMarker`. |
+| `onFrame` | `(frame: FlyoverFrame \| null) => void` | none | A listener for the `frame` event from the very first frame, which `on('frame')` after creation cannot hear for a route given in the options (that frame is drawn while the viewer is made). |
 | `profile` | `boolean` | shown, except in a viewer under 420 px high | Whether the elevation profile starts shown. Unset: shown, but hidden when the viewer's box is lower than 420 px at the moment it is made. `true` shows it there too, `false` starts it hidden. The visitor changes it with the button in the dock (kept in memory only, not stored). Hidden, loading or unavailable, a slim scrub bar stands in, so there is always one slider for the playhead. Not drawn at all with `controls: false`. |
 
 ## Methods
@@ -100,7 +103,8 @@ The element needs a size (for example `height: 100vh`); MapLibre does not size i
 | `pause(): void` | Pauses where it is. |
 | `follow(): void` | «Følg»: while the flyover plays and the camera is detached, brings the camera back to the rig in about `EASE_MS` and rides on, **without** holding or skipping the playhead. Does nothing while following, while nothing plays, and while the graphics context is lost. Reachable from the Vue component through its exposed `viewer`. |
 | `setNorthUp(northUp: boolean): void` | North up in a 2D flyover (`true`), or the map turning with the route (`false`, the default): see [North up in 2D](#north-up-in-2d). The built-in compass calls it while a 2D flyover plays with the camera following. `getState().flyover.northUp` says which is on. Does nothing without a map. |
-| `stop(): void` | Back to the start and to the whole-route view; the walked line and the marker are cleared. Leaves the flyover following. |
+| `setMarker(marker: HostMarker \| null): void` | Sets the element of your own that stands at the playhead, replacing the one before (which is taken off the map and given back as it was), or clears it with `null` (the round marker is drawn again). Throws a `TypeError` for a value that is not `null` or an object with a DOM `element`. See [A marker of your own](#a-marker-of-your-own). |
+| `stop(): void` | Back to the start and to the whole-route view; the walked line and the marker are cleared (a host marker with `showAtStart` stands at the first point instead). Leaves the flyover following. |
 | `seek(metres): void` | Moves the playhead to a distance along the route (clamped), and the marker and the walked line with it, and the camera: except while the flyover plays and the camera is detached, when the camera is left alone. Playing carries on from there. |
 | `setSpeed(0.5 \| 1 \| 2 \| 4 \| 8): void` | The playback speed (default 1). Throws a `RangeError` for any other number. Kept when the route changes. |
 | `getFlyover(): FlyoverState \| null` | The flyover as it is now, with the live playhead; `null` without a map. |
@@ -122,6 +126,44 @@ In every other state a compass press is the plain move, which asks the map as th
 
 How long the whole route takes at 1x: `FLYOVER_SECONDS_PER_KM` (16) seconds per kilometre, at least `FLYOVER_MIN_DURATION_S` (60) and at most `FLYOVER_MAX_DURATION_S` (300), so 500 m is 60 s, 5 km is 80 s and 60 km is 300 s. Speeds scale that: 5 km takes 160 s at 0.5x, 40 s at 2x and 10 s at 8x. A frame's step is capped at 100 ms, so a stalled tab never turns into a leap.
 
+## A marker of your own
+
+The round marker at the playhead can be replaced by a DOM element you made: an arrow, a pin, a picture. kart3d only places it. You decide the look.
+
+```ts
+interface HostMarker {
+  element: HTMLElement;   // made by you; not in the page
+  turn?: boolean;         // default true: kart3d turns it to the route's heading
+  showAtStart?: boolean;  // default false: show it at the start of the route while nothing plays
+}
+```
+
+`marker` is read when the viewer is made (`RouteViewerOptions.marker`), `setMarker(marker | null)` sets or clears it later, and the Vue component has a `marker` prop. While one is set the round marker (the layer `kart3d-route-position-marker`) is not drawn; cleared, it is back. An example, an arrow that points where the route goes:
+
+```ts
+const arrow = document.createElement('div');
+arrow.innerHTML = '<svg viewBox="0 0 24 24" width="28" height="28"><path d="M12 2 20 21 12 16.5 4 21z" fill="#e8590c" stroke="#fff" stroke-width="2"/></svg>';
+
+const viewer = createRouteViewer(el, {
+  route,
+  marker: { element: arrow, showAtStart: true },
+  onFrame: (frame) => {
+    if (frame) console.log(frame.progress_m, frame.speed_mps, frame.playing); // null: the marker is hidden
+  },
+});
+
+viewer.setMarker(null); // the round marker again; `arrow` is yours and is left as it was
+```
+
+What kart3d does with the element:
+
+- **Where.** On the ground at the playhead (on the terrain in 3D), lying flat on the map (tilted with it, not standing up facing the camera), centred on the point, moved by fractions of a pixel so it does not stutter, and dimmed by the map when the terrain hides it (MapLibre's `maplibregl-marker-covered`, an opacity of 0.2). It is placed in the same animation frame as the map is drawn with the same camera, so it does not lag the route line on steep terrain or at 8x. It works while the camera is let go (free look) and in 2D with north up.
+- **Turned.** By default it is rotated clockwise by the route's heading, relative to the map: in 3D and in 2D with the map turning with the route it points up the screen, and with `setNorthUp(true)` it points where the route goes on a map that stays north. `turn: false` leaves the turning to you: the element is still flat on the map and north up, the `frame` event carries `heading`, and rotating something inside the element by `heading` degrees is the same turn.
+- **Before and after.** Hidden before the first frame and after `stop()`, like the round marker (the host is told with a `null` frame). With `showAtStart: true` it stands at the first point of the route, turned to the first heading, before the first play, after `stop()` and after `setRoute()`, and the frame says `playing: false`. At the end of a flyover it stays at the end, with or without it. This does not change the round marker, which behaves as before.
+- **The element is yours.** kart3d never changes its content, its classes or its inline style beyond placing it: MapLibre's own marker classes (`maplibregl-marker`, ...) and its `transform` and `opacity` are added while it is on the map and taken off again when it is cleared or the viewer is destroyed, and the element is not destroyed (you can give it again). kart3d moves the element into the map's canvas container, so do not put it in the page yourself, and do not give it a CSS `transition` on `transform` or `opacity` (the marker would lag). MapLibre keeps `mousedown` and `dragstart` on the element from starting a map drag (it adds listeners that call `preventDefault`, which stay on the element), so a press on the marker does not pan the map.
+- **Told.** The `frame` event (and the `onFrame` option) gives a [`FlyoverFrame`](#events) for every frame drawn, at the frame rate (the `progress` event is 10 a second), and `null` when the marker is hidden. The metres, the fraction, the position, the heading, the speed over the ground (`speed_mps`, the base pace times the speed set) and whether it plays are there to drive an arrow's size, a trail or a readout. A listener that throws is logged with `console.error` and neither stops the flyover nor the listeners after it.
+- **Without a map** (no WebGL) or when the map has lost its context nothing is drawn and nothing throws.
+
 ## Events
 
 `viewer.on(event, listener)` returns an unsubscribe function. Listeners are called with a copy.
@@ -130,6 +172,7 @@ How long the whole route takes at 1x: `FLYOVER_SECONDS_PER_KM` (16) seconds per 
 |---|---|---|---|
 | `'state'` | both | `ViewerState` (a route viewer: `RouteViewerState`) | Something discrete changed: basemap, mode, theme, terrain, ready, an error, and on a route viewer the flyover's discrete state (playing, paused by the user, ended, speed, a new route, a failure). Only on a change. |
 | `'progress'` | route | `FlyoverProgress` | About 10 times a second while the flyover plays, and on seek, stop and a new route. |
+| `'frame'` | route | `FlyoverFrame \| null` | For a [host marker](#a-marker-of-your-own): every frame the flyover draws, at the frame rate, with the marker's place; and `null` when the marker is hidden (before the first frame, after `stop()` without `showAtStart`). Only while a `marker` is set. A listener that throws is logged and does not stop the flyover or the other listeners. |
 | `'cut'` | route | `CutEvent` | The flyover crosses a gap between two segments. |
 | `'profile'` | route | `ProfileInfo` | The elevation profile changed (loading, ready, unavailable, none). Subscribing is what makes the viewer fetch the terrain tiles for it. |
 
@@ -142,6 +185,17 @@ How long the whole route takes at 1x: `FLYOVER_SECONDS_PER_KM` (16) seconds per 
 | `position` | `[lon, lat] \| null` | The playhead, or `null` before the first frame and after stop. |
 | `altitude` | `number \| null` | The camera's height in metres above sea level; `null` in a flat map. |
 | `heading` | `number \| null` | Degrees, 0 = north. Only in this event, not in `getFlyover()`. |
+
+`FlyoverFrame` (the `frame` event):
+
+| Field | Type | Meaning |
+|---|---|---|
+| `progress_m` | `number` | Metres along the route. |
+| `fraction` | `number` | 0 to 1. |
+| `position` | `[lon, lat]` | The playhead, where the marker stands. |
+| `heading` | `number` | Degrees clockwise from north: the route's direction at the playhead, whatever the map's bearing. |
+| `speed_mps` | `number` | How fast the playhead moves along the route while it runs, in metres a second: the base pace (`FLYOVER_SECONDS_PER_KM`, within the minimum and maximum duration) times the speed set with `setSpeed`. It is the flyover's pace, not a measured speed, and it is also set in a frame drawn while paused: use `playing` to tell. |
+| `playing` | `boolean` | `true` while the flyover plays (a cut included), `false` in a frame drawn while it does not: the start of the route (`showAtStart`), a seek while paused, a pause, the end. |
 
 `CutEvent`: `{ at_m, duration_ms, from, to }`. `at_m` is the metre along the route where the gap is, `duration_ms` the whole fade out and in (500, the jump is half way), `from` and `to` are `[lon, lat]` of where the camera was looking and where it will look. The built-in interface draws the fade; with `controls: false` you can draw your own.
 
@@ -214,6 +268,7 @@ Props (`Kart3dViewerProps`):
 | `strings` | `Partial<Strings>` | Norwegian | No: read once. |
 | `controls` | `boolean` | `true` | No. |
 | `fullscreen` | `boolean` | `true` | No: read once. `false` leaves the full-screen button out. |
+| `marker` | `HostMarker \| null` | `null` | Yes: calls `setMarker`, with the object as it is (the element is not made reactive). See [A marker of your own](#a-marker-of-your-own). |
 | `autoplay` | `boolean` | `false` | No. |
 | `sources` | `SourcesConfig` | the defaults | No. |
 | `drawBudget` | `number` | `20000` | No. |
@@ -228,6 +283,7 @@ Events:
 | `state` | `RouteViewerState` | As the viewer's `state` event. |
 | `progress` | `FlyoverProgress` | As the viewer's. |
 | `cut` | `CutEvent` | As the viewer's. |
+| `frame` | `FlyoverFrame \| null` | As the viewer's, for a `marker`. The viewer is given a listener at mount only when an `@frame` listener exists then; one added later does not turn it on. |
 | `profile` | `ProfileInfo` | As the viewer's. The profile is subscribed at mount: when `controls` is true, or when an `@profile` listener exists then. A listener added later does not turn it on. |
 | `ready` | `RouteViewer` | The viewer exists. |
 | `error` | `Error \| ViewerError` | The engine could not load, the viewer could not be made, a route was refused, or the viewer's state carries an error (each distinct code once). |
