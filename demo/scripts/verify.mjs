@@ -1,5 +1,5 @@
-// Browser checks for the kart3d demo, in headless Chrome (playwright-core, your installed Chrome;
-// no browser download). Prints PASS or FAIL per check and exits 1 if any failed.
+// Browser checks for the kart3d demo, in headless Chrome (playwright-core: the Chrome or Chromium that CHROME names, or Playwright's
+// own browser when it is unset). Prints PASS or FAIL per check and exits 1 if any failed.
 //
 //   npm run build               (at the repository root: builds the library)
 //   npm --prefix demo run build (builds the demo)
