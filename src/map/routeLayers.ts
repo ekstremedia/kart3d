@@ -7,11 +7,14 @@
  *
  * Layers, bottom to top: casing, line, walked (empty, for the flyover), start and end markers,
  * position marker (empty, for the flyover). Lines and circles are draped on terrain by MapLibre.
+ * Every colour comes from `colors` (the theme's, and for the route and the walked line the host's CSS
+ * variables), read when the layers are made and again on `refreshColors()`. This file has no colour of its own.
  */
 
 import { EMPTY_LINES, EMPTY_POINTS } from './routeFeatures.js';
 import type { LineCollection, PointCollection, RouteFeatures } from './routeFeatures.js';
 import type { MapLike } from './mapLike.js';
+import type { MapColors } from './mapTheme.js';
 
 export const ROUTE_SOURCE_IDS = {
   line: 'kart3d-route',
@@ -31,18 +34,33 @@ export const ROUTE_LAYER_IDS = {
   position: 'kart3d-route-position-marker',
 } as const;
 
-const LINE_COLOR = '#e63946';
-const WALKED_COLOR = '#1d4ed8';
-const START_COLOR = '#2a9d4a';
-const END_COLOR = '#111111';
-
 const LINE_LAYOUT = { 'line-cap': 'round', 'line-join': 'round' } as const;
 const zoomWidth = (low: number, high: number) => ['interpolate', ['linear'], ['zoom'], 8, low, 16, high];
 
 export class RouteLayers {
   private added = false;
 
-  constructor(private readonly map: MapLike) {}
+  /** `colors` is asked for when the layers are made and again by `refreshColors()`. */
+  constructor(
+    private readonly map: MapLike,
+    private readonly colors: () => MapColors,
+  ) {}
+
+  /** Paints every layer in the colours `colors()` gives now. Does nothing before the route is drawn. */
+  refreshColors(): void {
+    if (!this.added) return;
+    const c = this.colors();
+    const { map } = this;
+    map.setPaintProperty(ROUTE_LAYER_IDS.casing, 'line-color', c.casing);
+    map.setPaintProperty(ROUTE_LAYER_IDS.line, 'line-color', c.route);
+    map.setPaintProperty(ROUTE_LAYER_IDS.walked, 'line-color', c.walked);
+    map.setPaintProperty(ROUTE_LAYER_IDS.start, 'circle-color', c.start);
+    map.setPaintProperty(ROUTE_LAYER_IDS.start, 'circle-stroke-color', c.markerStroke);
+    map.setPaintProperty(ROUTE_LAYER_IDS.end, 'circle-color', c.end);
+    map.setPaintProperty(ROUTE_LAYER_IDS.end, 'circle-stroke-color', c.markerStroke);
+    map.setPaintProperty(ROUTE_LAYER_IDS.position, 'circle-color', c.position);
+    map.setPaintProperty(ROUTE_LAYER_IDS.position, 'circle-stroke-color', c.positionStroke);
+  }
 
   /** Shows a route (or, with an empty `features`, nothing). Adds the layers on first use. */
   set(features: RouteFeatures): void {
@@ -88,6 +106,7 @@ export class RouteLayers {
   private ensure(): void {
     if (this.added) return;
     const { map } = this;
+    const c = this.colors();
     map.addSource(ROUTE_SOURCE_IDS.line, { type: 'geojson', data: EMPTY_LINES });
     map.addSource(ROUTE_SOURCE_IDS.ends, { type: 'geojson', data: EMPTY_POINTS });
     map.addSource(ROUTE_SOURCE_IDS.walked, { type: 'geojson', data: EMPTY_LINES });
@@ -98,21 +117,21 @@ export class RouteLayers {
       type: 'line',
       source: ROUTE_SOURCE_IDS.line,
       layout: LINE_LAYOUT,
-      paint: { 'line-color': '#ffffff', 'line-width': zoomWidth(6, 10), 'line-opacity': 0.9 },
+      paint: { 'line-color': c.casing, 'line-width': zoomWidth(6, 10), 'line-opacity': 0.9 },
     });
     map.addLayer({
       id: ROUTE_LAYER_IDS.line,
       type: 'line',
       source: ROUTE_SOURCE_IDS.line,
       layout: LINE_LAYOUT,
-      paint: { 'line-color': LINE_COLOR, 'line-width': zoomWidth(3, 5) },
+      paint: { 'line-color': c.route, 'line-width': zoomWidth(3, 5) },
     });
     map.addLayer({
       id: ROUTE_LAYER_IDS.walked,
       type: 'line',
       source: ROUTE_SOURCE_IDS.walked,
       layout: LINE_LAYOUT,
-      paint: { 'line-color': WALKED_COLOR, 'line-width': zoomWidth(3, 5) },
+      paint: { 'line-color': c.walked, 'line-width': zoomWidth(3, 5) },
     });
     for (const kind of ['start', 'end'] as const) {
       map.addLayer({
@@ -122,8 +141,8 @@ export class RouteLayers {
         filter: ['==', ['get', 'kind'], kind],
         paint: {
           'circle-radius': 7,
-          'circle-color': kind === 'start' ? START_COLOR : END_COLOR,
-          'circle-stroke-color': '#ffffff',
+          'circle-color': c[kind],
+          'circle-stroke-color': c.markerStroke,
           'circle-stroke-width': 2.5,
         },
       });
@@ -132,7 +151,7 @@ export class RouteLayers {
       id: ROUTE_LAYER_IDS.position,
       type: 'circle',
       source: ROUTE_SOURCE_IDS.position,
-      paint: { 'circle-radius': 8, 'circle-color': '#ffd400', 'circle-stroke-color': '#111111', 'circle-stroke-width': 2.5 },
+      paint: { 'circle-radius': 8, 'circle-color': c.position, 'circle-stroke-color': c.positionStroke, 'circle-stroke-width': 2.5 },
     });
     this.added = true;
   }

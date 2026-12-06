@@ -94,8 +94,10 @@ export const DEFAULT_SOURCES: Readonly<SourcesConfig> = Object.freeze({ basemaps
  * They are shown on every view, also in 2D where no terrain is drawn, so the terrain credit
  * never depends on which layers happen to be loaded.
  *
- * The credit strings are HTML and are put on the page as HTML: they come from the host's
- * configuration and must never be built from user input.
+ * What is HTML and what is text: the `attribution` strings of the sources are HTML and are put on
+ * the page as HTML (they come from the host's configuration and must never be built from user
+ * input); the terrain label comes from the host's strings, often a translation catalogue, and is
+ * escaped here, so it is always text.
  */
 export function buildCredits(
   sources: SourcesConfig = DEFAULT_SOURCES,
@@ -104,6 +106,13 @@ export function buildCredits(
 ): string[] {
   const credits: string[] = [];
   if (Object.hasOwn(sources.basemaps, basemap)) credits.push((sources.basemaps[basemap] as BasemapSource).attribution);
-  credits.push(terrainLabel ? `${terrainLabel}: ${sources.terrain.attribution}` : sources.terrain.attribution);
+  credits.push(terrainLabel ? `${escapeHtml(terrainLabel)}: ${sources.terrain.attribution}` : sources.terrain.attribution);
   return credits;
+}
+
+const HTML_ESCAPES: Readonly<Record<string, string>> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+
+/** Text for an HTML context: what a host's string needs to be shown as it is written. */
+function escapeHtml(text: string): string {
+  return text.replace(/[&<>"']/g, (c) => HTML_ESCAPES[c] as string);
 }

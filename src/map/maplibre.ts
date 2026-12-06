@@ -12,6 +12,7 @@
 
 import * as maplibregl from 'maplibre-gl';
 import { mountUi } from '../ui/mount.js';
+import { readMapColors } from '../ui/colors.js';
 import { detectWebGl } from './webgl.js';
 import { fetchTileImage } from '../terrain/browserTiles.js';
 import type { MapInit, ViewerDeps } from './viewer.js';
@@ -31,14 +32,18 @@ function createMap(container: HTMLElement, init: MapInit): MapLike {
     maxPitch: init.maxPitch,
     maxZoom: MAX_ZOOM,
     centerClampedToGround: init.centerClampedToGround,
-    // The credits are drawn by kart3d so they show on every view (ui/mount.ts).
+    // The credits are drawn by kart3d so they show on every view (ui/credits.ts).
     attributionControl: false,
   });
   return map as unknown as MapLike;
 }
 
-// Added by the viewer when `controls` is on.
-const createNavigationControl = (): unknown => new maplibregl.NavigationControl({ visualizePitch: true });
-
-// The frame loop, visibility and reduced-motion lookups default to the page's own (src/flyover/env.ts).
-export const realDeps: ViewerDeps = { hasWebGl: () => detectWebGl(), createMap, createNavigationControl, mountUi, fetchTerrainTile: fetchTileImage };
+// The frame loop, visibility, reduced-motion and system-theme lookups default to the page's own (src/flyover/env.ts).
+export const realDeps: ViewerDeps = {
+  hasWebGl: () => detectWebGl(),
+  createMap,
+  mountUi,
+  fetchTerrainTile: fetchTileImage,
+  // The route's colours are the host's CSS variables, converted to what MapLibre parses (ui/colors.ts).
+  readMapColors: (element, theme) => readMapColors(element, theme),
+};

@@ -33,6 +33,13 @@ export interface RouteViewerOptions extends MapViewerOptions {
    * whole route. Never starts for a visitor who has asked for reduced motion.
    */
   autoplay?: boolean;
+  /**
+   * Whether the elevation profile starts shown. Default: shown, except in a container lower than 420 px, where it starts hidden
+   * (the graph would take too much of a small map). `true` shows it there too; `false` starts it hidden. The visitor can hide
+   * and show it with the button in the dock. Hidden, a slim scrub bar stays in its place, so seeking never disappears. Without
+   * the built-in controls (`controls: false`) there is neither.
+   */
+  profile?: boolean;
 }
 
 type ExtraEvents = { progress: FlyoverProgress; cut: CutEvent; profile: ProfileInfo };
@@ -89,7 +96,7 @@ export class RouteViewer extends MapViewer {
     this.autoplay = options.autoplay ?? false;
     this.viewerDeps = deps;
     if (this.map) {
-      this.layers = new RouteLayers(this.map);
+      this.layers = new RouteLayers(this.map, () => this.mapColors());
       this.startFlyover(this.map, this.layers, deps);
     }
     if (options.route) this.show(options.route, initial.valid, initial.features, true);
@@ -224,6 +231,7 @@ export class RouteViewer extends MapViewer {
     this.drawn = false;
     this.flyover?.setRoute(valid);
     this.startProfile(valid);
+    this.notifyRouteChange(); // the route card; before the fit below, which leaves the route clear of it
     if (!this.layers) return; // no WebGL: the route is kept, nothing can be drawn
     // Fit first, then draw: drawing may start the flyover (autoplay), which eases to its own camera; a fit after that would cancel the ease.
     if (features.bounds && fit) this.fit(features.bounds, { animate: false });
@@ -240,6 +248,11 @@ export class RouteViewer extends MapViewer {
 
   protected override onStyleReady(): void {
     this.draw();
+  }
+
+  /** The theme changed (or was asked for again): the route and the walked line take the colours the host's variables give now. */
+  protected override onThemeApplied(): void {
+    this.layers?.refreshColors();
   }
 
   /** A new route: forget the old profile; make the new one at once if someone is asking for profiles, else when someone does. */

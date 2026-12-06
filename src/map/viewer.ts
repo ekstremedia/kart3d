@@ -16,6 +16,9 @@
  * - A tile that arrives in state 'errored' (MapLibre ignores 404s and still raises the tile event)
  *   is neither a success nor a failure.
  * - Basemap tiles failing three times in a row: `error.code` 'tiles_failed' until a tile loads.
+ * - `theme` is the resolved theme ('auto' is the system's setting at that moment), also with no WebGL and no map.
+ *   The map is only given its theme paint while its style is live: MapLibre throws before `style.load` and ignores
+ *   changes while the graphics context is lost, so the theme is applied again on every `style.load`.
  */
 
 import { createEmitter } from './emitter.js';
@@ -33,6 +36,11 @@ import {
 } from './style.js';
 import type { ViewMode } from './style.js';
 import { TileHealth } from './tileHealth.js';
+import { BACKGROUND_LAYER, MAP_COLOR_DEFAULTS, MAP_THEMES, normaliseThemeSetting } from './mapTheme.js';
+import type { MapColors, Theme, ThemeSetting } from './mapTheme.js';
+import { paddingAround } from './fitPadding.js';
+import type { Insets } from './fitPadding.js';
+import { pageSystemTheme } from '../flyover/env.js';
 import { resolveStrings } from '../ui/strings.js';
 import type { Strings } from '../ui/strings.js';
 import type { Bounds } from '../core/route.js';
@@ -41,6 +49,7 @@ import type { FlyoverSnapshot } from '../flyover/types.js';
 import type { TileId, TileImage } from '../core/terrain.js';
 
 export type { ViewMode } from './style.js';
+export type { Insets } from './fitPadding.js';
 
 /** Tilt of the 3D mode, in degrees. */
 export const DEFAULT_PITCH = 60;
@@ -69,6 +78,8 @@ export interface ViewerError {
 export interface ViewerState {
   basemap: BasemapId;
   mode: ViewMode;
+  /** The theme on screen: the host's `theme`, or for 'auto' the visitor's system setting. */
+  theme: 'light' | 'dark';
   terrain: TerrainStatus;
   /** The map has loaded its style and first view. */
   ready: boolean;
@@ -92,7 +103,12 @@ export interface MapViewerOptions {
   mode?: ViewMode;
   /** The host's strings. Missing keys fall back to Norwegian (`nb`). */
   strings?: Partial<Strings>;
-  /** The built-in toolbar (basemap, 2D/3D, fit). Default true. Credits and status messages are always shown. */
+  /**
+   * 'light' or 'dark', or 'auto' (the default): follows the visitor's system setting, live. Dark is a dark interface over a
+   * night sky and a dimmed map. Anything else counts as 'auto'. Change it later with `setTheme`.
+   */
+  theme?: 'auto' | 'light' | 'dark';
+  /** The built-in interface: a rail (map layers, 2D/3D, show whole route, compass, zoom) and a dock (flyover buttons, elevation profile). Default true. Credits and status messages are always shown. */
   controls?: boolean;
   /** Other tile sources than the Norwegian defaults. */
   sources?: SourcesConfig;
@@ -118,8 +134,6 @@ export interface MapInit {
 export interface ViewerDeps {
   hasWebGl(): boolean;
   createMap(container: HTMLElement, init: MapInit): MapLike;
-  /** The zoom and compass control, added when `controls` is on. */
-  createNavigationControl(): unknown;
   /** For tests: a clock the test moves by hand. Defaults to the global timers. */
   timers?: ViewerTimers;
   /** For the flyover: the frame loop and the page's clock. Default: `requestAnimationFrame` and `performance.now`. */
@@ -128,10 +142,59 @@ export interface ViewerDeps {
   visibility?: { hidden(): boolean; subscribe(listener: () => void): () => void };
   /** For autoplay: true for a visitor who asked for reduced motion. Default: the `prefers-reduced-motion` media query. */
   prefersReducedMotion?(): boolean;
+  /** For `theme: 'auto'`: the visitor's system theme and a way to hear it change. Default: the `prefers-color-scheme` media query. */
+  systemTheme?: { current(): Theme; subscribe(listener: () => void): () => void };
+  /**
+   * The colours of the route and of the walked line, read from the element's CSS variables (`--kart3d-route`,
+   * `--kart3d-walked`, `--kart3d-accent`) and converted to something MapLibre parses. Called when the route layers are made
+   * and on every theme change. Default: the theme's own colours (`MAP_COLOR_DEFAULTS`).
+   */
+  readMapColors?(element: HTMLElement, theme: Theme): MapColors;
   /** For the elevation profile: fetches one terrain tile and returns its pixels unchanged (see `terrain/browserTiles.ts`), or null. Without it the profile can only use the route's own heights. */
   fetchTerrainTile?(tile: TileId, url: string, signal?: AbortSignal): Promise<TileImage | null>;
-  /** Draws credits, status messages and (when `controls`) the toolbar. Returns a function that removes them. */
-  mountUi(viewer: MapViewer, element: HTMLElement, strings: Strings, options: { controls: boolean }): () => void;
+  /** Draws credits, status messages and (when `controls`) the rail and the dock. Returns a function that removes them. */
+  mountUi(viewer: MapViewer, element: HTMLElement, strings: Strings, options: MountOptions): () => void;
+}
+
+/**
+ * What the interface's zoom and compass buttons use. Each move asks the map as the user's own (`by` is the event that asked,
+ * which becomes the move's `originalEvent`), so a flyover under way pauses as the user's pause, as it does for a drag.
+ * Everything does nothing without a map and after `destroy()`. While the graphics context is lost the calls still reach the
+ * map, which starts the move and finishes it when the context is back (see `MapLike`).
+ */
+export interface CameraControls {
+  zoomIn(by: unknown): void;
+  zoomOut(by: unknown): void;
+  /** Turns the map north up and keeps its tilt. */
+  resetNorth(by: unknown): void;
+  /** The map's bearing in degrees, 0 = north up (0 without a map). */
+  bearing(): number;
+  /** Calls the listener with the new bearing whenever it changes, whatever moved the camera (a gesture, the flyover). Returns the unsubscribe function. */
+  onBearing(listener: (bearing: number) => void): () => void;
+}
+
+/** What `mountUi` is given besides the viewer. */
+export interface MountOptions {
+  controls: boolean;
+  /** Whether the elevation profile starts shown (`RouteViewerOptions.profile`). Undefined: shown, unless the container is short. Only a route viewer has a profile. */
+  profile?: boolean;
+  camera: CameraControls;
+  /**
+   * The interface tells the viewer how much of the map it covers: `fit` reads `read()` each time to leave the route clear of
+   * it. Pass `null` to take it back (the interface is gone). Headless (`controls: false`) has no interface and gives none.
+   */
+  coverage(read: (() => Insets) | null): void;
+  /**
+   * Calls the listener whenever the theme is applied or asked for again: when it changes, and on `setTheme` with the value
+   * already on show (the host's palette may have changed). Not a state event: the state does not change then. Returns the unsubscribe function.
+   */
+  onThemeRefresh(listener: () => void): () => void;
+  /**
+   * Calls the listener whenever a route viewer's route is replaced or cleared (the route card follows it), with the new route
+   * readable through `getRoute()` and the flyover's length up to date, and before the camera fits on it. Never called by a
+   * viewer that has no routes. Returns the unsubscribe function.
+   */
+  onRouteChange(listener: () => void): () => void;
 }
 
 export interface ViewerTimers {
@@ -142,7 +205,11 @@ export interface ViewerTimers {
 export interface FitOptions {
   /** Default true. False jumps without animating. */
   animate?: boolean;
-  /** Space left around the bounds, in pixels. Default 60 (`DEFAULT_FIT_PADDING_PX`); at most a quarter of the map's shorter side. */
+  /**
+   * Space left around the bounds, in pixels. Default: with the built-in controls, the part of each side they cover plus a
+   * margin, so the bounds lie in the part of the map nobody covers; without them (`controls: false`) 60 (`DEFAULT_FIT_PADDING_PX`).
+   * A number given here is at most a quarter of the map's shorter side.
+   */
   padding?: number;
 }
 
@@ -195,23 +262,41 @@ export class MapViewer {
   private readonly basemapSources = new Set<string>();
   private readonly timers: ViewerTimers;
   private stallTimer: unknown = null;
+  private readonly element: HTMLElement;
+  private readonly readMapColors: NonNullable<ViewerDeps['readMapColors']> | null;
+  private readonly systemTheme: NonNullable<ViewerDeps['systemTheme']>;
+  private themeSetting: ThemeSetting;
+  private unsubscribeSystem: (() => void) | null = null;
+  private readonly themeRefreshListeners = new Set<() => void>();
+  private readonly routeChangeListeners = new Set<() => void>();
+  /** The map has a style that can be changed right now: false until the first `style.load`, and from a lost graphics context until the style is back. MapLibre throws before the first; during the second `setPaintProperty` does nothing but `setSky` makes a new empty style (and fires `style.load` for it), so neither is called then. */
+  private styleLive = false;
+  /** How much of the map the interface covers, as the interface last said (`MountOptions.coverage`); null with no interface. */
+  private coverage: (() => Insets) | null = null;
 
-  constructor(element: HTMLElement, options: MapViewerOptions = {}, deps: ViewerDeps) {
+  /** `profile` is an option of the route viewer (`RouteViewerOptions.profile`); the interface is made here, so it comes through this constructor. */
+  constructor(element: HTMLElement, options: MapViewerOptions & { profile?: boolean } = {}, deps: ViewerDeps) {
     this.strings = resolveStrings(options.strings);
     this.sources = options.sources ?? DEFAULT_SOURCES;
     this.timers = deps.timers ?? globalTimers;
+    this.element = element;
+    this.readMapColors = deps.readMapColors ?? null;
+    this.systemTheme = deps.systemTheme ?? pageSystemTheme();
+    this.themeSetting = normaliseThemeSetting(options.theme);
     const basemap = options.basemap ?? DEFAULT_BASEMAP;
     // Checked before anything is made, so a typo costs nothing and leaks nothing.
     assertKnownBasemap(this.sources, basemap);
     const mode: ViewMode = options.mode ?? '3d';
-    this.state = { basemap, mode, terrain: mode === '3d' ? 'loading' : 'off', ready: false };
+    const theme = this.resolveTheme();
+    this.state = { basemap, mode, theme, terrain: mode === '3d' ? 'loading' : 'off', ready: false };
+    this.followSystem();
     for (const id of Object.keys(this.sources.basemaps)) this.basemapSources.add(basemapIds(id).source);
 
     let map: MapLike | null = null;
     if (deps.hasWebGl()) {
       try {
         map = deps.createMap(element, {
-          style: buildStyle(this.sources, { basemap, mode }),
+          style: buildStyle(this.sources, { basemap, mode, theme }),
           center: options.center ?? DEFAULT_CENTER,
           zoom: options.zoom ?? DEFAULT_ZOOM,
           pitch: mode === '3d' ? DEFAULT_PITCH : 0,
@@ -226,12 +311,26 @@ export class MapViewer {
     if (map) {
       this.map = map;
       this.listen(map);
-      if (options.controls ?? true) map.addControl(deps.createNavigationControl(), 'bottom-right');
       this.syncStall();
     } else {
       this.state = { ...this.state, mode: '2d', terrain: 'unavailable', error: { code: 'webgl_missing', message: this.strings.webglMissing } };
     }
-    this.unmountUi = deps.mountUi(this, element, this.strings, { controls: options.controls ?? true });
+    this.unmountUi = deps.mountUi(this, element, this.strings, {
+      controls: options.controls ?? true,
+      profile: options.profile,
+      camera: this.cameraControls(),
+      coverage: (read) => {
+        this.coverage = read;
+      },
+      onThemeRefresh: (listener) => {
+        this.themeRefreshListeners.add(listener);
+        return () => this.themeRefreshListeners.delete(listener);
+      },
+      onRouteChange: (listener) => {
+        this.routeChangeListeners.add(listener);
+        return () => this.routeChangeListeners.delete(listener);
+      },
+    });
   }
 
   /** A copy of the current state. */
@@ -283,6 +382,19 @@ export class MapViewer {
     this.applyMode(mode);
   }
 
+  /**
+   * Sets the theme: 'light', 'dark', or 'auto' to follow the visitor's system setting again (anything else counts as 'auto').
+   * The interface, the canvas and the map follow, and `getState().theme` and the `state` event say what is on screen. The
+   * style is not rebuilt and no tile is asked for again. Calling it with the value already set reads the `--kart3d-*`
+   * variables again, for a host whose palette has changed.
+   */
+  setTheme(theme: 'auto' | 'light' | 'dark'): void {
+    if (this.destroyed) return;
+    this.themeSetting = normaliseThemeSetting(theme);
+    this.followSystem();
+    this.refreshTheme();
+  }
+
   /** Fits the camera on [minLon, minLat, maxLon, maxLat], keeping the current mode's tilt and turning north up. */
   fit(bounds: Bounds, options: FitOptions = {}): void {
     if (this.destroyed || !this.map) return;
@@ -296,7 +408,11 @@ export class MapViewer {
     const ne: [number, number] = [bounds[2], bounds[3]];
     // MapLibre only warns when the padding does not fit the container, and then fits badly: never ask for too much.
     const { clientWidth, clientHeight } = this.map.getContainer();
-    this.map.fitBounds([sw, ne], { ...cam, padding: clampPadding(options.padding ?? DEFAULT_FIT_PADDING_PX, clientWidth, clientHeight) });
+    const padding =
+      options.padding === undefined && this.coverage
+        ? paddingAround(this.coverage(), clientWidth, clientHeight)
+        : clampPadding(options.padding ?? DEFAULT_FIT_PADDING_PX, clientWidth, clientHeight);
+    this.map.fitBounds([sw, ne], { ...cam, padding });
   }
 
   /** Removes the UI and every listener, and removes the map. Safe to call twice. */
@@ -308,6 +424,10 @@ export class MapViewer {
     this.cancelFlatten();
     this.clearStall();
     for (const dispose of this.disposers.splice(0)) dispose();
+    this.unsubscribeSystem?.();
+    this.unsubscribeSystem = null;
+    this.themeRefreshListeners.clear();
+    this.routeChangeListeners.clear();
     this.map?.remove();
     this.emitter.clear();
   }
@@ -315,12 +435,82 @@ export class MapViewer {
   /** For subclasses: runs first in `destroy()`, while the map still exists. */
   protected onDestroy(): void {}
 
+  /** For subclasses: the colours of the route and the walked line now, from the element's CSS variables (or the theme's own). */
+  protected mapColors(): MapColors {
+    const theme = this.state.theme;
+    return this.readMapColors ? this.readMapColors(this.element, theme) : { ...MAP_COLOR_DEFAULTS[theme] };
+  }
+
+  /** For subclasses: the route was replaced or cleared. Tells the interface (the route card), which reads the new route from the subclass. */
+  protected notifyRouteChange(): void {
+    for (const listener of [...this.routeChangeListeners]) listener();
+  }
+
+  /** For subclasses: the map has been given its theme (on a theme change, after every `style.load`): read `mapColors()` again. */
+  protected onThemeApplied(): void {}
+
+  /** The zoom and compass the interface asks for. Its moves carry the asking event, so the map sees them as the user's own. */
+  private cameraControls(): CameraControls {
+    const live = (): MapLike | null => (this.destroyed ? null : this.map);
+    return {
+      zoomIn: (by) => void live()?.zoomIn({}, { originalEvent: by }),
+      zoomOut: (by) => void live()?.zoomOut({}, { originalEvent: by }),
+      resetNorth: (by) => void live()?.resetNorth({}, { originalEvent: by }),
+      bearing: () => live()?.getBearing() ?? 0,
+      onBearing: (listener) => {
+        const map = this.map;
+        if (!map) return () => {};
+        // MapLibre fires `rotate` on every change of the bearing, the flyover's own `jumpTo` included.
+        const handler = (): void => listener(map.getBearing());
+        map.on('rotate', handler);
+        return () => map.off('rotate', handler);
+      },
+    };
+  }
+
+  private resolveTheme(): Theme {
+    return this.themeSetting === 'auto' ? this.systemTheme.current() : this.themeSetting;
+  }
+
+  /** Listens to the system setting while the theme is 'auto', and to nothing otherwise. */
+  private followSystem(): void {
+    if (this.themeSetting === 'auto') {
+      this.unsubscribeSystem ??= this.systemTheme.subscribe(() => {
+        if (!this.destroyed) this.refreshTheme();
+      });
+    } else {
+      this.unsubscribeSystem?.();
+      this.unsubscribeSystem = null;
+    }
+  }
+
+  /** The theme was set or the system changed: state first (the interface sets its attribute from it), then the map, then the canvas. */
+  private refreshTheme(): void {
+    this.setState({ theme: this.resolveTheme() });
+    this.paintMap();
+    for (const listener of [...this.themeRefreshListeners]) listener();
+  }
+
+  /** Gives the map the colours of the theme on show. Changes paint and sky only: no layer, source or tile is touched. */
+  private paintMap(): void {
+    const map = this.map;
+    if (!map || !this.styleLive) return;
+    const theme = MAP_THEMES[this.state.theme];
+    map.setPaintProperty(BACKGROUND_LAYER, 'background-color', theme.background);
+    for (const id of Object.keys(this.sources.basemaps)) {
+      for (const [name, value] of Object.entries(theme.raster)) map.setPaintProperty(basemapIds(id).layer, name, value);
+    }
+    map.setSky({ ...theme.sky }); // MapLibre keeps and returns what it is given: a copy, so MAP_THEMES cannot be changed through the map
+    this.onThemeApplied();
+  }
+
   protected setState(patch: Partial<RouteViewerState>): void {
     const next: RouteViewerState = { ...this.state, ...patch };
     if (!next.error) delete next.error;
     const same =
       next.basemap === this.state.basemap &&
       next.mode === this.state.mode &&
+      next.theme === this.state.theme &&
       next.terrain === this.state.terrain &&
       next.ready === this.state.ready &&
       next.flyover === this.state.flyover &&
@@ -338,6 +528,9 @@ export class MapViewer {
     };
     on('style.load', () => {
       this.styleReady = true;
+      this.styleLive = true;
+      // The first style was built in the theme, but the host may have changed it since, and a style MapLibre makes again after a lost context starts from what it had.
+      this.paintMap();
       this.onStyleReady();
     });
     on('load', () => this.setState({ ready: true }));
@@ -349,6 +542,7 @@ export class MapViewer {
     // The browser took the graphics context away (a GPU reset, too many contexts on the page). MapLibre
     // restores it when it can; until then the map is blank, and the user is told so.
     on('webglcontextlost', () => {
+      this.styleLive = false;
       this.setState({ error: { code: 'webgl_lost', message: this.strings.webglLost } });
       this.onContextLost();
     });

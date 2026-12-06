@@ -12,8 +12,8 @@ export interface UiMessage {
 export interface UiModel {
   mode: ViewMode;
   message: UiMessage | null;
-  /** True when there is no map to control. */
-  toolbarDisabled: boolean;
+  /** True when there is no map to control: the rail (layers, 2D/3D, fit, compass, zoom) does nothing. */
+  mapDisabled: boolean;
   /** True when the flyover cannot run: no map, or the graphics context is lost (it is paused and must not run until it is back). */
   flyoverDisabled: boolean;
 }
@@ -25,5 +25,5 @@ export function describeUi(state: ViewerState, strings: Strings): UiModel {
   else if (state.terrain === 'unavailable') message = { kind: 'info', text: strings.terrainUnavailable };
   else if (state.terrain === 'loading' && state.mode === '3d') message = { kind: 'info', text: strings.terrainLoading };
   const code = state.error?.code;
-  return { mode: state.mode, message, toolbarDisabled: code === 'webgl_missing', flyoverDisabled: code === 'webgl_missing' || code === 'webgl_lost' };
+  return { mode: state.mode, message, mapDisabled: code === 'webgl_missing', flyoverDisabled: code === 'webgl_missing' || code === 'webgl_lost' };
 }

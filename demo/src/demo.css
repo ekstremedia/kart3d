@@ -1,76 +1,224 @@
-html, body { margin: 0; height: 100%; font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
-#map { position: fixed; inset: 0; }
+/*
+ * The demo's own chrome: an app bar above the viewer, a dialog for opening a route, an error box, a drop overlay and the optional
+ * frame-time strip. It is the demo's, not the library's: the colours below are the demo's own and the viewer's colours come from
+ * the library (kart3d/style.css, themed with `theme` and `setTheme`). The demo sets no --kart3d-* variable.
+ *
+ * The theme: the demo's choice (Auto, Lys, Mørk) is `data-demo-theme` on <html>. `color-scheme` follows it, so the native controls
+ * (the file picker, the select, the scrollbars) match, and `light-dark()` picks each colour. With `auto` the visitor's system
+ * setting decides, live, with no script.
+ */
 
-#demo-panel {
-  position: fixed;
-  left: 8px;
-  bottom: 130px; /* above the elevation profile */
-  z-index: 10;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  max-width: min(560px, calc(100% - 16px));
-  padding: 8px 10px;
-  background: rgba(255, 255, 255, 0.94);
-  border: 1px solid rgba(0, 0, 0, 0.18);
-  border-radius: 6px;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
-  font-size: 13px;
+:root {
+  color-scheme: light dark;
+  /* Light. Where light-dark() is not understood these stay. */
+  --demo-bg: #f4f5f7;
+  --demo-surface: #ffffff;
+  --demo-fg: #1b1f23;
+  --demo-muted: #4b5563;
+  --demo-border: rgba(0, 0, 0, 0.16);
+  --demo-hover: rgba(0, 0, 0, 0.07);
+  --demo-accent: #1d4ed8;
+  --demo-accent-fg: #ffffff;
+  --demo-error-bg: #fde8e8;
+  --demo-error-border: #b42318;
+  --demo-error-fg: #3b0d0d;
+  --demo-scrim: rgba(0, 0, 0, 0.45);
+  --demo-drop-bg: rgba(29, 78, 216, 0.18);
 }
-.demo-file span, #example {
-  display: inline-block;
-  padding: 6px 10px;
-  border: 1px solid rgba(0, 0, 0, 0.25);
-  border-radius: 6px;
-  background: #fff;
+@supports (color: light-dark(white, black)) {
+  :root {
+    --demo-bg: light-dark(#f4f5f7, #11151c);
+    --demo-surface: light-dark(#ffffff, #1b202c);
+    --demo-fg: light-dark(#1b1f23, #e6eaf2);
+    --demo-muted: light-dark(#4b5563, #9aa4b5);
+    --demo-border: light-dark(rgba(0, 0, 0, 0.16), rgba(255, 255, 255, 0.16));
+    --demo-hover: light-dark(rgba(0, 0, 0, 0.07), rgba(255, 255, 255, 0.12));
+    --demo-accent: light-dark(#1d4ed8, #7aa2ff);
+    --demo-accent-fg: light-dark(#ffffff, #0b1220);
+    --demo-error-bg: light-dark(#fde8e8, #4a2326);
+    --demo-error-border: light-dark(#b42318, #f0877e);
+    --demo-error-fg: light-dark(#3b0d0d, #fbd5d2);
+    --demo-scrim: light-dark(rgba(0, 0, 0, 0.45), rgba(0, 0, 0, 0.6));
+    --demo-drop-bg: light-dark(rgba(29, 78, 216, 0.18), rgba(122, 162, 255, 0.2));
+  }
+}
+:root[data-demo-theme='light'] { color-scheme: light; }
+:root[data-demo-theme='dark'] { color-scheme: dark; }
+
+html { background: var(--demo-bg); }
+/* The window is a column: the bar, the optional frame-time strip, and the viewer in the rest. The viewer needs a definite size (the
+   library asks for one: it is a size container); a flex item that takes the rest of a column of a definite height has one. */
+body {
+  margin: 0;
+  height: 100vh;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--demo-bg);
+  color: var(--demo-fg);
+  font: 14px/1.4 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+}
+#map { flex: 1 1 0; min-height: 0; }
+
+/* ---------------------------------------------------------------------------------------------------- the app bar */
+.demo-bar {
+  flex: none;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: calc(48px + env(safe-area-inset-top, 0px));
+  padding: env(safe-area-inset-top, 0px) max(8px, env(safe-area-inset-right, 0px)) 0 max(8px, env(safe-area-inset-left, 0px));
+  background: var(--demo-surface);
+  border-bottom: 1px solid var(--demo-border);
+}
+.demo-name { margin-right: 4px; font-size: 16px; letter-spacing: 0.01em; }
+.demo-spacer { flex: 1 1 0; min-width: 0; }
+
+.demo-button {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 500;
+  text-decoration: none;
+  white-space: nowrap;
   cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+/* With a mouse the targets can be smaller; a finger gets 44 px. */
+@media (pointer: fine) { .demo-button { min-width: 36px; min-height: 36px; } }
+@media (hover: hover) { .demo-button:hover { background: var(--demo-hover); } }
+.demo-button:focus-visible { outline: 2px solid var(--demo-accent); outline-offset: 2px; }
+.demo-button svg { flex: none; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.demo-button svg .demo-fill { fill: currentColor; }
+.demo-primary { background: var(--demo-accent); color: var(--demo-accent-fg); }
+@media (hover: hover) { .demo-primary:hover { background: var(--demo-accent); filter: brightness(1.12); } }
+.demo-outlined { border: 1px solid var(--demo-border); }
+
+/* The theme button shows the icon of the choice on show. */
+#demo-theme svg { display: none; }
+#demo-theme[data-choice='auto'] .demo-theme-auto,
+#demo-theme[data-choice='light'] .demo-theme-light,
+#demo-theme[data-choice='dark'] .demo-theme-dark { display: block; }
+/* Words beside the icons where there is room: from 560 px the bar says «Auto» and «Kildekode», under it only the icons (a phone's 320 px). */
+.demo-wide { display: none; }
+@media (min-width: 560px) { .demo-wide { display: inline; } }
+
+/* ---------------------------------------------------------------------------------------------------- the dialog */
+.demo-dialog {
+  box-sizing: border-box;
+  width: min(440px, calc(100% - 32px));
+  max-height: calc(100dvh - 32px);
+  padding: 0;
+  overflow: auto;
+  border: 1px solid var(--demo-border);
+  border-radius: 16px;
+  background: var(--demo-surface);
+  color: var(--demo-fg);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
+  overscroll-behavior: contain;
+}
+.demo-dialog::backdrop { background: var(--demo-scrim); }
+/* On a phone it is a sheet from the bottom edge. */
+@media (max-width: 599px) {
+  .demo-dialog { width: 100%; max-width: none; max-height: 90dvh; margin: auto 0 0; border-width: 1px 0 0; border-radius: 16px 16px 0 0; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .demo-dialog[open] { animation: demo-in 160ms ease-out; }
+  @keyframes demo-in { from { opacity: 0; transform: translateY(12px); } }
+}
+.demo-dialog-body { display: flex; flex-direction: column; gap: 12px; padding: 8px 16px calc(16px + env(safe-area-inset-bottom, 0px)); }
+.demo-dialog-head { display: flex; align-items: center; justify-content: space-between; }
+.demo-dialog-head h2 { margin: 0; font-size: 18px; }
+
+/* The file picker, which is also the place to drop a file. */
+.demo-dropzone {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-height: 44px;
+  padding: 20px 12px;
+  border: 2px dashed var(--demo-border);
+  border-radius: 12px;
+  text-align: center;
+  cursor: pointer;
+}
+.demo-dropzone input { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; }
+.demo-dropzone:has(input:focus-visible) { outline: 2px solid var(--demo-accent); outline-offset: 2px; }
+.demo-dropzone-title { font-weight: 600; }
+.demo-dropzone-hint { color: var(--demo-muted); font-size: 13px; }
+@media (hover: hover) { .demo-dropzone:hover { border-color: var(--demo-accent); } }
+html[data-demo-dragging] .demo-dropzone { border-color: var(--demo-accent); background: var(--demo-drop-bg); }
+/* A touch screen has nothing to drop a file from. */
+@media (pointer: coarse) { .demo-dropzone-hint { display: none; } }
+.demo-privacy { margin: 0; color: var(--demo-muted); font-size: 13px; }
+.demo-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.demo-activity { display: inline-flex; align-items: center; gap: 8px; }
+.demo-activity select {
+  box-sizing: border-box;
+  min-height: 44px;
+  padding: 0 8px;
+  border: 1px solid var(--demo-border);
+  border-radius: 10px;
+  background: var(--demo-surface);
+  color: inherit;
   font: inherit;
 }
-.demo-file input { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; }
-.demo-file:focus-within span { outline: 2px solid #1d4ed8; outline-offset: 2px; }
-.demo-hint { color: #4b5563; flex: 1 1 200px; }
-/* On a phone the panel is small: the hint is for desktop (drag and drop). */
-@media (max-width: 520px) { .demo-hint { display: none; } }
-.demo-activity { display: inline-flex; align-items: center; gap: 6px; }
-.demo-activity select { font: inherit; padding: 5px 6px; border: 1px solid rgba(0, 0, 0, 0.25); border-radius: 6px; background: #fff; }
+@media (pointer: fine) { .demo-activity select { min-height: 36px; } }
+.demo-activity select:focus-visible { outline: 2px solid var(--demo-accent); outline-offset: 2px; }
 
-/* ?hud=1: frame times. Right edge, just above the elevation profile and the credits, and it never takes a tap. */
-#demo-hud {
-  position: fixed;
-  right: 8px;
-  bottom: 130px;
-  z-index: 15;
-  max-width: calc(100% - 16px);
-  padding: 2px 8px;
-  border-radius: 4px;
-  background: rgba(0, 0, 0, 0.7);
-  color: #fff;
-  font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
-  pointer-events: none;
-  white-space: nowrap;
+/* ---------------------------------------------------------------------------------------------------- errors */
+#demo-error, #demo-dialog-error {
+  box-sizing: border-box;
+  padding: 10px 12px;
+  background: var(--demo-error-bg);
+  border: 1px solid var(--demo-error-border);
+  border-radius: 10px;
+  color: var(--demo-error-fg);
+  font-size: 14px;
 }
-/* On a phone the demo panel is as wide as the screen (about 90 px tall): the readout goes above it. */
-@media (max-width: 520px) { #demo-hud { bottom: 232px; } }
-
+#demo-error[hidden], #demo-dialog-error[hidden] { display: none; }
+#demo-error p, #demo-dialog-error p { margin: 4px 0 0; overflow-wrap: anywhere; }
+/* The page's box is shown while the dialog is closed, over the top of the viewer, just under the bar. It can be closed. */
 #demo-error {
   position: fixed;
-  top: 56px;
+  top: calc(48px + env(safe-area-inset-top, 0px) + 8px);
   left: 50%;
   transform: translateX(-50%);
   z-index: 20;
   width: min(520px, calc(100% - 24px));
-  padding: 10px 36px 10px 12px;
-  background: #fde8e8;
-  border: 1px solid #b42318;
-  border-radius: 6px;
+  padding-right: 44px;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
-  font-size: 14px;
 }
-#demo-error[hidden] { display: none; }
-#demo-error p { margin: 4px 0 0; color: #3b0d0d; overflow-wrap: anywhere; }
-#demo-error-close { position: absolute; top: 4px; right: 6px; border: 0; background: none; font-size: 22px; cursor: pointer; }
+#demo-error-close {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-size: 24px;
+  cursor: pointer;
+}
+#demo-error-close:focus-visible { outline: 2px solid var(--demo-accent); outline-offset: -4px; border-radius: 10px; }
 
+/* ---------------------------------------------------------------------------------------------------- dropping a file on the page */
 #demo-drop {
   position: fixed;
   inset: 0;
@@ -78,10 +226,25 @@ html, body { margin: 0; height: 100%; font-family: system-ui, -apple-system, 'Se
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(29, 78, 216, 0.25);
-  border: 4px dashed #1d4ed8;
-  font-size: 1.6em;
-  color: #0b2a7a;
-  pointer-events: none;
+  background: var(--demo-drop-bg);
+  border: 4px dashed var(--demo-accent);
+  pointer-events: none; /* the drop itself goes to the page */
 }
 #demo-drop[hidden] { display: none; }
+#demo-drop p { margin: 0; padding: 12px 20px; border-radius: 12px; background: var(--demo-surface); color: var(--demo-fg); font-size: 1.4em; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3); }
+
+/* ---------------------------------------------------------------------------------------------------- ?hud=1 */
+/* Frame times, in a strip under the bar: outside the viewer, so it covers nothing of it (and not the credits). It takes no tap. */
+#demo-hud {
+  flex: none;
+  box-sizing: border-box;
+  padding: 2px max(8px, env(safe-area-inset-left, 0px));
+  overflow: hidden;
+  background: var(--demo-surface);
+  border-bottom: 1px solid var(--demo-border);
+  color: var(--demo-muted);
+  font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+}

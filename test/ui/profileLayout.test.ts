@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { distanceAtX, formatHeight, formatKm, keyboardDelta, layoutProfile, niceTicks } from '../../src/ui/profileLayout.js';
+import { distanceAtX, keyboardDelta, layoutProfile, niceTicks, profileHeight, readoutText, valueText } from '../../src/ui/profileLayout.js';
 import type { ProfileData } from '../../src/core/profile.js';
+import { en, nb } from '../../src/ui/strings.js';
 
 const data = (overrides: Partial<ProfileData> = {}): ProfileData => ({
   length_m: 4000,
@@ -11,7 +12,7 @@ const data = (overrides: Partial<ProfileData> = {}): ProfileData => ({
   max_m: 300,
   ...overrides,
 });
-const BOX = { width: 500, height: 100, padLeft: 40, padRight: 10, padTop: 10, padBottom: 20 };
+const BOX = { width: 500, height: 100, padLeft: 40, padRight: 10, padTop: 10, padBottom: 20, decimalSeparator: '.' };
 
 describe('niceTicks', () => {
   it('rounds to 1, 2, 5 times a power of ten, within the range', () => {
@@ -28,17 +29,37 @@ describe('niceTicks', () => {
   });
 });
 
-describe('formatting', () => {
-  it('kilometres with one decimal under 10 km, none above', () => {
-    expect(formatKm(0)).toBe('0');
-    expect(formatKm(1500)).toBe('1.5');
-    expect(formatKm(12_400)).toBe('12');
-    expect(formatKm(2000)).toBe('2');
+describe('the profile\'s texts', () => {
+  it('the slider\'s value: distance over length, then the height with its word, with the language\'s separator and the same precision as the card', () => {
+    expect(valueText(nb, 400, 5000, 312.4)).toBe('0,4 km / 5,0 km, høyde 312 m');
+    expect(valueText(en, 2500, 10_000, 98.6)).toBe('2.5 km / 10 km, elevation 99 m');
   });
 
-  it('heights in whole metres', () => {
-    expect(formatHeight(123.6)).toBe('124');
-    expect(formatHeight(-4.2)).toBe('-4');
+  it('has no height where the profile has none (a gap, no data), and never anything time-shaped', () => {
+    expect(valueText(nb, 0, 5000, null)).toBe('0,0 km / 5,0 km');
+    expect(valueText(nb, 400, 5000, 312)).not.toMatch(/:|\bs\b|\bmin\b|sek/);
+  });
+
+  it('the readout: distance and height, or the distance alone', () => {
+    expect(readoutText(nb, 2400, 312.4)).toBe('2,4 km · 312 m');
+    expect(readoutText(en, 2400, 312.4)).toBe('2.4 km · 312 m');
+    expect(readoutText(nb, 2400, null)).toBe('2,4 km');
+    expect(readoutText(nb, 5000, 300)).toBe('5,0 km · 300 m');
+  });
+});
+
+describe('profileHeight', () => {
+  it('is lower on a narrow container, and never changes by a pixel for the same width', () => {
+    expect(profileHeight(320)).toBeLessThan(profileHeight(500));
+    expect(profileHeight(500)).toBeLessThan(profileHeight(900));
+    expect(profileHeight(374)).toBe(profileHeight(374));
+  });
+
+  it('is a whole number of pixels, with room for a plot, also for a width that is not known yet', () => {
+    for (const w of [0, 100, 374, 400, 640, 5000]) {
+      expect(Number.isInteger(profileHeight(w))).toBe(true);
+      expect(profileHeight(w)).toBeGreaterThanOrEqual(60);
+    }
   });
 });
 
@@ -73,26 +94,53 @@ describe('layoutProfile', () => {
     expect(l.paths.map((p) => p.length)).toEqual([1, 1, 2]);
   });
 
-  it('has ticks with labels: kilometres along, metres up', () => {
+  it('has ticks with labels: kilometres along, with the separator of the language', () => {
     expect(layout.xTicks.map((t) => t.label)).toEqual(['0', '1', '2', '3', '4']);
     expect(layout.xTicks[1]?.x).toBe(layout.x(1000));
-    expect(layout.yTicks.length).toBeGreaterThanOrEqual(2);
+    const short = layoutProfile(data({ length_m: 1500, distances_m: [0, 1500], heights_m: [100, 300] }), { ...BOX, decimalSeparator: ',' });
+    expect(short.xTicks.map((t) => t.label)).toContain('0,2');
+  });
+
+  it('never repeats a kilometre label, however short the route: no finer than 0,1 km', () => {
+    const route = (length_m: number) => layoutProfile(data({ length_m, distances_m: [0, length_m], heights_m: [100, 300] }), { ...BOX, decimalSeparator: ',' });
+    const labels = (length_m: number) => route(length_m).xTicks.map((t) => t.label);
+    expect(labels(40)).toEqual(['0']);
+    expect(labels(120)).toEqual(['0', '0,1']);
+    expect(labels(300)).toEqual(['0', '0,1', '0,2', '0,3']);
+    expect(labels(5000)).toEqual(['0', '1', '2', '3', '4', '5']);
+    expect(labels(80_000)).toEqual(['0', '20', '40', '60', '80']);
+    for (const length_m of [40, 120, 300, 640, 999, 1500, 5000, 9990, 12_000, 80_000]) {
+      const l = labels(length_m);
+      expect(new Set(l).size, `${length_m} m: ${l.join(' ')}`).toBe(l.length);
+    }
+  });
+
+  it('keeps the ticks at their place when it reaches no finer than 0,1 km', () => {
+    const l = layoutProfile(data({ length_m: 300, distances_m: [0, 300], heights_m: [100, 300] }), BOX);
+    expect(l.xTicks.map((t) => t.x)).toEqual([0, 100, 200, 300].map((m) => l.x(m)));
+  });
+
+  it('labels the lowest and the highest height of the route, each at its own place on the axis', () => {
+    expect(layout.yTicks.map((t) => t.label)).toEqual(['300', '100']);
+    expect(layout.yTicks[0]?.y).toBeCloseTo(layout.y(300), 9);
+    expect(layout.yTicks[1]?.y).toBeCloseTo(layout.y(100), 9);
     for (const t of layout.yTicks) {
       expect(t.y).toBeGreaterThanOrEqual(10 - 1e-9);
       expect(t.y).toBeLessThanOrEqual(80 + 1e-9);
     }
   });
 
-  it('keeps the height labels clear of the unit label in the top corner: no tick label reaches into the band the unit is drawn in', () => {
-    // The real box of the profile (pad top 8) and a route of 100 to 300 m: the 300 tick sits at the very top of the plot.
-    const box = { width: 400, height: 84, padLeft: 38, padRight: 10, padTop: 8, padBottom: 18 };
-    const withoutBand = layoutProfile(data(), box);
-    expect(withoutBand.yTicks.some((t) => t.y - 6 < 12)).toBe(true); // this is what overlapped the «m»
-    const l = layoutProfile(data(), { ...box, unitBand: 12 });
-    expect(l.yTicks.length).toBeGreaterThanOrEqual(2);
-    for (const t of l.yTicks) expect(t.y - 6).toBeGreaterThanOrEqual(12);
-    // Without a band nothing changes.
-    expect(layoutProfile(data(), BOX).yTicks).toEqual(layoutProfile(data(), { ...BOX, unitBand: 0 }).yTicks);
+  it('rounds the labels to whole metres, and drops the lowest when it would sit on the highest', () => {
+    const rounded = layoutProfile(data({ heights_m: [100.4, 150, 120, null, 300.6, 250], min_m: 100.4, max_m: 300.6 }), BOX);
+    expect(rounded.yTicks.map((t) => t.label)).toEqual(['301', '100']);
+    // A plot only 10 px high: the two labels would overlap.
+    const near = layoutProfile(data({ heights_m: [100, 101, 102, null, 103, 101], min_m: 100, max_m: 103 }), { ...BOX, height: 40 });
+    expect(near.yTicks.map((t) => t.label)).toEqual(['103']);
+  });
+
+  it('a flat route has one height label, and a route with no heights has none', () => {
+    expect(layoutProfile(data({ heights_m: [50, 50, 50, null, 50, 50], min_m: 50, max_m: 50 }), BOX).yTicks.map((t) => t.label)).toEqual(['50']);
+    expect(layoutProfile(data({ heights_m: [null, null, null, null, null, null], min_m: 0, max_m: 0 }), BOX).yTicks).toEqual([]);
   });
 
   it('a flat route (all heights equal) still has a range, and no heights at all has none to draw', () => {
@@ -108,7 +156,7 @@ describe('layoutProfile', () => {
   });
 
   it('a box too small for its padding still gives a plot of at least 1 px', () => {
-    const l = layoutProfile(data(), { width: 20, height: 10, padLeft: 40, padRight: 10, padTop: 10, padBottom: 20 });
+    const l = layoutProfile(data(), { width: 20, height: 10, padLeft: 40, padRight: 10, padTop: 10, padBottom: 20, decimalSeparator: '.' });
     expect(l.plot.width).toBeGreaterThanOrEqual(1);
     expect(l.plot.height).toBeGreaterThanOrEqual(1);
   });
@@ -122,6 +170,14 @@ describe('distanceAtX: where a tap or a drag lands', () => {
     expect(distanceAtX(layout, -100)).toBe(0);
     expect(distanceAtX(layout, 9999)).toBe(4000);
     expect(distanceAtX(layout, Number.NaN)).toBe(0);
+  });
+
+  it('works on any span with a left edge, a width and a length: the scrub bar has no plot', () => {
+    const bar = { plot: { left: 12, width: 376 }, length_m: 8000 };
+    expect(distanceAtX(bar, 12)).toBe(0);
+    expect(distanceAtX(bar, 200)).toBeCloseTo(4000, 6);
+    expect(distanceAtX(bar, 388)).toBe(8000);
+    expect(distanceAtX({ plot: { left: 12, width: 376 }, length_m: 0 }, 200)).toBe(0);
   });
 });
 

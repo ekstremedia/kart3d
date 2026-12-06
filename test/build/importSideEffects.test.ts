@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -92,6 +92,25 @@ describe('the built entries import without side effects in plain Node', () => {
     expect(r.exports).toEqual(['Kart3dViewer']);
   });
 
+  it('every module of the package imports without side effects, not only the entries: the interface, the map and the sampler too', () => {
+    // The two files that are not libraries: the command (it runs when it is imported) and the GPX worker (it sets `onmessage`).
+    const files = distFiles('dist').filter((f) => !['dist/cli/kart3d.js', 'dist/worker/gpxWorker.js'].includes(f));
+    expect(files.length).toBeGreaterThan(40);
+    for (const file of ['dist/ui/mount.js', 'dist/ui/help.js', 'dist/ui/routeCard.js', 'dist/map/maplibre.js', 'dist/map/mapTheme.js', 'dist/terrain/browserTiles.js']) expect(files).toContain(file);
+    const script = `
+      const before = new Set(Reflect.ownKeys(globalThis));
+      const failed = [];
+      for (const file of ${JSON.stringify(files)}) {
+        try { await import(new URL(file, ${JSON.stringify(pathToFileURL(root).href + '/')}).href); } catch (error) { failed.push(file + ': ' + String(error).split('\\n')[0]); }
+      }
+      console.log(JSON.stringify({ failed, window: typeof window, document: typeof document, added: Reflect.ownKeys(globalThis).filter((k) => !before.has(k)).map(String) }));
+    `;
+    const r = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', script], { cwd: root, encoding: 'utf8' })) as { failed: string[]; window: string; document: string; added: string[] };
+    expect(r.failed).toEqual([]);
+    expect([r.window, r.document]).toEqual(['undefined', 'undefined']);
+    expect(r.added.filter((key) => !key.startsWith('__VUE_'))).toEqual([]);
+  });
+
   it('the base and the route entry need no Vue: nothing they import reaches the vue entry or vue', () => {
     for (const entry of ['dist/index.js', 'dist/route/index.js']) {
       const files = importGraph(entry);
@@ -127,6 +146,15 @@ describe('the built entries import without side effects in plain Node', () => {
     expect(bad.stderr).toMatch(/unknown command/);
   });
 });
+
+/** Every `.js` file under `dir` (relative to the package root). */
+function distFiles(dir: string): string[] {
+  return readdirSync(join(root, dir), { withFileTypes: true }).flatMap((entry) => {
+    const path = `${dir}/${entry.name}`;
+    if (entry.isDirectory()) return distFiles(path);
+    return entry.name.endsWith('.js') ? [path] : [];
+  });
+}
 
 /** Every file (relative to the package root) reachable from `entry` by static or dynamic relative imports. */
 function importGraph(entry: string): Set<string> {

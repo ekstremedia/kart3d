@@ -12,7 +12,7 @@ const doc = (lon: number): RouteDocument => ({
 
 function setup(options: ConstructorParameters<typeof RouteViewer>[1] = {}) {
   const map = new FakeMap();
-  const deps: ViewerDeps = { hasWebGl: () => true, createMap: () => map, createNavigationControl: () => ({}), mountUi: () => () => {} };
+  const deps: ViewerDeps = { hasWebGl: () => true, createMap: () => map, mountUi: () => () => {} };
   const viewer = new RouteViewer({} as HTMLElement, options, deps);
   return { map, viewer };
 }
@@ -122,12 +122,80 @@ describe('RouteViewer: setRoute', () => {
   });
 });
 
+describe('RouteViewer: the profile option reaches the interface', () => {
+  const profileOption = (options: ConstructorParameters<typeof RouteViewer>[1]) => {
+    const mountUi = vi.fn<ViewerDeps['mountUi']>(() => () => {});
+    new RouteViewer({} as HTMLElement, options, { hasWebGl: () => true, createMap: () => new FakeMap(), mountUi });
+    return mountUi.mock.calls[0]?.[3].profile;
+  };
+
+  it('says shown, hidden, or nothing (the interface decides by the container\'s height)', () => {
+    expect(profileOption({ profile: true })).toBe(true);
+    expect(profileOption({ profile: false })).toBe(false);
+    expect(profileOption({})).toBeUndefined();
+  });
+});
+
+describe('RouteViewer: the interface hears of a new route (the route card)', () => {
+  /** What the viewer handed `mountUi`, with a record of what the interface saw each time it was told. */
+  function withInterface(options: ConstructorParameters<typeof RouteViewer>[1] = {}) {
+    const map = new FakeMap();
+    const seen: Array<{ title: string | undefined; fitsSoFar: number }> = [];
+    let off: (() => void) | null = null;
+    const mountUi: ViewerDeps['mountUi'] = (self, _element, _strings, ui) => {
+      off = ui.onRouteChange(() => seen.push({ title: (self as RouteViewer).getRoute()?.title, fitsSoFar: fitCalls(map).length }));
+      return () => {};
+    };
+    const viewer = new RouteViewer({} as HTMLElement, options, { hasWebGl: () => true, createMap: () => map, mountUi });
+    return { map, viewer, seen, off: () => off?.() };
+  }
+
+  it('is told after every setRoute, with the new route already readable, and before the camera fits (the fit leaves room for the card)', () => {
+    const { map, viewer, seen } = withInterface();
+    map.finishLoad();
+    viewer.setRoute({ ...doc(10), title: 'En' });
+    viewer.setRoute({ ...doc(11), title: 'To' });
+    expect(seen).toEqual([{ title: 'En', fitsSoFar: 0 }, { title: 'To', fitsSoFar: 1 }]);
+  });
+
+  it('is told when the route is cleared, and of a route given in the options', () => {
+    const first = withInterface({ route: { ...doc(10), title: 'Fra start' } });
+    expect(first.seen.map((s) => s.title)).toEqual(['Fra start']);
+    first.viewer.setRoute(null);
+    expect(first.seen.map((s) => s.title)).toEqual(['Fra start', undefined]);
+  });
+
+  it('is not told of a route that is rejected, nor after the viewer is gone, and the listener can leave', () => {
+    const { viewer, seen, off } = withInterface();
+    expect(() => viewer.setRoute({ version: 1, segments: [] })).toThrow();
+    expect(seen).toHaveLength(0);
+    off();
+    viewer.setRoute(doc(10));
+    expect(seen).toHaveLength(0);
+    const gone = withInterface();
+    gone.viewer.destroy();
+    gone.viewer.setRoute(doc(10));
+    expect(gone.seen).toHaveLength(0);
+  });
+
+  it('tells a viewer that has no map too: the card does not need WebGL', () => {
+    const seen: Array<string | undefined> = [];
+    const mountUi: ViewerDeps['mountUi'] = (self, _e, _s, ui) => {
+      ui.onRouteChange(() => seen.push((self as RouteViewer).getRoute()?.title));
+      return () => {};
+    };
+    const viewer = new RouteViewer({} as HTMLElement, {}, { hasWebGl: () => false, createMap: () => new FakeMap(), mountUi });
+    viewer.setRoute({ ...doc(10), title: 'Uten kart' });
+    expect(seen).toEqual(['Uten kart']);
+  });
+});
+
 describe('RouteViewer: bad input never leaks a map', () => {
   const make = (options: ConstructorParameters<typeof RouteViewer>[1]) => {
     const map = new FakeMap();
     const createMap = vi.fn(() => map);
     const mountUi = vi.fn(() => () => {});
-    const deps: ViewerDeps = { hasWebGl: () => true, createMap, createNavigationControl: () => ({}), mountUi };
+    const deps: ViewerDeps = { hasWebGl: () => true, createMap, mountUi };
     return { create: () => new RouteViewer({} as HTMLElement, options, deps), createMap, mountUi, map };
   };
 
@@ -206,7 +274,7 @@ describe('RouteViewer: destroy', () => {
 
 describe('RouteViewer: without WebGL', () => {
   it('keeps the route but draws nothing, and setRoute does not throw', () => {
-    const deps: ViewerDeps = { hasWebGl: () => false, createMap: vi.fn(() => new FakeMap()), createNavigationControl: () => ({}), mountUi: () => () => {} };
+    const deps: ViewerDeps = { hasWebGl: () => false, createMap: vi.fn(() => new FakeMap()), mountUi: () => () => {} };
     const viewer = new RouteViewer({} as HTMLElement, { route: doc(10) }, deps);
     viewer.setRoute(doc(11));
     viewer.fitRoute();
