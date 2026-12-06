@@ -222,7 +222,7 @@ export const nb: Readonly<Strings> = Object.freeze<Strings>({
   helpKeyMapZoom: 'Zoomer kartet.',
   helpKeySlower: 'Saktere',
   helpKeyFaster: 'Raskere',
-  helpKeyEscapeAction: 'Lukker lista eller hjelpen.',
+  helpKeyEscapeAction: 'Lukker lista eller hjelpen, ellers går ut av fullskjerm.',
   helpDataHeading: 'Kartdata',
 });
 
@@ -313,7 +313,7 @@ export const en: Readonly<Strings> = Object.freeze<Strings>({
   helpKeyMapZoom: 'Zooms the map.',
   helpKeySlower: 'Slower',
   helpKeyFaster: 'Faster',
-  helpKeyEscapeAction: 'Closes the list or the help.',
+  helpKeyEscapeAction: 'Closes the list or the help, otherwise leaves full screen.',
   helpDataHeading: 'Map data',
 });
 

@@ -28,7 +28,8 @@ function mount(opts: { api?: boolean; fullscreen?: boolean; strings?: typeof nb;
   restores.push(unmount); // the CSS full screen keeps a lock on the page across tests until it is left
   const button = () => element.querySelector<HTMLButtonElement>('.kart3d-fullscreen');
   const iconName = () => button()?.querySelector('svg')?.getAttribute('class');
-  return { element, api, unmount, button, iconName };
+  const q = <T extends Element>(selector: string): T => element.querySelector(selector) as T;
+  return { element, api, unmount, button, iconName, q };
 }
 
 afterEach(() => {
@@ -78,16 +79,54 @@ describe('the full-screen button', () => {
     expect(api.exitFullscreen).not.toHaveBeenCalled();
   });
 
-  it('keeps the theme and the host\'s variables: the element is the one that is full screen, and nothing is moved', async () => {
+  it('is the viewer\'s own element that is full screen, and nothing is moved: it keeps its place, its root class and its theme attribute (the host\'s variables are checked in the browser, verify run 20)', async () => {
     const { element, api, button } = mount({ theme: 'dark' });
-    element.style.setProperty('--kart3d-accent', '#0b6e4f');
     const parent = element.parentElement;
+    const next = element.nextSibling;
     button()?.click();
     await api.grant();
+    expect(api.requestFullscreen.mock.contexts[0]).toBe(element);
     expect(element.parentElement).toBe(parent);
+    expect(element.nextSibling).toBe(next);
     expect(element.dataset.kart3dTheme).toBe('dark');
-    expect(element.style.getPropertyValue('--kart3d-accent')).toBe('#0b6e4f');
     expect(element.classList.contains('kart3d-root')).toBe(true);
+  });
+
+  it('Escape with the help open closes only the help: the CSS full screen stays on, and the next Escape leaves it', () => {
+    const { element, button, q } = mount({ api: false });
+    button()?.click();
+    q<HTMLButtonElement>('.kart3d-help-button').click();
+    const layer = q<HTMLElement>('.kart3d-help');
+    expect(layer.hidden).toBe(false);
+    const escape = (target: Element) => {
+      const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+      target.dispatchEvent(event);
+      return event;
+    };
+    escape(q('.kart3d-help-panel'));
+    expect(layer.hidden).toBe(true);
+    expect(element.classList.contains(FULLSCREEN_FALLBACK_CLASS)).toBe(true);
+    expect(button()?.getAttribute('aria-pressed')).toBe('true');
+    escape(element);
+    expect(element.classList.contains(FULLSCREEN_FALLBACK_CLASS)).toBe(false);
+  });
+
+  it('Escape with the map layers list open closes only the list: the CSS full screen stays on, and the next Escape leaves it', () => {
+    const { element, button, q } = mount({ api: false });
+    button()?.click();
+    q<HTMLButtonElement>('.kart3d-layers').click();
+    const menu = q<HTMLElement>('.kart3d-popover');
+    expect(menu.hidden).toBe(false);
+    const escape = (target: Element) => {
+      const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+      target.dispatchEvent(event);
+      return event;
+    };
+    escape(q('.kart3d-menuitem'));
+    expect(menu.hidden).toBe(true);
+    expect(element.classList.contains(FULLSCREEN_FALLBACK_CLASS)).toBe(true);
+    escape(element);
+    expect(element.classList.contains(FULLSCREEN_FALLBACK_CLASS)).toBe(false);
   });
 
   it('presses from the E key while focus is in the viewer', () => {

@@ -262,9 +262,12 @@
  * ---- Full screen. ----
  * With the Fullscreen API the browser sizes the element itself (its own rules are !important), and the element stays where it
  * is in the page, so the host's --kart3d-* variables and the theme apply as before; only the rounded corners are dropped.
- * Without it (iPhone Safari, an iframe without allowfullscreen) the class below fills the window with position: fixed. The size
- * is !important because the Vue component and many hosts set a height on the element itself. A fixed box is placed against the
- * window only if no ancestor has a transform, filter, perspective or contain: those make it fill that ancestor instead.
+ * Without it (iPhone Safari, Safari before 16.4, an iframe without allowfullscreen) the class below fills the window with
+ * position: fixed. The sizes and the transforms are !important because the Vue component and many hosts set a height, an aspect
+ * ratio or a transform on the element itself. A fixed box is placed against the window only if no ancestor makes itself the
+ * containing block of fixed boxes: one with a transform, translate, rotate, scale, perspective or filter, a backdrop-filter, a
+ * will-change that names transform, perspective or filter, a contain of layout, paint, strict or content, a container-type of
+ * size or inline-size (Tailwind's @container), or a content-visibility of auto or hidden. The box fills that ancestor instead.
  */
 .kart3d-root:fullscreen { border-radius: 0; }
 .kart3d-root.kart3d-fullscreen-fallback {
@@ -273,9 +276,16 @@
   z-index: 2147483647;
   width: auto !important;
   height: auto !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
   max-width: none !important;
   max-height: none !important;
+  aspect-ratio: auto !important;
   margin: 0 !important;
+  transform: none !important;
+  translate: none !important;
+  scale: none !important;
+  rotate: none !important;
   border-radius: 0;
   box-sizing: border-box;
 }

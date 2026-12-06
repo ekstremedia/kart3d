@@ -55,7 +55,9 @@
 // twenty theme flips while it plays; (20) full screen: the rail's button, in and out with the button, with Escape (the CSS one) and with the
 // E key, in light and dark, on a desktop and on a phone, with the browser's Fullscreen API as it is and with it taken away (iPhone Safari's
 // case: the CSS fallback), the element and the canvas filling the window at once and the size they were afterwards, a flyover carrying on,
-// the host's --kart3d-accent still applying, the page not scrolling behind and put back, and destroy() while in full screen.
+// the host's --kart3d-accent still applying, the page not scrolling behind and put back, and destroy() while in full screen; and on a page
+// that scrolls (on <html>, or on <body>) the CSS full screen not moving it and leaving it exactly where it was (scrollY before == after).
+// In the case that has the API the browser's own path must run (or a NOTE says it was refused and was not exercised).
 //
 // DEMO_STRICT=1 serves the demo of the first 17 runs with that policy and meta too (the runs then poll what they wait for, string or
 // function, from here, because a policy without 'unsafe-eval' stops Playwright polling in the page). Any other value is a policy to
@@ -3070,6 +3072,11 @@ for (const { label, size, dpr, mobile, theme, hideApi } of [
   const canvasFits = Math.abs(into.canvas.w - into.root.w) < 1 && Math.abs(into.canvas.h - into.root.h) < 1 && Math.abs(into.canvas.bw - Math.round(into.canvas.w * into.dpr)) <= 1 && Math.abs(into.canvas.bh - Math.round(into.canvas.h * into.dpr)) <= 1;
   console.log(`      ${at}: full screen is ${into.native ? 'the browser\'s (Fullscreen API)' : into.fallback ? `the CSS fallback${hideApi ? '' : ' (the browser refused the request)'}` : 'NOT ON'}`);
   check(`full screen (${at}): a press puts the viewer in full screen (the browser's or the CSS one), and the button, its name and its icon say so`, inFullScreen(into) && (hideApi ? into.fallback && !into.native : true) && into.pressed === 'true' && into.name === 'Avslutt fullskjerm' && /icon-fullscreenExit$/.test(into.icon), JSON.stringify(into));
+  // Where the browser has the API, the point of that case is to run the browser's own path: say so, or say that it did not run.
+  if (!hideApi) {
+    if (into.native) check(`full screen (${at}): the browser's own Fullscreen API ran (document.fullscreenElement is the viewer's element), not the CSS fallback`, true);
+    else console.log(`NOTE  full screen (${at}): the browser refused the request, so the CSS fallback ran and the browser's own path was NOT exercised in this run`);
+  }
   check(`full screen (${at}): the element fills the window, and the canvas fills the element at its own pixel ratio (sharp, no stretching)`, sized && canvasFits, JSON.stringify({ root: into.root, inner: into.inner, canvas: into.canvas, dpr: into.dpr }));
   check(`full screen (${at}): the rail is inside the window at the top, the dock sits at the bottom inside it, and nothing of the interface is cut off`, into.rail.r <= into.inner.w + 0.5 && into.rail.y >= 0 && into.rail.b <= into.inner.h && into.dock.b <= into.inner.h + 0.5 && into.dock.x >= 0 && into.dock.r <= into.inner.w + 0.5, JSON.stringify({ rail: into.rail, dock: into.dock, inner: into.inner }));
   check(`full screen (${at}): the theme and the host's --kart3d-accent still apply (the pressed button is the host's green, the theme is ${theme})`, into.theme === theme && into.accent === 'rgb(11, 110, 79)', JSON.stringify({ theme: into.theme, accent: into.accent }));
@@ -3135,6 +3142,49 @@ for (const { label, size, dpr, mobile, theme, hideApi } of [
   });
   check(`full screen (${at}): destroy() while in full screen leaves it: no button, no class, no browser full screen, the page's style back`, inFullScreen(last) && !gone.button && !gone.native && !/kart3d/.test(gone.classes) && gone.htmlStyle === null && gone.rect === before.root.h, JSON.stringify({ was: [last.native, last.fallback], gone }));
   await noErrors(`full screen (${at}): no page errors and no console errors`, page, log);
+  await browser.close();
+}
+
+// The CSS full screen on a page that scrolls (on the document, and on the body): the page does not move while it lasts, and is where it was afterwards.
+for (const { label, scrollOn } of [{ label: 'the page scrolls on <html>', scrollOn: 'html' }, { label: 'the page scrolls on <body>', scrollOn: 'body' }]) {
+  const { browser, page, log } = await startPage({ size: { width: W, height: H }, init: HIDE_FULLSCREEN_API }, `${URL_}?theme=light`);
+  await page.evaluate((scrollOn) => {
+    const m = document.getElementById('map');
+    m.style.flex = 'none'; m.style.position = 'absolute'; m.style.left = '10px'; m.style.top = '300px'; m.style.width = '600px'; m.style.height = '400px';
+    document.body.style.position = 'static';
+    if (scrollOn === 'body') {
+      document.documentElement.style.overflow = 'hidden'; document.body.style.height = '100vh'; document.body.style.overflow = 'auto';
+      const filler = document.createElement('div'); filler.style.height = '4000px'; filler.id = 'verify-filler'; document.body.append(filler);
+    } else {
+      document.documentElement.style.overflow = 'auto'; document.body.style.overflow = 'auto'; document.body.style.height = '4000px';
+    }
+  }, scrollOn);
+  await readyWithRoute(page);
+  const where = () => page.evaluate(() => ({ win: window.scrollY, body: document.body.scrollTop }));
+  const styles = () => page.evaluate(() => ({ html: document.documentElement.getAttribute('style'), body: document.body.getAttribute('style') }));
+  await page.evaluate((scrollOn) => { if (scrollOn === 'body') document.body.scrollTop = 200; else window.scrollTo(0, 200); }, scrollOn);
+  await sleep(page, 300);
+  const before = await where();
+  const stylesBefore = await styles();
+  check(`full screen scroll (${label}): the page is scrolled before the press (a scroll position to keep)`, (scrollOn === 'body' ? before.body : before.win) === 200, JSON.stringify(before));
+  await page.getByRole('button', { name: 'Fullskjerm', exact: true }).click();
+  await page.waitForFunction(() => document.querySelector('.kart3d-fullscreen').getAttribute('aria-pressed') === 'true', null, { timeout: 5000 });
+  await sleep(page, 500);
+  const during = await where();
+  // A wheel over the full-screen viewer must not move the page behind it.
+  await page.mouse.move(W / 2, H / 2);
+  await page.mouse.wheel(0, 600);
+  await sleep(page, 400);
+  const afterWheel = await where();
+  check(`full screen scroll (${label}): while it lasts a wheel does not move the page`, JSON.stringify(afterWheel) === JSON.stringify(during), JSON.stringify({ during, afterWheel }));
+  await page.getByRole('button', { name: 'Avslutt fullskjerm', exact: true }).click();
+  await page.waitForFunction(() => document.querySelector('.kart3d-fullscreen').getAttribute('aria-pressed') === 'false', null, { timeout: 5000 });
+  await sleep(page, 500);
+  const after = await where();
+  const stylesAfter = await styles();
+  check(`full screen scroll (${label}): afterwards the page is scrolled exactly where it was (scrollY before == after)`, JSON.stringify(after) === JSON.stringify(before), JSON.stringify({ before, during, after }));
+  check(`full screen scroll (${label}): and the page's own inline styles are exactly as they were`, JSON.stringify(stylesAfter) === JSON.stringify(stylesBefore), JSON.stringify({ stylesBefore, stylesAfter }));
+  await noErrors(`full screen scroll (${label}): no page errors and no console errors`, page, log);
   await browser.close();
 }
 

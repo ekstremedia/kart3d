@@ -47,6 +47,9 @@ afterEach(() => {
   for (const restore of restores.splice(0).reverse()) restore();
   document.body.replaceChildren();
   root.removeAttribute('style');
+  document.body.removeAttribute('style');
+  vi.restoreAllMocks();
+  for (const name of ['scrollX', 'scrollY'] as const) Reflect.deleteProperty(window, name);
 });
 
 describe('full screen with the Fullscreen API', () => {
@@ -103,6 +106,36 @@ describe('full screen with the Fullscreen API', () => {
     expect(fullscreen.mode()).toBe('fallback');
     expect(element.classList.contains(FULLSCREEN_FALLBACK_CLASS)).toBe(true);
     expect(changes).toHaveBeenCalledTimes(1);
+  });
+
+  it('a press while the browser has not answered is ignored; one refusal and one grant after it give the CSS full screen and then the real one', async () => {
+    const { element, api, fullscreen } = withApi();
+    fullscreen.toggle();
+    fullscreen.toggle(); // the first request is still waiting: this one asks for nothing and leaves nothing
+    expect(api.requestFullscreen).toHaveBeenCalledTimes(1);
+    expect(api.exitFullscreen).not.toHaveBeenCalled();
+    await api.refuse();
+    expect(fullscreen.mode()).toBe('fallback');
+    fullscreen.toggle(); // leaves the CSS one
+    expect(fullscreen.active()).toBe(false);
+    expect(element.classList.contains(FULLSCREEN_FALLBACK_CLASS)).toBe(false);
+    fullscreen.toggle();
+    expect(api.requestFullscreen).toHaveBeenCalledTimes(2);
+    await api.grant();
+    expect(fullscreen.mode()).toBe('native');
+    expect(element.classList.contains(FULLSCREEN_FALLBACK_CLASS)).toBe(false);
+  });
+
+  it('a browser full screen that arrives while the CSS one is on ends the CSS one: the two never stack', async () => {
+    const { element, api, fullscreen, changes } = withApi();
+    Object.defineProperty(document, 'fullscreenEnabled', { value: false, configurable: true });
+    fullscreen.toggle(); // no API right now: the CSS one
+    expect(fullscreen.mode()).toBe('fallback');
+    await api.grant(); // the host called requestFullscreen on the element itself
+    expect(fullscreen.mode()).toBe('native');
+    expect(element.classList.contains(FULLSCREEN_FALLBACK_CLASS)).toBe(false);
+    expect(root.hasAttribute('style')).toBe(false);
+    expect(changes).toHaveBeenCalledTimes(1); // on, and it stayed on: no flicker through "off"
   });
 
   it('a notification is made once for a change, not for a repeated fullscreenchange', async () => {
@@ -181,6 +214,60 @@ describe('full screen without the Fullscreen API', () => {
     expect(root.style.color).toBe('red');
   });
 
+  it('a page that scrolls on the body is held too, and its own inline overflow is put back', () => {
+    document.body.setAttribute('style', 'overflow: auto; height: 4000px');
+    const { fullscreen } = withoutApi();
+    fullscreen.toggle();
+    expect(document.body.style.getPropertyValue('overflow')).toBe('hidden');
+    expect(document.body.style.getPropertyPriority('overflow')).toBe('important');
+    expect(document.body.style.height).toBe('4000px');
+    fullscreen.toggle();
+    expect(document.body.style.getPropertyValue('overflow')).toBe('auto');
+    expect(document.body.style.getPropertyPriority('overflow')).toBe('');
+    expect(document.body.style.height).toBe('4000px');
+  });
+
+  it('the window\'s scroll position is put back after the last one leaves, if the browser moved it meanwhile', () => {
+    const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined);
+    Object.defineProperty(window, 'scrollX', { value: 10, configurable: true, writable: true });
+    Object.defineProperty(window, 'scrollY', { value: 300, configurable: true, writable: true });
+    const first = withoutApi();
+    const second = withoutApi();
+    first.fullscreen.toggle();
+    second.fullscreen.toggle();
+    (window as { scrollY: number }).scrollY = 0; // what a browser may do to a page that cannot scroll
+    (window as { scrollX: number }).scrollX = 0;
+    first.fullscreen.toggle();
+    expect(scrollTo).not.toHaveBeenCalled(); // one is still in it
+    second.fullscreen.toggle();
+    expect(scrollTo).toHaveBeenCalledTimes(1);
+    expect(scrollTo).toHaveBeenCalledWith(10, 300);
+  });
+
+  it('a position that did not move is left alone: no scrollTo', () => {
+    const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined);
+    Object.defineProperty(window, 'scrollX', { value: 0, configurable: true, writable: true });
+    Object.defineProperty(window, 'scrollY', { value: 300, configurable: true, writable: true });
+    const { fullscreen } = withoutApi();
+    fullscreen.toggle();
+    fullscreen.toggle();
+    expect(scrollTo).not.toHaveBeenCalled();
+  });
+
+  it('Escape that leaves it is used up (preventDefault), so with two viewers in it one Escape leaves one: the first to enter', () => {
+    const first = withoutApi();
+    const second = withoutApi();
+    first.fullscreen.toggle();
+    second.fullscreen.toggle();
+    const leaving = escape();
+    expect(leaving.defaultPrevented).toBe(true);
+    expect(first.fullscreen.active()).toBe(false);
+    expect(second.fullscreen.active()).toBe(true);
+    escape();
+    expect(second.fullscreen.active()).toBe(false);
+    expect(escape().defaultPrevented).toBe(false); // nothing left to leave: the key is not touched
+  });
+
   it('two viewers in it at once share the lock: the page is put back when the last one leaves', () => {
     const first = withoutApi();
     const second = withoutApi();
@@ -206,14 +293,15 @@ describe('dispose', () => {
     expect(api.requestFullscreen).toHaveBeenCalledTimes(1); // a press after dispose does nothing
   });
 
-  it('while in the CSS full screen: removes the class, puts the page back and drops the Escape listener', () => {
-    const { element, fullscreen } = withoutApi();
+  it('while in the CSS full screen: removes the class, puts the page back, drops the Escape listener and tells nobody', () => {
+    const { element, fullscreen, changes } = withoutApi();
     const added = vi.spyOn(document, 'addEventListener');
     const removed = vi.spyOn(document, 'removeEventListener');
     fullscreen.toggle();
     fullscreen.dispose();
     expect(element.classList.contains(FULLSCREEN_FALLBACK_CLASS)).toBe(false);
     expect(root.hasAttribute('style')).toBe(false);
+    expect(changes).toHaveBeenCalledTimes(1); // the entering; not the leaving that dispose made
     for (const type of ['keydown']) {
       expect(removed.mock.calls.filter(([name]) => name === type)).toHaveLength(added.mock.calls.filter(([name]) => name === type).length);
     }
