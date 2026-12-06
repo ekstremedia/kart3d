@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { FlyoverController, flyoverDuration_s } from '../../src/flyover/FlyoverController.js';
-import type { CutEvent, FlyoverProgress, FlyoverSnapshot } from '../../src/flyover/types.js';
+import { FLYOVER_MAX_DURATION_S, FLYOVER_MIN_DURATION_S, FLYOVER_SECONDS_PER_KM, FlyoverController, flyoverDuration_s } from '../../src/flyover/FlyoverController.js';
+import type { CutEvent, FlyoverProgress, FlyoverSnapshot, FlyoverSpeed } from '../../src/flyover/types.js';
 import { FakeMap } from '../helpers/fakeMap.js';
 import { FakeFrames, FakeVisibility } from '../helpers/fakeFrames.js';
 import { haversine } from '../../src/core/geometry.js';
@@ -16,7 +16,7 @@ const doc = (segments: Coord[][], activity?: RouteDocument['activity']): RouteDo
   ...(activity ? { activity } : {}),
   segments: segments.map((coords) => ({ coords })),
 });
-// 3000 m takes 30 s at 1x: 100 m per second.
+// 3000 m is under the shortest flyover (3750 m), so it takes 60 s at 1x: 50 m per second.
 const ROUTE = doc([north(10, 60, 3000)]);
 
 function setup(options: { route?: RouteDocument | null; easeMs?: number; mode?: '2d' | '3d'; referenceHeight?: (metres: number) => number | null } = {}) {
@@ -51,14 +51,41 @@ function setup(options: { route?: RouteDocument | null; easeMs?: number; mode?: 
   return { map, frames, visibility, sink, showWholeRoute, controller, states, progresses, cuts, cameraCalls, setMode: (m: '2d' | '3d') => (mode = m) };
 }
 
-describe('the length of a flyover: clamp(km x 8 s, 30 s, 150 s)', () => {
-  it('30 s for a short route, 8 s per km in between, 150 s at most', () => {
-    expect(flyoverDuration_s(1000)).toBe(30);
-    expect(flyoverDuration_s(3000)).toBe(30);
-    expect(flyoverDuration_s(5000)).toBe(40);
-    expect(flyoverDuration_s(20_000)).toBe(150);
-    expect(flyoverDuration_s(60_000)).toBe(150);
-    expect(flyoverDuration_s(0)).toBe(30);
+describe('the length of a flyover: clamp(km x 16 s, 60 s, 300 s)', () => {
+  it('60 s for a short route, 16 s per km in between, 300 s at most', () => {
+    expect(FLYOVER_SECONDS_PER_KM).toBe(16);
+    expect(FLYOVER_MIN_DURATION_S).toBe(60);
+    expect(FLYOVER_MAX_DURATION_S).toBe(300);
+    expect(flyoverDuration_s(500)).toBe(60);
+    expect(flyoverDuration_s(1000)).toBe(60);
+    expect(flyoverDuration_s(3000)).toBe(60);
+    expect(flyoverDuration_s(3750)).toBe(60);
+    expect(flyoverDuration_s(5000)).toBe(80);
+    expect(flyoverDuration_s(20_000)).toBe(300);
+    expect(flyoverDuration_s(60_000)).toBe(300);
+    expect(flyoverDuration_s(0)).toBe(60);
+  });
+
+  it('a 5 km route takes 80 s at 1x and 40 s at 2x, 500 m take 60 s, 60 km take 300 s', () => {
+    const timeToEnd = (metres: number, speed: FlyoverSpeed): number => {
+      const { controller, frames } = setup({ route: doc([north(10, 60, metres)]) });
+      controller.setSpeed(speed);
+      controller.play();
+      let seconds = 0;
+      while (!controller.getState().ended && seconds < 400) {
+        frames.run(1000);
+        seconds += 1;
+      }
+      return seconds;
+    };
+    expect(timeToEnd(5000, 1)).toBeGreaterThanOrEqual(80);
+    expect(timeToEnd(5000, 1)).toBeLessThanOrEqual(81);
+    expect(timeToEnd(5000, 2)).toBeGreaterThanOrEqual(40);
+    expect(timeToEnd(5000, 2)).toBeLessThanOrEqual(41);
+    expect(timeToEnd(500, 1)).toBeGreaterThanOrEqual(60);
+    expect(timeToEnd(500, 1)).toBeLessThanOrEqual(61);
+    expect(timeToEnd(60_000, 1)).toBeGreaterThanOrEqual(300);
+    expect(timeToEnd(60_000, 1)).toBeLessThanOrEqual(301);
   });
 
   it('the state reports it, and the route length, with no playback yet', () => {
@@ -66,7 +93,7 @@ describe('the length of a flyover: clamp(km x 8 s, 30 s, 150 s)', () => {
     const s = controller.getState();
     expect(s.hasRoute).toBe(true);
     expect(s.length_m).toBeCloseTo(5000, 0);
-    expect(s.duration_s).toBeCloseTo(40, 3);
+    expect(s.duration_s).toBeCloseTo(80, 3);
     expect(s.playing).toBe(false);
     expect(s.progress_m).toBe(0);
     expect(s.speed).toBe(1);
@@ -75,13 +102,13 @@ describe('the length of a flyover: clamp(km x 8 s, 30 s, 150 s)', () => {
 });
 
 describe('play, pause, stop', () => {
-  it('moves along the route by time: 100 m a second at 1x, the same at 30 and 120 fps', () => {
+  it('moves along the route by time: 50 m a second at 1x, the same at 30 and 120 fps', () => {
     const a = setup();
     a.controller.play();
-    a.frames.run(2000, 1000 / 30);
+    a.frames.run(4000, 1000 / 30);
     const b = setup();
     b.controller.play();
-    b.frames.run(2000, 1000 / 120);
+    b.frames.run(4000, 1000 / 120);
     expect(a.controller.getState().progress_m).toBeCloseTo(200, 0);
     expect(b.controller.getState().progress_m).toBeCloseTo(200, 0);
     expect(a.controller.getState().playing).toBe(true);
@@ -90,7 +117,7 @@ describe('play, pause, stop', () => {
   it('flies the camera: each frame is one calculateCameraOptionsFromTo and one jumpTo, aimed at the position on the route', () => {
     const { controller, frames, map, cameraCalls } = setup();
     controller.play();
-    frames.run(1000);
+    frames.run(2000);
     const calls = cameraCalls();
     expect(calls.length).toBeGreaterThan(50);
     expect(map.calls.filter(([n]) => n === 'jumpTo').length).toBeGreaterThanOrEqual(calls.length);
@@ -122,7 +149,7 @@ describe('play, pause, stop', () => {
     const at = controller.getState().progress_m;
     frames.skip(60_000);
     controller.play();
-    frames.run(1000);
+    frames.run(2000);
     expect(controller.getState().progress_m).toBeCloseTo(at + 100, 0);
   });
 
@@ -144,14 +171,14 @@ describe('play, pause, stop', () => {
   it('play at the end starts again from 0', () => {
     const { controller, frames } = setup();
     controller.play();
-    frames.run(31_000);
+    frames.run(61_000);
     expect(controller.getState().ended).toBe(true);
     expect(controller.getState().progress_m).toBeCloseTo(3000, 0);
     expect(controller.getState().playing).toBe(false);
     expect(frames.pendingCount).toBe(0);
     controller.play();
     frames.run(500);
-    expect(controller.getState().progress_m).toBeLessThan(100);
+    expect(controller.getState().progress_m).toBeLessThan(50);
     expect(controller.getState().ended).toBe(false);
   });
 
@@ -161,7 +188,7 @@ describe('play, pause, stop', () => {
     frames.run(500);
     const before = controller.getState().progress_m;
     frames.frame(60_000);
-    expect(controller.getState().progress_m - before).toBeLessThanOrEqual(10.5);
+    expect(controller.getState().progress_m - before).toBeLessThanOrEqual(5.5);
   });
 
   it('without a route, play does nothing and nothing is scheduled', () => {
@@ -188,7 +215,7 @@ describe('seek', () => {
     controller.play();
     frames.run(1000);
     controller.seek(2000);
-    frames.run(1000);
+    frames.run(2000);
     expect(controller.getState().playing).toBe(true);
     expect(controller.getState().progress_m).toBeCloseTo(2100, 0);
   });
@@ -214,19 +241,20 @@ describe('seek', () => {
 });
 
 describe('speed', () => {
-  it('0.5x, 2x and 4x change the rate in proportion', () => {
+  it('0.5x, 2x, 4x and 8x change the rate in proportion', () => {
     const rates: Record<number, number> = {};
-    for (const speed of [0.5, 1, 2, 4] as const) {
+    for (const speed of [0.5, 1, 2, 4, 8] as const) {
       const { controller, frames } = setup();
       controller.setSpeed(speed);
       controller.play();
       frames.run(2000);
       rates[speed] = controller.getState().progress_m / 2;
     }
-    expect(rates[0.5]).toBeCloseTo(50, 0);
-    expect(rates[1]).toBeCloseTo(100, 0);
-    expect(rates[2]).toBeCloseTo(200, 0);
-    expect(rates[4]).toBeCloseTo(400, 0);
+    expect(rates[0.5]).toBeCloseTo(25, 0);
+    expect(rates[1]).toBeCloseTo(50, 0);
+    expect(rates[2]).toBeCloseTo(100, 0);
+    expect(rates[4]).toBeCloseTo(200, 0);
+    expect(rates[8]).toBeCloseTo(400, 0);
   });
 
   it('changing speed mid-flight keeps the position: no jump, then the new rate', () => {
@@ -237,13 +265,22 @@ describe('speed', () => {
     controller.setSpeed(4);
     expect(controller.getState().progress_m).toBeCloseTo(before, 6);
     frames.run(1000);
-    expect(controller.getState().progress_m).toBeCloseTo(before + 400, 0);
+    expect(controller.getState().progress_m).toBeCloseTo(before + 200, 0);
     expect(controller.getState().speed).toBe(4);
   });
 
-  it('only 0.5, 1, 2 and 4 are accepted', () => {
+  it('1x is the default, 8x is accepted and the state says so', () => {
     const { controller } = setup();
-    expect(() => controller.setSpeed(3 as never)).toThrow(RangeError);
+    expect(controller.getState().speed).toBe(1);
+    controller.setSpeed(8);
+    expect(controller.getState().speed).toBe(8);
+  });
+
+  it('only 0.5, 1, 2, 4 and 8 are accepted', () => {
+    const { controller } = setup();
+    for (const bad of [3, 0, 16, -1, Number.NaN]) {
+      expect(() => controller.setSpeed(bad as never), String(bad)).toThrow(RangeError);
+    }
     expect(controller.getState().speed).toBe(1);
   });
 
@@ -293,7 +330,7 @@ describe('manual navigation', () => {
     frames.run(2000); // 800 ms ease, then 1.2 s of flying
     map.fireUserMove();
     const at = controller.getState().progress_m;
-    expect(at).toBeCloseTo(120, 0);
+    expect(at).toBeCloseTo(60, 0);
     const easesBefore = map.calls.filter(([n]) => n === 'easeTo').length;
     controller.resume();
     const eases = map.calls.filter(([n]) => n === 'easeTo');
@@ -403,13 +440,13 @@ describe('a new route while playing', () => {
 });
 
 describe('a gap between segments is a cut', () => {
-  // Two 1500 m segments, far apart: the first at lon 10, the second at lon 10.5. 3000 m: 100 m/s.
+  // Two 1500 m segments, far apart: the first at lon 10, the second at lon 10.5. 3000 m: 50 m/s.
   const GAPPED = doc([north(10, 60, 1500), north(10.5, 61, 1500)]);
 
   it('fades and jumps once, and never flies the straight line across the gap', () => {
     const { controller, frames, cuts, cameraCalls } = setup({ route: GAPPED });
     controller.play();
-    frames.run(20_000);
+    frames.run(40_000);
     expect(cuts).toHaveLength(1);
     expect(cuts[0]?.at_m).toBeCloseTo(1500, 0);
     expect(cuts[0]?.duration_ms).toBeGreaterThan(0);
@@ -427,7 +464,7 @@ describe('a gap between segments is a cut', () => {
   it('holds the camera at the end of the first segment while it fades, then starts the second at its beginning', () => {
     const { controller, frames, cuts, cameraCalls } = setup({ route: GAPPED });
     controller.play();
-    frames.run(15_100); // just past 1500 m
+    frames.run(30_100); // just past 1500 m
     expect(cuts).toHaveLength(1);
     const before = cameraCalls().length;
     // During the cut the playhead is held.
@@ -445,7 +482,7 @@ describe('a gap between segments is a cut', () => {
     const intoTheCut = () => {
       const s = setup({ route: GAPPED });
       s.controller.play();
-      s.frames.run(15_100); // just past 1500 m: the fade has begun
+      s.frames.run(30_100); // just past 1500 m: the fade has begun
       expect(s.cuts).toHaveLength(1);
       return s;
     };
@@ -472,7 +509,7 @@ describe('a gap between segments is a cut', () => {
       expect(cuts).toHaveLength(1);
       expect(controller.getState().playing).toBe(true);
       expect(controller.getState().position?.[0]).toBeCloseTo(10, 6);
-      expect(controller.getState().progress_m).toBeCloseTo(550, 0);
+      expect(controller.getState().progress_m).toBeCloseTo(525, 0);
       expect(frames.pendingCount).toBe(1);
     });
 
@@ -484,7 +521,7 @@ describe('a gap between segments is a cut', () => {
       frames.run(1000);
       const a = controller.getState().progress_m;
       frames.run(1000);
-      expect(controller.getState().progress_m - a).toBeCloseTo(400, 0);
+      expect(controller.getState().progress_m - a).toBeCloseTo(200, 0);
     });
   });
 
@@ -498,7 +535,7 @@ describe('a gap between segments is a cut', () => {
   it('the walked line is one line per segment, never joined', () => {
     const { controller, frames, sink } = setup({ route: GAPPED });
     controller.play();
-    frames.run(20_000);
+    frames.run(40_000);
     const data = sink.setWalked.mock.calls.at(-1)?.[0] as LineCollection;
     const lines = data.features[0]?.geometry.coordinates ?? [];
     expect(lines).toHaveLength(2);
@@ -527,9 +564,9 @@ describe('the camera: presets, terrain, ridges', () => {
     expect(fromAlt - toAlt).toBeCloseTo(450, 3);
   });
 
-  it('drive: the faster it moves over the ground, the farther and higher (4x is 4 times the speed: a factor of 2)', () => {
+  it('drive: the faster it moves over the ground, the farther and higher (8x is 8 times the speed: 400 m/s, a factor of 2)', () => {
     const { controller, frames, cameraCalls } = setup({ route: doc([north(10, 60, 3000)], 'drive') });
-    controller.setSpeed(4);
+    controller.setSpeed(8);
     controller.play();
     frames.run(3000); // the growth is low-passed: give it time to settle
     const [, from, fromAlt, to, toAlt] = cameraCalls().at(-1) as ReturnType<typeof cameraCalls>[number];
@@ -598,7 +635,7 @@ describe('the camera: presets, terrain, ridges', () => {
       frames.run(1000);
     }).not.toThrow();
     expect(controller.getState().playing).toBe(true);
-    expect(controller.getState().progress_m).toBeCloseTo(100, 0);
+    expect(controller.getState().progress_m).toBeCloseTo(50, 0);
   });
 
   describe('MapLibre answers 0, not null, for a tile that has not loaded', () => {
@@ -642,7 +679,7 @@ describe('the camera: presets, terrain, ridges', () => {
       s.map.terrainHeight = () => 100;
       s.map.terrainLoaded = (lon) => lon < 10.2; // the second segment's tiles are not there yet
       s.controller.play();
-      s.frames.run(20_000);
+      s.frames.run(40_000);
       expect(s.cuts).toHaveLength(1);
       const calls = s.cameraCalls().filter(([, , , to]) => Math.abs(to[0] - 10.5) < 1e-9);
       expect(calls.length).toBeGreaterThan(0);

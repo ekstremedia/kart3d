@@ -6,9 +6,11 @@
 import type { PresetName } from '../core/presets.js';
 
 /** The playback speeds `setSpeed` accepts. */
-export const SPEEDS = [0.5, 1, 2, 4] as const;
-/** A playback speed: 0.5, 1, 2 or 4 times the base rate. */
+export const SPEEDS = [0.5, 1, 2, 4, 8] as const;
+/** A playback speed: 0.5, 1, 2, 4 or 8 times the base rate. */
 export type FlyoverSpeed = (typeof SPEEDS)[number];
+/** The speed a flyover starts at, and the one the interface shows before it knows better. */
+export const DEFAULT_SPEED: FlyoverSpeed = 1;
 
 /** The easing back to the rig, in ms: after a manual move, after stop, and at the first play. */
 export const EASE_MS = 800;

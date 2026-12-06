@@ -100,11 +100,11 @@ The element needs a size (for example `height: 100vh`); MapLibre does not size i
 | `resume(): void` | After the user moved the map: eases back to the camera's path, then plays on from the same metre. The same as `play()`. |
 | `stop(): void` | Back to the start and to the whole-route view; the walked line and the marker are cleared. |
 | `seek(metres): void` | Moves the playhead to a distance along the route (clamped) and the camera with it. Playing carries on from there. |
-| `setSpeed(0.5 \| 1 \| 2 \| 4): void` | The playback speed (default 1). Throws a `RangeError` for any other number. Kept when the route changes. |
+| `setSpeed(0.5 \| 1 \| 2 \| 4 \| 8): void` | The playback speed (default 1). Throws a `RangeError` for any other number. Kept when the route changes. |
 | `getFlyover(): FlyoverState \| null` | The flyover as it is now, with the live playhead; `null` without a map. |
 | `getProfile(): ProfileInfo` | The elevation profile. Asking for it is what starts fetching the terrain tiles it needs (when the route has no heights of its own). |
 
-How long the whole route takes at 1x: `FLYOVER_SECONDS_PER_KM` (8) seconds per kilometre, at least `FLYOVER_MIN_DURATION_S` (30) and at most `FLYOVER_MAX_DURATION_S` (150), so 5 km is 40 s and 20 km is 150 s. Speeds scale that. A frame's step is capped at 100 ms, so a stalled tab never turns into a leap.
+How long the whole route takes at 1x: `FLYOVER_SECONDS_PER_KM` (16) seconds per kilometre, at least `FLYOVER_MIN_DURATION_S` (60) and at most `FLYOVER_MAX_DURATION_S` (300), so 500 m is 60 s, 5 km is 80 s and 60 km is 300 s. Speeds scale that: 5 km takes 160 s at 0.5x, 40 s at 2x and 10 s at 8x. A frame's step is capped at 100 ms, so a stalled tab never turns into a leap.
 
 ## Events
 
@@ -153,7 +153,7 @@ How long the whole route takes at 1x: `FLYOVER_SECONDS_PER_KM` (8) seconds per k
 | `pausedByUser` | `boolean` | Paused because the user moved the map: show «Fortsett». |
 | `ended` | `boolean` | The playhead reached the end. |
 | `failed` | `boolean` | Five frames in a row failed and the flyover paused itself (one `console.warn`). `play()` tries again. |
-| `speed` | `0.5 \| 1 \| 2 \| 4` | The playback speed. |
+| `speed` | `0.5 \| 1 \| 2 \| 4 \| 8` | The playback speed. |
 | `length_m` | `number` | Horizontal length of the route in metres (gaps have none). |
 | `duration_s` | `number` | How long the whole route takes at 1x. |
 | `preset` | `'foot' \| 'drive'` | The camera preset, chosen from the route's `activity`. |
@@ -364,7 +364,7 @@ The interface is Norwegian by default (`nb`); `en` ships too. Pass `strings: { .
 | `helpMapHeading`, `helpMouseLabel`, `helpTouchLabel` | The help's first section and the headings of its two gesture groups | The map, Mouse, Touch |
 | `helpMouseDrag`, `helpMouseWheel`, `helpMouseTurn` | The mouse gestures: drag, wheel, right-drag or Ctrl-drag (turning; tilting in 3D) | Drag to move the map. … |
 | `helpTouchDrag`, `helpTouchPinch`, `helpTouchTurn`, `helpTouchTilt` | The touch gestures: one finger, pinch, twist, two fingers up or down (tilting, in 3D) | Drag with one finger to move the map. … |
-| `helpFlyoverHeading`, `helpFlyPlay`, `helpFlyStop`, `helpFlySpeed`, `helpFlyResume` | The flyover section. Each line comes after the name of its button, taken from `play`, `pause`, `stop`, `speedLabel` and `resume`; `helpFlySpeed` comes before the speeds («0,5× · 1× · 2× · 4×») | The flyover, Starts the flyover along the route, … |
+| `helpFlyoverHeading`, `helpFlyPlay`, `helpFlyStop`, `helpFlySpeed`, `helpFlyResume` | The flyover section. Each line comes after the name of its button, taken from `play`, `pause`, `stop`, `speedLabel` and `resume`; `helpFlySpeed` comes before the speeds («0,5× · 1× · 2× · 4× · 8×») | The flyover, Starts the flyover along the route, … |
 | `helpProfileHeading`, `helpProfileTimeline`, `helpProfileToggle` | The elevation profile section: it is the timeline, and its button | The elevation profile, … |
 | `helpViewHeading`, `helpViewLayers`, `helpViewMode`, `helpViewFit`, `helpViewNorth` | The view section: each line comes after the name of its button (`basemapLabel`, `mode2d` / `mode3d`, `fitRoute`, `compassLabel`); `helpViewLayers` comes before the names of the basemaps | View, Chooses which map is shown:, … |
 | `helpLegendHeading`, `helpLegendRoute`, `helpLegendWalked`, `helpLegendStart`, `helpLegendEnd`, `helpLegendPosition` | The legend: what the line and the dots on the map are | Legend, The route, The part already flown, Start, End, Where the flyover is now |
@@ -404,7 +404,7 @@ What it says depends on what the viewer has **when it opens** (a viewer that cha
 | 3 | Switch between 2D and 3D | With a map |
 | H | Show or hide the elevation profile | The profile's button is there |
 | L | Open the map layers list | With a map |
-| `,` and `.` | One step slower or faster: 0.5×, 1×, 2×, 4× (nothing at either end) | A route viewer with a route |
+| `,` and `.` | One step slower or faster: 0.5×, 1×, 2×, 4×, 8× (nothing at either end) | A route viewer with a route |
 | `?` | Open the help | Always |
 | Esc | Close the open list or the help | |
 

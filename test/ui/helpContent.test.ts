@@ -56,8 +56,8 @@ describe('what the help says', () => {
 
   it('names the flyover\'s buttons with the strings\' own words, and writes the speeds with the language\'s decimal separator', () => {
     expect(rowsOf('flyover').map((r) => r.term)).toEqual(['Spill av / Pause', 'Stopp', 'Hastighet', 'Fortsett']);
-    expect(rowsOf('flyover')[2]?.text).toBe(`${nb.helpFlySpeed} 0,5× · 1× · 2× · 4×`);
-    expect(rowsOf('flyover', { strings: en })[2]?.text).toBe(`${en.helpFlySpeed} 0.5× · 1× · 2× · 4×`);
+    expect(rowsOf('flyover')[2]?.text).toBe(`${nb.helpFlySpeed} 0,5× · 1× · 2× · 4× · 8×`);
+    expect(rowsOf('flyover', { strings: en })[2]?.text).toBe(`${en.helpFlySpeed} 0.5× · 1× · 2× · 4× · 8×`);
     expect(rowsOf('flyover', { strings: { ...nb, play: 'Start', stop: 'Hold' } }).map((r) => r.term)).toEqual(['Start / Pause', 'Hold', 'Hastighet', 'Fortsett']);
   });
 

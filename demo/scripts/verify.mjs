@@ -913,7 +913,7 @@ console.log('\n== 6. The flyover and the elevation profile (real tiles) ==');
   await readyWithRoute(page);
   await page.evaluate(`window.__prog = []; ${V}.on('progress', (p) => window.__prog.push(p))`);
   const fly = await flyoverOf(page);
-  check('the viewer opens still, on the whole route: not playing, progress 0, 5 km that take 40 s at 1x, foot preset', !fly.playing && fly.progress_m === 0 && Math.abs(fly.length_m - 5000) < 80 && Math.abs(fly.duration_s - 40) < 1 && fly.preset === 'foot' && !fly.pausedByUser, JSON.stringify(fly));
+  check('the viewer opens still, on the whole route: not playing, progress 0, 5 km that take 80 s at 1x, foot preset', !fly.playing && fly.progress_m === 0 && Math.abs(fly.length_m - 5000) < 80 && Math.abs(fly.duration_s - 80) < 1 && fly.preset === 'foot' && !fly.pausedByUser, JSON.stringify(fly));
   check('opening still: the whole route is in view and the camera is at the 3D start tilt', (await routeInView(page)) && Math.abs((await introspect(page)).pitch - 60) < 1.5);
 
   // The profile: ONE height source. The example route has no heights, so it comes from the terrain tiles.
@@ -956,7 +956,7 @@ console.log('\n== 6. The flyover and the elevation profile (real tiles) ==');
   const m1 = (await flyoverOf(page)).progress_m;
   await sleep(page, 4500);
   const f2 = await flyoverOf(page);
-  check('play moves the camera along the route: progress grows at about 125 m/s (5 km in 40 s)', f2.progress_m - m1 > 400 && f2.progress_m - m1 < 700, `${m1.toFixed(0)} -> ${f2.progress_m.toFixed(0)} m in 4.5 s`);
+  check('play moves the camera along the route: progress grows at about 62 m/s (5 km in 80 s)', f2.progress_m - m1 > 200 && f2.progress_m - m1 < 350, `${m1.toFixed(0)} -> ${f2.progress_m.toFixed(0)} m in 4.5 s`);
   const near = await distanceToRoute(page, f2.position);
   check('the playhead is on the route line (nearest route vertex within 25 m)', near < 25, `${near.toFixed(1)} m`);
   const cam = await page.evaluate(`(() => { const m = ${MAP}; const c = m.getCenter(); const f = ${V}.getFlyover(); return { centreOff: Math.hypot((c.lng - f.position[0]) * 111195 * Math.cos(f.position[1] * Math.PI / 180), (c.lat - f.position[1]) * 111195), pitch: m.getPitch(), terrain: !!m.getTerrain() }; })()`);
@@ -989,15 +989,15 @@ console.log('\n== 6. The flyover and the elevation profile (real tiles) ==');
 
   // Speeds.
   const rates = {};
-  for (const speed of [0.5, 1, 2, 4]) {
+  for (const speed of [0.5, 1, 2, 4, 8]) {
     await chooseSpeed(page, speed);
     await page.evaluate(`${V}.seek(300)`);
     await sleep(page, 400);
     rates[speed] = await measureRate(page, 2000);
   }
-  const base = 5000 / 40;
-  check('each speed changes the rate: 0.5x, 1x, 2x and 4x are 62, 125, 250 and 500 m/s within 20 %', [0.5, 1, 2, 4].every((sp) => Math.abs(rates[sp] / (base * sp) - 1) < 0.2), Object.entries(rates).map(([k, r]) => `${k}x=${r.toFixed(0)}`).join(' '));
-  check('speed ratios: 4x is about 8 times 0.5x', rates[4] / rates[0.5] > 6.4 && rates[4] / rates[0.5] < 9.6, (rates[4] / rates[0.5]).toFixed(2));
+  const base = 5000 / 80;
+  check('each speed changes the rate: 0.5x, 1x, 2x, 4x and 8x are 31, 62, 125, 250 and 500 m/s within 20 %', [0.5, 1, 2, 4, 8].every((sp) => Math.abs(rates[sp] / (base * sp) - 1) < 0.2), Object.entries(rates).map(([k, r]) => `${k}x=${r.toFixed(0)}`).join(' '));
+  check('speed ratios: 8x is about 16 times 0.5x', rates[8] / rates[0.5] > 12.8 && rates[8] / rates[0.5] < 19.2, (rates[8] / rates[0.5]).toFixed(2));
   await chooseSpeed(page, 1);
   const cont = await page.evaluate(`(() => { const v = ${V}; v.seek(1000); const a = v.getFlyover().progress_m; v.setSpeed(4); const b = v.getFlyover().progress_m; v.setSpeed(1); return [a, b, v.getFlyover().progress_m]; })()`);
   check('changing speed mid-flight keeps the position (no jump)', Math.abs(cont[1] - cont[0]) < 1 && Math.abs(cont[2] - cont[1]) < 1, `${cont.join(' ')} (a change of rate would show as a jump of metres; the 0.1 m is the frame's own time)`);
@@ -2059,7 +2059,7 @@ for (const { name, size, mobile, dpr, box } of HELP_SIZES) {
   const clampLow = (await fl()).speed;
   for (let i = 0; i < 5; i++) await key('.');
   const clampHigh = (await fl()).speed;
-  check('keyboard: `.` and `,` step the speeds 0.5, 1, 2, 4 and stop at the ends', fast === 2 && slow === 0.5 && clampLow === 0.5 && clampHigh === 4, JSON.stringify({ fast, slow, clampLow, clampHigh }));
+  check('keyboard: `.` and `,` step the speeds 0.5, 1, 2, 4, 8 and stop at the ends', fast === 2 && slow === 0.5 && clampLow === 0.5 && clampHigh === 8, JSON.stringify({ fast, slow, clampLow, clampHigh }));
   await key(',');
   await key(',');
   await key(',');

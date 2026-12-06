@@ -151,7 +151,7 @@ describe('the flyover buttons (the dock\'s row)', () => {
     m.push({ flyover: flyover({ speed: 2 }) });
     expect(m.q('.kart3d-speed').textContent).toBe('2×');
     expect(m.q('.kart3d-speed').getAttribute('aria-label')).toBe('Hastighet: 2×');
-    expect([...m.speedMenu().querySelectorAll('button')].map((i) => i.getAttribute('aria-checked'))).toEqual(['false', 'false', 'true', 'false']);
+    expect([...m.speedMenu().querySelectorAll('button')].map((i) => i.getAttribute('aria-checked'))).toEqual(['false', 'false', 'true', 'false', 'false']);
   });
 
   it('writes a speed with the language\'s decimal separator: the button, its name and the list («0,5×» in Norwegian, «0.5×» in English)', () => {
@@ -190,17 +190,17 @@ describe('the flyover buttons (the dock\'s row)', () => {
 });
 
 describe('the speed list', () => {
-  it('has 0.5x 1x 2x 4x, opens from the speed button above it, and a choice asks the viewer', () => {
+  it('has 0.5x 1x 2x 4x 8x, opens from the speed button above it, and a choice asks the viewer', () => {
     const m = mount();
     const speed = m.q<HTMLButtonElement>('.kart3d-speed');
     expect(speed.getAttribute('aria-haspopup')).toBe('menu');
     speed.click();
     expect(speed.getAttribute('aria-expanded')).toBe('true');
     const items = [...m.speedMenu().querySelectorAll('button')];
-    expect(items.map((i) => i.textContent)).toEqual(['0,5×', '1×', '2×', '4×']);
-    expect(items.map((i) => i.dataset.value)).toEqual(['0.5', '1', '2', '4']); // the value is the number, not the label
-    items[3]?.click();
-    expect(m.raw.setSpeed).toHaveBeenCalledWith(4);
+    expect(items.map((i) => i.textContent)).toEqual(['0,5×', '1×', '2×', '4×', '8×']);
+    expect(items.map((i) => i.dataset.value)).toEqual(['0.5', '1', '2', '4', '8']); // the value is the number, not the label
+    items[4]?.click();
+    expect(m.raw.setSpeed).toHaveBeenCalledWith(8);
     expect(m.speedMenu().hidden).toBe(true);
     expect(document.activeElement).toBe(speed);
   });

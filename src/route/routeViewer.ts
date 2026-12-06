@@ -193,7 +193,7 @@ export class RouteViewer extends MapViewer {
     this.flyover?.seek(metres);
   }
 
-  /** The flyover's speed: 0.5, 1 (the default), 2 or 4 times the base rate. Throws a RangeError for any other number. Kept when the route changes. */
+  /** The flyover's speed: 0.5, 1 (the default), 2, 4 or 8 times the base rate. Throws a RangeError for any other number. Kept when the route changes. */
   setSpeed(speed: FlyoverSpeed): void {
     this.flyover?.setSpeed(speed);
   }

@@ -1,12 +1,12 @@
 /**
  * The flyover's controls in plain DOM, the row of the dock: «Spill av» / «Pause» (one button), «Stopp», the readout (metres
- * flown over the route's length, as km), and the speed (a button showing the speed, that opens the four choices). «Fortsett»
+ * flown over the route's length, as km), and the speed (a button showing the speed, that opens the list of speeds). «Fortsett»
  * is a pill of its own, shown above the dock after the user has moved the map. It draws what the viewer's state says and asks the
  * viewer to act; nothing here knows how the camera moves.
  */
 
 import type { FlyoverProgress, FlyoverSnapshot, FlyoverSpeed, FlyoverState } from '../flyover/types.js';
-import { SPEEDS } from '../flyover/types.js';
+import { DEFAULT_SPEED, SPEEDS } from '../flyover/types.js';
 import type { RouteViewerState } from '../map/viewer.js';
 import { iconButton, setIcon, setLabel } from './buttons.js';
 import { el } from './dom.js';
@@ -61,7 +61,7 @@ export function createFlyoverControls({ viewer, strings, overlay }: FlyoverContr
   const playButton = iconButton('kart3d-play', strings.play, 'play');
   const stopButton = iconButton('kart3d-stop', strings.stop, 'stop');
   const readout = el('span', 'kart3d-readout');
-  const speedButton = iconButton('kart3d-speed', '', 'chevron', '1×');
+  const speedButton = iconButton('kart3d-speed', '', 'chevron', formatSpeed(DEFAULT_SPEED, strings.decimalSeparator));
   const resumeButton = iconButton('kart3d-resume', strings.resume, 'play', strings.resume);
   resumeButton.hidden = true;
   row.append(playButton, stopButton, readout, speedButton);
@@ -82,7 +82,7 @@ export function createFlyoverControls({ viewer, strings, overlay }: FlyoverContr
     setLabel(speedButton, `${strings.speedLabel}: ${speedText(speed)}`);
     speeds.setValue(String(speed));
   };
-  showSpeed(viewer.getFlyover()?.speed ?? 1);
+  showSpeed(viewer.getFlyover()?.speed ?? DEFAULT_SPEED);
 
   // The readout: «1,2 / 5,0 km». The playhead changes about ten times a second, so only the text is touched.
   let length_m = viewer.getFlyover()?.length_m ?? 0;
@@ -110,7 +110,7 @@ export function createFlyoverControls({ viewer, strings, overlay }: FlyoverContr
     speed: {
       enabled: () => !speedButton.disabled,
       step(direction) {
-        const at = SPEEDS.indexOf((viewer.getFlyover()?.speed ?? 1) as FlyoverSpeed);
+        const at = SPEEDS.indexOf((viewer.getFlyover()?.speed ?? DEFAULT_SPEED) as FlyoverSpeed);
         const next = SPEEDS[at + direction];
         if (at >= 0 && next !== undefined) viewer.setSpeed(next);
       },

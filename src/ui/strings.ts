@@ -91,7 +91,7 @@ export interface Strings {
   helpFlyoverHeading: string;
   helpFlyPlay: string;
   helpFlyStop: string;
-  /** Read before the speeds: «Velger hvor fort flyvningen går: 0,5× · 1× · 2× · 4×». */
+  /** Read before the speeds: «Velger hvor fort flyvningen går: 0,5× · 1× · 2× · 4× · 8×». */
   helpFlySpeed: string;
   helpFlyResume: string;
   /** The elevation profile as the timeline, and its button. */

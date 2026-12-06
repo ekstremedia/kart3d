@@ -32,14 +32,14 @@ import { createEmitter } from '../map/emitter.js';
 import type { MapLike } from '../map/mapLike.js';
 import { EMPTY_LINES } from '../map/routeFeatures.js';
 import type { LineCollection } from '../map/routeFeatures.js';
-import { CUT_MS, EASE_MS, MAX_FRAME_FAILURES, PROGRESS_INTERVAL_MS, SPEEDS, WALKED_INTERVAL_MS } from './types.js';
+import { CUT_MS, DEFAULT_SPEED, EASE_MS, MAX_FRAME_FAILURES, PROGRESS_INTERVAL_MS, SPEEDS, WALKED_INTERVAL_MS } from './types.js';
 import type { CutEvent, FlyoverProgress, FlyoverSnapshot, FlyoverSpeed, FlyoverState } from './types.js';
 
 /** The whole route takes this many seconds per kilometre at 1x, within the limits below. */
-export const FLYOVER_SECONDS_PER_KM = 8;
+export const FLYOVER_SECONDS_PER_KM = 16;
 /** The shortest and the longest time the whole route takes at 1x, in seconds. */
-export const FLYOVER_MIN_DURATION_S = 30;
-export const FLYOVER_MAX_DURATION_S = 150;
+export const FLYOVER_MIN_DURATION_S = 60;
+export const FLYOVER_MAX_DURATION_S = 300;
 /** The longest step a frame's low-passes take, as for the clock. */
 const MAX_DT_S = 0.1;
 
@@ -98,8 +98,8 @@ export class FlyoverController {
   private rig: Rig | null = null;
   private clock: Clock | null = null;
   private preset: Preset = presetFor(undefined);
-  private duration = 30;
-  private speed: FlyoverSpeed = 1;
+  private duration = FLYOVER_MIN_DURATION_S;
+  private speed: FlyoverSpeed = DEFAULT_SPEED;
   private phase: Phase = 'idle';
   private pausedByUser = false;
   private loop: unknown = null;

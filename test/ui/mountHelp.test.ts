@@ -119,7 +119,7 @@ describe('the «?» button and the help in the interface', () => {
     const m = mount({ strings: en, profile: READY });
     m.helpButton().click();
     expect(m.qa('.kart3d-help h3').map((h) => h.textContent)).toEqual(['The map', 'The flyover', 'The elevation profile', 'View', 'Legend', 'Keyboard', 'Map data']);
-    expect(m.layer().textContent).toContain('Speed Chooses how fast the flyover goes: 0.5× · 1× · 2× · 4×');
+    expect(m.layer().textContent).toContain('Speed Chooses how fast the flyover goes: 0.5× · 1× · 2× · 4× · 8×');
   });
 
   it('shows the credits as links that open safely, the same ones the credits line shows', () => {
@@ -250,7 +250,7 @@ describe('the keyboard shortcuts in the interface: each does what its button doe
     expect(calls(flat)).toEqual(['setMode(3d)']);
   });
 
-  it('`,` and `.` step down and up the speeds 0.5, 1, 2, 4, and stop at the ends', () => {
+  it('`,` and `.` step down and up the speeds 0.5, 1, 2, 4, 8, and stop at the ends', () => {
     const m = mount();
     m.key(m.canvas, ',');
     m.key(m.canvas, '.');
@@ -258,11 +258,14 @@ describe('the keyboard shortcuts in the interface: each does what its button doe
     const slowest = mount({ state: { flyover: snapshot({ speed: 0.5 }) } });
     slowest.key(slowest.canvas, ',');
     expect(calls(slowest)).toEqual([]);
-    const fastest = mount({ state: { flyover: snapshot({ speed: 4 }) } });
+    const fastest = mount({ state: { flyover: snapshot({ speed: 8 }) } });
     fastest.key(fastest.canvas, '.');
     expect(calls(fastest)).toEqual([]);
     fastest.key(fastest.canvas, ',');
-    expect(calls(fastest)).toEqual(['setSpeed(2)']);
+    expect(calls(fastest)).toEqual(['setSpeed(4)']);
+    const fourTimes = mount({ state: { flyover: snapshot({ speed: 4 }) } });
+    fourTimes.key(fourTimes.canvas, '.');
+    expect(calls(fourTimes)).toEqual(['setSpeed(8)']);
   });
 
   it('H shows and hides the profile through its button, L opens the map layers list', () => {

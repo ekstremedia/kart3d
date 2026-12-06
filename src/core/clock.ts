@@ -18,7 +18,7 @@ export interface ClockOptions {
   length: number;
   /** Position units per real second at speed 1. Default 1. */
   rate?: number;
-  /** Starting speed multiplier. Default 1. The UI offers 0.5, 1, 2 and 4. */
+  /** Starting speed multiplier. Default 1. The UI offers 0.5, 1, 2, 4 and 8. */
   speed?: number;
   /**
    * The most real time, in milliseconds, one tick can advance. Default 100.
