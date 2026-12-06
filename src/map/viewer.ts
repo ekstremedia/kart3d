@@ -89,7 +89,7 @@ export interface ViewerState {
 
 /**
  * The state of a route viewer: the base state and, on a viewer with a map, the flyover's discrete
- * state. It changes only when something discrete does (playing, paused by the user, ended, speed,
+ * state. It changes only when something discrete does (playing, following, ended, speed,
  * a new route, a failure). The playhead is not in it: use `getFlyover()` or the `progress` event.
  */
 export interface RouteViewerState extends ViewerState {
@@ -158,7 +158,7 @@ export interface ViewerDeps {
 
 /**
  * What the interface's zoom and compass buttons use. Each move asks the map as the user's own (`by` is the event that asked,
- * which becomes the move's `originalEvent`), so a flyover under way pauses as the user's pause, as it does for a drag.
+ * which becomes the move's `originalEvent`), so a flyover under way lets go of the camera (it goes on playing, «Følg» shows), as it does for a drag.
  * Everything does nothing without a map and after `destroy()`. While the graphics context is lost the calls still reach the
  * map, which starts the move and finishes it when the context is back (see `MapLike`).
  */

@@ -18,7 +18,7 @@
 // (8) destroy, and ten opens and closes, leak nothing; (9) the flyover with the terrain host blocked
 // (flat); (10) a lost WebGL context; (11) the drive preset, chosen with the «Type tur» selector in the dialog of «Åpne rute»;
 // (12) a phone-sized screen (390 x 844 at DPR 3); (13) ?hud=1, the frame-time readout, on a desktop
-// and a phone screen; (14) the shell (rail, dock, status line, «Fortsett»): at six sizes (four screens and
+// and a phone screen; (14) the shell (rail, dock, status line, «Følg»): at six sizes (four screens and
 // two boxes) nothing overlaps or leaves the viewer, targets are 44 px on touch, the lists stay inside, and
 // every vertex of the route is clear of the interface in the untouched opening view (while the profile
 // loads and when it is ready) and after «Vis hele ruta»; then the lists (Escape, a press outside, a
@@ -313,7 +313,7 @@ const chooseSpeed = async (page, speed) => {
   await page.getByRole('menuitemradio', { name: `${String(speed).replace('.', ',')}×`, exact: true }).click();
 };
 // Where the built-in interface's parts are, as the page lays them out: the boxes of the rail, the dock, the status line, the credits,
-// the route card and «Fortsett»; every pair of those that overlaps; every button or list item smaller than 44 x 44 px; every part
+// the route card and «Følg»; every pair of those that overlaps; every button or list item smaller than 44 x 44 px; every part
 // outside the viewer's box; every control something else is on top of; the rail's columns; and the height of the dock's three buttons.
 const layoutProbe = (page) =>
   page.evaluate(() => {
@@ -341,11 +341,11 @@ const layoutProbe = (page) =>
       });
     };
     const rects = {};
-    for (const [name, sel] of Object.entries({ rail: '.kart3d-rail', dock: '.kart3d-dock', status: '.kart3d-status', credits: '.kart3d-credits', card: '.kart3d-card', resume: '.kart3d-resume', profile: '.kart3d-profile' })) {
+    for (const [name, sel] of Object.entries({ rail: '.kart3d-rail', dock: '.kart3d-dock', status: '.kart3d-status', credits: '.kart3d-credits', card: '.kart3d-card', follow: '.kart3d-follow', profile: '.kart3d-profile' })) {
       const b = box(sel);
       if (b) rects[name] = b;
     }
-    const zones = ['rail', 'dock', 'status', 'credits', 'card', 'resume'].filter((n) => rects[n]);
+    const zones = ['rail', 'dock', 'status', 'credits', 'card', 'follow'].filter((n) => rects[n]);
     const overlaps = [];
     for (let i = 0; i < zones.length; i++) for (let j = i + 1; j < zones.length; j++) {
       const a = rects[zones[i]], b = rects[zones[j]];
@@ -361,7 +361,7 @@ const layoutProbe = (page) =>
     return {
       rects, overlaps, small, outside, dockRow,
       railColumns: new Set(railButtons.map((b) => Math.round(b.getBoundingClientRect().x))).size,
-      coveredControls: [...document.querySelectorAll('.kart3d-rail button, .kart3d-dock button, .kart3d-resume')].filter(shown).filter((b) => !hit(b)).map((b) => b.className),
+      coveredControls: [...document.querySelectorAll('.kart3d-rail button, .kart3d-dock button, .kart3d-follow')].filter(shown).filter((b) => !hit(b)).map((b) => b.className),
       // The status line takes no pointer event: a press or a drag on it reaches whatever is under it (the map).
       statusInert: shown(status) ? getComputedStyle(status).pointerEvents === 'none' && (() => { const b = status.getBoundingClientRect(); const t = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2); return !!t && !status.contains(t); })() : null,
       profileFree: shown(profile) ? hit(profile) : null,
@@ -913,7 +913,7 @@ console.log('\n== 6. The flyover and the elevation profile (real tiles) ==');
   await readyWithRoute(page);
   await page.evaluate(`window.__prog = []; ${V}.on('progress', (p) => window.__prog.push(p))`);
   const fly = await flyoverOf(page);
-  check('the viewer opens still, on the whole route: not playing, progress 0, 5 km that take 80 s at 1x, foot preset', !fly.playing && fly.progress_m === 0 && Math.abs(fly.length_m - 5000) < 80 && Math.abs(fly.duration_s - 80) < 1 && fly.preset === 'foot' && !fly.pausedByUser, JSON.stringify(fly));
+  check('the viewer opens still, on the whole route: not playing, progress 0, 5 km that take 80 s at 1x, foot preset', !fly.playing && fly.progress_m === 0 && Math.abs(fly.length_m - 5000) < 80 && Math.abs(fly.duration_s - 80) < 1 && fly.preset === 'foot' && fly.following === true, JSON.stringify(fly));
   check('opening still: the whole route is in view and the camera is at the 3D start tilt', (await routeInView(page)) && Math.abs((await introspect(page)).pitch - 60) < 1.5);
 
   // The profile: ONE height source. The example route has no heights, so it comes from the terrain tiles.
@@ -1011,7 +1011,7 @@ console.log('\n== 6. The flyover and the elevation profile (real tiles) ==');
   check('stop returns to 0, not playing, the marker and the walked line cleared', st.progress_m === 0 && !st.playing && markers.pos === 0 && markers.walked === 0, JSON.stringify({ st: st.progress_m, ...markers }));
   check('stop returns to the whole-route view: route in view, north up, 3D tilt', (await routeInView(page)) && Math.abs(stCam.bearing) < 2 && Math.abs(stCam.pitch - 60) < 1.5, `bearing ${stCam.bearing.toFixed(1)} pitch ${stCam.pitch.toFixed(1)}`);
 
-  // Manual navigation: a mouse drag on the map pauses; «Fortsett» picks up at the same metre.
+  // Free look: a mouse drag on the map lets go of the camera and the flyover plays on; «Følg» brings the camera back, with no stop.
   await page.getByRole('button', { name: 'Spill av', exact: true }).click();
   await sleep(page, 3000);
   await page.mouse.move(640, 330);
@@ -1020,26 +1020,60 @@ console.log('\n== 6. The flyover and the elevation profile (real tiles) ==');
   await page.mouse.up();
   await sleep(page, 300);
   const mp = await flyoverOf(page);
-  const resumeBtn = page.getByRole('button', { name: 'Fortsett', exact: true });
-  check('a drag on the map pauses the flyover, as the user\'s pause, and shows «Fortsett»', !mp.playing && mp.pausedByUser && (await resumeBtn.isVisible()), JSON.stringify({ playing: mp.playing, byUser: mp.pausedByUser }));
-  await sleep(page, 800);
-  check('while paused by the user the playhead does not move', Math.abs((await flyoverOf(page)).progress_m - mp.progress_m) < 0.5);
-  await resumeBtn.click();
-  await sleep(page, 350);
-  const rp = await flyoverOf(page);
-  check('«Fortsett» eases back first: the playhead has not moved from the same metre 350 ms later', rp.playing && Math.abs(rp.progress_m - mp.progress_m) < 1, `${mp.progress_m.toFixed(1)} -> ${rp.progress_m.toFixed(1)}`);
-  await sleep(page, 3000);
-  const rq = await flyoverOf(page);
-  check('then the flyover goes on from that metre, and «Fortsett» is gone', rq.progress_m > mp.progress_m + 75 && !rq.pausedByUser && !(await resumeBtn.isVisible()), `${mp.progress_m.toFixed(0)} -> ${rq.progress_m.toFixed(0)}`);
+  const followBtn = page.getByRole('button', { name: 'Følg', exact: true });
+  check('a drag on the map does not pause the flyover: it plays on with the camera let go, and shows «Følg»', mp.playing && mp.following === false && (await followBtn.isVisible()), JSON.stringify({ playing: mp.playing, following: mp.following }));
+  const centreAt = () => page.evaluate(`(() => { const c = ${MAP}.getCenter(); return [c.lng, c.lat]; })()`);
+  const metresBetween = (a, b) => Math.hypot((a[0] - b[0]) * 111195 * Math.cos((a[1] * Math.PI) / 180), (a[1] - b[1]) * 111195);
+  const detachedCentre = await centreAt();
+  await sleep(page, 1500);
+  const mq = await flyoverOf(page);
+  check('while the camera is let go the playhead keeps its rate (about 62 m/s at 1x) and the marker moves', mq.playing && mq.progress_m > mp.progress_m + 60 && mq.position[1] !== mp.position[1], `${mp.progress_m.toFixed(0)} -> ${mq.progress_m.toFixed(0)}`);
+  check('and the flyover does not touch the camera: the centre is where the drag left it', metresBetween(detachedCentre, await centreAt()) < 1, `${metresBetween(detachedCentre, await centreAt()).toFixed(2)} m`);
   await page.screenshot({ path: join(OUT, '12-after-manual.png') });
 
-  // Wheel zoom is a manual move too.
+  // «Følg»: the camera comes back to the car in about a second while the playhead goes on, and no frame jumps.
+  const carFromCentre = async () => metresBetween(await centreAt(), (await flyoverOf(page)).position);
+  const away = await carFromCentre();
+  const trackP = page.evaluate(`new Promise((resolve) => { const out = []; const t0 = performance.now(); const m = ${MAP}; const tick = () => { const c = m.getCenter(); out.push([performance.now(), c.lng, c.lat]); if (performance.now() - t0 < 2200) requestAnimationFrame(tick); else resolve(out); }; requestAnimationFrame(tick); })`);
+  const beforeFollow = await flyoverOf(page);
+  await followBtn.click();
+  await sleep(page, 350);
+  const fp = await flyoverOf(page);
+  check('«Følg» does not hold the playhead: it has moved on 350 ms later, and the flyover is following', fp.playing && fp.following === true && fp.progress_m > beforeFollow.progress_m + 10, `${beforeFollow.progress_m.toFixed(1)} -> ${fp.progress_m.toFixed(1)}`);
+  const track = await trackP;
+  const steps = track.slice(1).map((t, i) => metresBetween([track[i][1], track[i][2]], [t[1], t[2]]));
+  const stepLimit = away * 0.1 + 8; // a smoothstep blend moves at most about 3 % of the way a frame; the car itself, a metre or two
+  check(`the camera is back on the car after the blend (${away.toFixed(0)} m away to ${(await carFromCentre()).toFixed(0)} m)`, (await carFromCentre()) < 25 && !(await followBtn.isVisible()), `${(await carFromCentre()).toFixed(1)} m`);
+  check(`no frame of the way back jumps: the largest step is ${Math.max(...steps).toFixed(1)} m, under ${stepLimit.toFixed(0)} m`, Math.max(...steps) < stepLimit, `frames ${steps.length}`);
+  check('the flyover went on all through it', (await flyoverOf(page)).progress_m > fp.progress_m + 60);
+
+  // Wheel zoom is a manual move too: it lets go of the camera, and «Følg» brings it back.
   await page.mouse.move(640, 330);
   await page.mouse.wheel(0, -200);
   await sleep(page, 400);
-  check('a mouse wheel zoom on the map pauses it too', (await flyoverOf(page)).pausedByUser);
-  await resumeBtn.click();
+  const wheeled = await flyoverOf(page);
+  check('a mouse wheel zoom on the map lets go of the camera too, and the flyover plays on', wheeled.playing && wheeled.following === false && (await followBtn.isVisible()));
+  await followBtn.click();
   await sleep(page, 1200);
+  check('«Følg» again: following, and the pill is gone', (await flyoverOf(page)).following === true && !(await followBtn.isVisible()));
+
+  // Pause, move the map, play: nothing plays on the move, and the next play eases back to the car (the playhead held for the ease) and follows.
+  await page.getByRole('button', { name: 'Pause', exact: true }).click();
+  await page.mouse.move(640, 330);
+  await page.mouse.down();
+  await page.mouse.move(700, 380, { steps: 6 });
+  await page.mouse.up();
+  await sleep(page, 300);
+  const pm = await flyoverOf(page);
+  check('a drag while paused plays nothing and detaches the camera, with no «Følg» (nothing is playing)', !pm.playing && pm.following === false && !(await followBtn.isVisible()), JSON.stringify({ playing: pm.playing, following: pm.following }));
+  const pausedAway = await carFromCentre();
+  await page.getByRole('button', { name: 'Spill av', exact: true }).click();
+  await sleep(page, 350);
+  const pe = await flyoverOf(page);
+  check('play after it eases back first: following again, the playhead still at the same metre 350 ms later', pe.playing && pe.following === true && Math.abs(pe.progress_m - pm.progress_m) < 1, `${pm.progress_m.toFixed(1)} -> ${pe.progress_m.toFixed(1)}`);
+  await sleep(page, 1800);
+  const pf = await flyoverOf(page);
+  check(`then it plays on with the camera on the car again (${pausedAway.toFixed(0)} m away to ${(await carFromCentre()).toFixed(0)} m)`, pf.playing && pf.progress_m > pm.progress_m + 50 && (await carFromCentre()) < 25, `${pm.progress_m.toFixed(0)} -> ${pf.progress_m.toFixed(0)}`);
 
   // The profile is the timeline: a tap seeks, a drag scrubs, the keys step.
   await page.getByRole('button', { name: 'Pause', exact: true }).click();
@@ -1151,7 +1185,7 @@ console.log('\n== 6. The flyover and the elevation profile (real tiles) ==');
   const hid = await flyoverOf(page);
   await sleep(page, 800);
   const hid2 = await flyoverOf(page);
-  check('a hidden tab pauses the flyover (not as the user\'s pause), and it stays paused when the tab comes back', !hid.playing && !hid.pausedByUser && hid2.progress_m === hid.progress_m, JSON.stringify({ playing: hid.playing, byUser: hid.pausedByUser }));
+  check('a hidden tab pauses the flyover, and it stays paused when the tab comes back', !hid.playing && hid2.progress_m === hid.progress_m, JSON.stringify({ playing: hid.playing }));
   await page.evaluate(() => { delete document.visibilityState; document.dispatchEvent(new Event('visibilitychange')); });
   await sleep(page, 500);
   check('...and it still stays paused until asked', !(await flyoverOf(page)).playing);
@@ -1164,7 +1198,7 @@ console.log('\n== 6. The flyover and the elevation profile (real tiles) ==');
   check('playing to the end stops there: ended, not playing, progress = length', end.ended && !end.playing && Math.abs(end.progress_m - end.length_m) < 1, JSON.stringify({ ended: end.ended, p: end.progress_m }));
   await page.getByRole('button', { name: 'Stopp', exact: true }).click();
 
-  // «Vis hele ruta» while the flyover plays: it is the user moving the camera, so the flyover pauses (as the user's pause) and the whole route is shown.
+  // «Vis hele ruta» while the flyover plays: it is the user moving the camera, so the camera is let go (the flyover plays on) and the whole route is shown.
   await page.evaluate(`${V}.setSpeed(1); ${V}.seek(1500); ${V}.play()`);
   await sleep(page, 1200);
   check('before «Vis hele ruta»: the flyover is playing', (await flyoverOf(page)).playing);
@@ -1174,9 +1208,11 @@ console.log('\n== 6. The flyover and the elevation profile (real tiles) ==');
   const fitAt = fitted.progress_m;
   await settle(page).catch(() => {});
   const afterFit = await flyoverOf(page);
-  check('«Vis hele ruta» during playback pauses the flyover as the user\'s own pause: not playing, pausedByUser, and the playhead stays', !fitted.playing && fitted.pausedByUser && Math.abs(afterFit.progress_m - fitAt) < 0.5, JSON.stringify({ playing: fitted.playing, byUser: fitted.pausedByUser, moved: afterFit.progress_m - fitAt }));
+  check('«Vis hele ruta» during playback lets go of the camera and the flyover plays on: playing, not following, the playhead moves, the marker moves', fitted.playing && fitted.following === false && afterFit.progress_m > fitAt + 20, JSON.stringify({ playing: fitted.playing, following: fitted.following, moved: afterFit.progress_m - fitAt }));
   check('...and the camera is at the whole-route view (the flyover did not pull it back)', await routeInView(page));
-  check('...and the button says «Spill av» again (play continues from the same metre)', (await page.getByRole('button', { name: 'Spill av', exact: true }).count()) === 1);
+  check('...and «Følg» shows while the button says «Pause» (it is still playing)', (await page.getByRole('button', { name: 'Følg', exact: true }).count()) === 1 && (await page.getByRole('button', { name: 'Pause', exact: true }).count()) === 1);
+  await page.getByRole('button', { name: 'Stopp', exact: true }).click();
+  check('stop leaves the flyover following, and «Følg» gone', (await flyoverOf(page)).following === true && !(await page.getByRole('button', { name: 'Følg', exact: true }).isVisible()));
 
   // A second GPX dropped while the flyover plays: a clean start on the new route, nothing left over from the old one.
   await page.evaluate(`(() => {
@@ -1534,7 +1570,7 @@ for (const [label, size, mobile] of [['desktop', { width: W, height: H }, false]
     const e = document.getElementById('demo-hud');
     if (!e) return null;
     const b = e.getBoundingClientRect();
-    const overlaps = ['.kart3d-rail', '.kart3d-status', '.kart3d-dock', '.kart3d-resume', '.kart3d-credits', '.demo-bar', '#map'].flatMap((sel) =>
+    const overlaps = ['.kart3d-rail', '.kart3d-status', '.kart3d-dock', '.kart3d-follow', '.kart3d-credits', '.demo-bar', '#map'].flatMap((sel) =>
       [...document.querySelectorAll(sel)].filter((o) => !o.hidden && o.getBoundingClientRect().width > 0).filter((o) => {
         const r = o.getBoundingClientRect();
         return r.x < b.right && r.right > b.x && r.y < b.bottom && r.bottom > b.y;
@@ -1550,7 +1586,7 @@ for (const [label, size, mobile] of [['desktop', { width: W, height: H }, false]
   await browser.close();
 }
 // ------------------------------------------------------------------------------------------- run 14
-console.log('\n== 14. The shell (rail, dock, status line, «Fortsett»): nothing overlaps, targets are 44 px on touch, popovers stay inside ==');
+console.log('\n== 14. The shell (rail, dock, status line, «Følg»): nothing overlaps, targets are 44 px on touch, popovers stay inside ==');
 // Every vertex of the route, as the map projects it now: how many are off the viewer, how many are under the rail, the dock, the
 // credits or the route card (`bad` is the sum, 0 when the whole route is on the map and clear of the interface), and how many there are.
 const routeUnderShell = (page) =>
@@ -1615,7 +1651,7 @@ for (const { name, size, mobile, dpr, box } of SHELL_SIZES) {
   await page.evaluate(`${V}.fitRoute()`);
   await settle(page).catch(() => {});
   const still = await layoutProbe(page);
-  check(`${tag}: no two of rail, dock, status, credits, card slot and «Fortsett» overlap, and none is outside the viewer`, still.overlaps.length === 0 && still.outside.length === 0, JSON.stringify({ overlaps: still.overlaps, outside: still.outside, rects: still.rects }));
+  check(`${tag}: no two of rail, dock, status, credits, card slot and «Følg» overlap, and none is outside the viewer`, still.overlaps.length === 0 && still.outside.length === 0, JSON.stringify({ overlaps: still.overlaps, outside: still.outside, rects: still.rects }));
   check(`${tag}: ${mobile ? 'every button is at least 44 x 44 px on touch' : 'the buttons are laid out'} and none is covered`, (!mobile || still.small.length === 0) && still.coveredControls.length === 0, JSON.stringify({ small: still.small, covered: still.coveredControls }));
   check(`${tag}: zoom buttons ${mobile ? 'are not there on touch (a pinch zooms)' : 'are there with a mouse'}`, still.zoomShown === !mobile, String(still.zoomShown));
   const afterFit = await routeUnderShell(page);
@@ -1656,7 +1692,7 @@ for (const { name, size, mobile, dpr, box } of SHELL_SIZES) {
   await page.getByRole('button', { name: 'Nord opp', exact: true }).click();
   await sleep(page, 300);
   const paused = await layoutProbe(page);
-  check(`${tag}: paused by the user, «Fortsett» is shown and overlaps nothing`, !!paused.rects.resume && paused.overlaps.length === 0 && paused.outside.length === 0 && paused.coveredControls.length === 0, JSON.stringify({ resume: paused.rects.resume, overlaps: paused.overlaps, covered: paused.coveredControls }));
+  check(`${tag}: camera let go by the user, «Følg» is shown and overlaps nothing`, !!paused.rects.follow && paused.overlaps.length === 0 && paused.outside.length === 0 && paused.coveredControls.length === 0, JSON.stringify({ follow: paused.rects.follow, overlaps: paused.overlaps, covered: paused.coveredControls }));
   await noErrors(`${tag}: no page errors, no console errors`, page, log, { requests: false });
   await browser.close();
 }
@@ -1709,7 +1745,7 @@ for (const { name, size, mobile, dpr, box } of SHELL_SIZES) {
   check('compass: during a flyover the needle keeps showing the camera\'s bearing (and the bearing did change)', Math.max(...bearings) - Math.min(...bearings) > 3 && samples.every((s) => Math.abs(s.shown + s.real) < 2), samples.map((s) => `${s.real.toFixed(0)}:${s.shown.toFixed(0)}`).join(' '));
   await page.evaluate(`${V}.stop()`);
   await settle(page).catch(() => {});
-  // Zoom, compass and «Vis hele ruta» during playback are the user's own pause.
+  // Zoom, compass and «Vis hele ruta» during playback are the user's own move: the camera is let go and the flyover plays on.
   // (Zoom has no button on a touch screen: it is checked with a mouse below.)
   for (const name of ['Nord opp', 'Vis hele ruta']) {
     await page.evaluate(`${V}.setSpeed(1); ${V}.seek(800); ${V}.play()`);
@@ -1718,22 +1754,22 @@ for (const { name, size, mobile, dpr, box } of SHELL_SIZES) {
     await page.getByRole('button', { name, exact: true }).click();
     await sleep(page, 400);
     const after = await flyoverOf(page);
-    const resume = await page.getByRole('button', { name: 'Fortsett', exact: true }).count();
-    check(`«${name}» during playback pauses the flyover as the user's own pause, and «Fortsett» appears`, before.playing && !after.playing && after.pausedByUser && resume === 1, JSON.stringify({ before: before.playing, playing: after.playing, pausedByUser: after.pausedByUser, resume }));
+    const follow = await page.getByRole('button', { name: 'Følg', exact: true }).count();
+    check(`«${name}» during playback lets go of the camera, the flyover plays on, and «Følg» appears`, before.playing && after.playing && after.following === false && after.progress_m > before.progress_m + 10 && follow === 1, JSON.stringify({ before: before.playing, playing: after.playing, following: after.following, follow }));
     if (name === 'Vis hele ruta') break;
     await page.evaluate(`${V}.stop()`);
     await settle(page).catch(() => {});
   }
   const metre = (await flyoverOf(page)).progress_m;
-  await page.getByRole('button', { name: 'Fortsett', exact: true }).click();
-  await sleep(page, 500);
-  const resumed = await flyoverOf(page);
-  check('«Fortsett» plays again from the same metre and goes away', resumed.playing && resumed.progress_m >= metre && (await page.getByRole('button', { name: 'Fortsett', exact: true }).count()) === 0, `${metre.toFixed(0)} -> ${resumed.progress_m.toFixed(0)}`);
+  await page.getByRole('button', { name: 'Følg', exact: true }).click();
+  await sleep(page, 1500);
+  const followed = await flyoverOf(page);
+  check('«Følg» brings the camera back with the flyover still playing from where it was, and goes away', followed.playing && followed.following === true && followed.progress_m > metre + 50 && (await page.getByRole('button', { name: 'Følg', exact: true }).count()) === 0, `${metre.toFixed(0)} -> ${followed.progress_m.toFixed(0)}`);
   await noErrors('no page errors, no console errors', page, log, { requests: false });
   await browser.close();
 }
 {
-  // Zoom with a mouse: it moves the zoom by a step, and during playback it is the user's own pause.
+  // Zoom with a mouse: it moves the zoom by a step, and during playback it is the user's own move (the camera is let go).
   const { browser, page } = await launch();
   await page.goto(URL_, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction('window.kart3dDemo && window.kart3dDemo.viewer', null, { timeout: 30000 });
@@ -1754,7 +1790,7 @@ for (const { name, size, mobile, dpr, box } of SHELL_SIZES) {
     await page.getByRole('button', { name, exact: true }).click();
     await sleep(page, 400);
     const f = await flyoverOf(page);
-    check(`«${name}» during playback pauses the flyover as the user's own pause, and «Fortsett» appears`, !f.playing && f.pausedByUser && (await page.getByRole('button', { name: 'Fortsett', exact: true }).count()) === 1, JSON.stringify({ playing: f.playing, pausedByUser: f.pausedByUser }));
+    check(`«${name}» during playback lets go of the camera, the flyover plays on, and «Følg» appears`, f.playing && f.following === false && (await page.getByRole('button', { name: 'Følg', exact: true }).count()) === 1, JSON.stringify({ playing: f.playing, following: f.following }));
     await page.evaluate(`${V}.stop()`);
     await settle(page).catch(() => {});
   }
@@ -1943,7 +1979,7 @@ for (const { name, size, mobile, dpr, box } of HELP_SIZES) {
   check(`${tag}: «?» opens a modal dialog named «Slik bruker du kartet», and focus is inside it`, (await helpDialogOf(page).isVisible()) && (await helpDialogOf(page).getAttribute('aria-modal')) === 'true' && (await focusIn(page)).inHelp, JSON.stringify(await focusIn(page)));
   await page.waitForTimeout(700);
   const during = await flyoverOf(page);
-  check(`${tag}: opening it while playing does not pause or change the flyover (it went on: ${p0.toFixed(0)} -> ${during.progress_m.toFixed(0)} m)`, during.playing && !during.pausedByUser && during.progress_m > p0 + 20, JSON.stringify({ playing: during.playing, pausedByUser: during.pausedByUser }));
+  check(`${tag}: opening it while playing does not pause or change the flyover (it went on: ${p0.toFixed(0)} -> ${during.progress_m.toFixed(0)} m)`, during.playing && during.following === true && during.progress_m > p0 + 20, JSON.stringify({ playing: during.playing, following: during.following }));
 
   const panel = await page.locator('.kart3d-help-panel').boundingBox();
   // A bottom sheet below 600 px wide (the width of the viewer's box, not the device's), a centred panel from 600 px: the label says what the next check asserts.
@@ -2005,7 +2041,7 @@ for (const { name, size, mobile, dpr, box } of HELP_SIZES) {
   await page.mouse.click(root.x + 4, root.y + 4);
   check(`${tag}: a press outside closes it and focus is back on «?»`, !(await helpDialogOf(page).isVisible()) && (await focusIn(page)).label === 'Hjelp', JSON.stringify(await focusIn(page)));
   const after = await flyoverOf(page);
-  check(`${tag}: after three opens and closes the flyover is still playing, never paused`, after.playing && !after.pausedByUser && after.progress_m > during.progress_m, JSON.stringify({ playing: after.playing, pausedByUser: after.pausedByUser }));
+  check(`${tag}: after three opens and closes the flyover is still playing, never paused`, after.playing && after.following === true && after.progress_m > during.progress_m, JSON.stringify({ playing: after.playing, following: after.following }));
   await noErrors(`${tag}: no page errors, no console errors`, page, log, { requests: false });
   await browser.close();
 }
@@ -2044,7 +2080,7 @@ for (const { name, size, mobile, dpr, box } of HELP_SIZES) {
   const a = await fl();
   await key('Space');
   const b = await fl();
-  check('keyboard: Space on the map plays, and again pauses (not as the user\'s pause)', a.playing && !b.playing && !b.pausedByUser, JSON.stringify({ a: a.playing, b: b.playing }));
+  check('keyboard: Space on the map plays, and again pauses', a.playing && !b.playing, JSON.stringify({ a: a.playing, b: b.playing }));
   await key('k');
   const k1 = await fl();
   await key('k');
@@ -2077,6 +2113,18 @@ for (const { name, size, mobile, dpr, box } of HELP_SIZES) {
   await key('f');
   await settle(page).catch(() => {});
   check('keyboard: F shows the whole route', await routeInView(page));
+  await key('c');
+  check('keyboard: C does nothing while there is nothing to follow (the flyover is not playing)', !(await fl()).playing);
+  await key('k');
+  await page.waitForTimeout(500);
+  await key('f');
+  const letGo = await fl();
+  check('keyboard: F during playback lets go of the camera and the flyover plays on', letGo.playing && letGo.following === false, JSON.stringify({ playing: letGo.playing, following: letGo.following }));
+  await key('c');
+  await page.waitForTimeout(600);
+  const brought = await fl();
+  check('keyboard: C brings the camera back: following, still playing, «Følg» gone', brought.playing && brought.following === true && !(await page.getByRole('button', { name: 'Følg', exact: true }).isVisible()), JSON.stringify({ playing: brought.playing, following: brought.following }));
+  await key('s');
   await key('3');
   const flat = await state(page);
   await key('3');
@@ -2116,7 +2164,7 @@ for (const { name, size, mobile, dpr, box } of HELP_SIZES) {
   await page.keyboard.press('Control+k');
   await page.waitForTimeout(400);
   const ctrl1 = await fl();
-  check('keyboard: Ctrl+K does not pause the flyover', ctrl1.playing && !ctrl1.pausedByUser && ctrl1.progress_m > ctrl0.progress_m, JSON.stringify({ before: ctrl0.progress_m, after: ctrl1.progress_m, playing: ctrl1.playing }));
+  check('keyboard: Ctrl+K does not pause the flyover', ctrl1.playing && ctrl1.following === true && ctrl1.progress_m > ctrl0.progress_m, JSON.stringify({ before: ctrl0.progress_m, after: ctrl1.progress_m, playing: ctrl1.playing }));
   await page.keyboard.press('Meta+s');
   await page.waitForTimeout(400);
   const meta = await fl();

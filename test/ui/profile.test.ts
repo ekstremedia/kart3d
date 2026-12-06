@@ -22,7 +22,7 @@ const DATA: ProfileData = {
 
 function flyoverState(over: Partial<FlyoverState> = {}): FlyoverState {
   return {
-    hasRoute: true, playing: false, pausedByUser: false, ended: false, speed: 1, length_m: 10_000, progress_m: 0,
+    hasRoute: true, playing: false, following: true, ended: false, speed: 1, length_m: 10_000, progress_m: 0,
     duration_s: 80, preset: 'foot', position: null, altitude: null, failed: false, ...over,
   };
 }
@@ -863,6 +863,17 @@ describe('mountProfile: a tap or a drag moves the camera', () => {
     expect(f.raw.play).toHaveBeenCalledOnce();
     root.dispatchEvent(pointer('pointermove', 200));
     expect(f.raw.seek).toHaveBeenCalledTimes(1);
+  });
+
+  it('while the user has the camera, a drag leaves the flyover playing: pausing and playing again would bring the camera back to the car', () => {
+    const f = fakeHost(undefined, { playing: true, following: false });
+    const { root } = mount(f.host);
+    root.dispatchEvent(pointer('pointerdown', 100));
+    root.dispatchEvent(pointer('pointermove', 200));
+    root.dispatchEvent(pointer('pointerup', 200));
+    expect(f.raw.seek).toHaveBeenCalledTimes(2);
+    expect(f.raw.pause).not.toHaveBeenCalled();
+    expect(f.raw.play).not.toHaveBeenCalled();
   });
 
   it('a hover that has not pressed does not seek, and a press does', () => {

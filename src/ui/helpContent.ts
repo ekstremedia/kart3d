@@ -63,6 +63,8 @@ function shortcutText(id: ShortcutId, s: Strings): string {
       return `${s.play} / ${s.pause}`;
     case 'stop':
       return s.stop;
+    case 'follow':
+      return s.follow;
     case 'fit':
       return s.fitRoute;
     case 'mode':
@@ -109,7 +111,7 @@ export function describeHelp({ strings: s, features, route, basemaps, touchFirst
             { term: `${s.play} / ${s.pause}`, text: s.helpFlyPlay },
             { term: s.stop, text: s.helpFlyStop },
             { term: s.speedLabel, text: `${s.helpFlySpeed} ${speeds}` },
-            { term: s.resume, text: s.helpFlyResume },
+            { term: s.follow, text: s.helpFlyFollow },
           ],
         },
       ],

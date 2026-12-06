@@ -171,10 +171,14 @@ export class RouteViewer extends MapViewer {
     this.flyover?.pause();
   }
 
-  /** «Fortsett»: eases back to the camera's path if the user moved the map, then plays on from the same metre. */
-  resume(): void {
+  /**
+   * «Følg»: the user moved the map during the flyover and it went on without them; this brings the camera back to the car in about
+   * a second, with the flyover still playing (nothing is held or skipped), and rides on. Does nothing while the camera already
+   * follows, or while the flyover is not playing (`play()` returns to the car itself).
+   */
+  follow(): void {
     if (this.contextLost) return;
-    this.flyover?.resume();
+    this.flyover?.follow();
   }
 
   /** The graphics context is lost: the flyover is paused and may not run (or move the camera) until the browser gives it back. */
@@ -238,7 +242,7 @@ export class RouteViewer extends MapViewer {
     this.draw();
   }
 
-  /** «Vis hele ruta»: fits the whole route in view. A flyover under way pauses as the user's pause, so «Fortsett» shows. */
+  /** «Vis hele ruta»: fits the whole route in view. A flyover under way goes on with the camera detached, as for the user's own move, so «Følg» shows. */
   fitRoute(): void {
     const bounds = this.features?.bounds;
     if (this.destroyed || !bounds) return;

@@ -52,6 +52,11 @@ export interface MapLike {
   setMaxPitch(pitch: number): unknown;
   getPitch(): number;
   getBearing(): number;
+  /** The camera as it is on screen now (a user's move included), the other half of `jumpTo`: the flyover reads it when «Følg» starts blending back to its own camera. */
+  getCenter(): { lng: number; lat: number };
+  getZoom(): number;
+  /** Metres above sea level of the centre point; with terrain MapLibre keeps it up to date as the map moves. */
+  getCenterElevation(): number;
   easeTo(options: CameraOptionsLike): unknown;
   jumpTo(options: CameraOptionsLike): unknown;
   /** The camera that looks from `from` at height `fromAlt` (metres above sea level) to `to` at `toAlt`. Use with `jumpTo` once per frame. */

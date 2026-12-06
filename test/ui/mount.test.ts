@@ -450,7 +450,7 @@ describe('mountUi: the route card', () => {
       seek: vi.fn(),
       play: vi.fn(),
       pause: vi.fn(),
-      resume: vi.fn(),
+      follow: vi.fn(),
       stop: vi.fn(),
       setSpeed: vi.fn(),
       fitRoute: vi.fn(),
@@ -533,7 +533,7 @@ describe('mountUi: the zones (so that nothing in one can overlap another however
       seek: vi.fn(),
       play: vi.fn(),
       pause: vi.fn(),
-      resume: vi.fn(),
+      follow: vi.fn(),
       stop: vi.fn(),
       setSpeed: vi.fn(),
       fitRoute: vi.fn(),
@@ -551,10 +551,10 @@ describe('mountUi: the zones (so that nothing in one can overlap another however
     expect(bottom.querySelector('.kart3d-profile-slot .kart3d-profile')).not.toBeNull();
   });
 
-  it('«Fortsett» is a pill in the top zone, which ends just above the dock, not in the dock', () => {
+  it('«Følg» is a pill in the top zone, which ends just above the dock, not in the dock', () => {
     const { element } = mountRoute();
-    expect(element.querySelector('.kart3d-top > .kart3d-resume')).not.toBeNull();
-    expect(element.querySelector('.kart3d-dock .kart3d-resume')).toBeNull();
+    expect(element.querySelector('.kart3d-top > .kart3d-follow')).not.toBeNull();
+    expect(element.querySelector('.kart3d-dock .kart3d-follow')).toBeNull();
   });
 
   it('a viewer without a route has no dock', () => {

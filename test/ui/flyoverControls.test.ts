@@ -9,7 +9,7 @@ import type { CutEvent, FlyoverSnapshot, FlyoverState } from '../../src/flyover/
 import type { ProfileInfo } from '../../src/terrain/profileLoader.js';
 
 const flyover = (over: Partial<FlyoverSnapshot> = {}): FlyoverSnapshot => ({
-  hasRoute: true, playing: false, pausedByUser: false, ended: false, speed: 1, length_m: 5000,
+  hasRoute: true, playing: false, following: true, ended: false, speed: 1, length_m: 5000,
   duration_s: 40, preset: 'foot', failed: false, ...over,
 });
 
@@ -27,7 +27,7 @@ function fakeFlyoverViewer(initial: Partial<ViewerState> = {}) {
       return () => listeners.get(event)?.delete(fn);
     }),
     setMode: vi.fn(), setBasemap: vi.fn(), fitRoute: vi.fn(),
-    play: vi.fn(), pause: vi.fn(), resume: vi.fn(), stop: vi.fn(), setSpeed: vi.fn(), seek: vi.fn(),
+    play: vi.fn(), pause: vi.fn(), follow: vi.fn(), stop: vi.fn(), setSpeed: vi.fn(), seek: vi.fn(),
     getFlyover: () => (state.flyover ? ({ ...state.flyover, progress_m, position: null, altitude: null } satisfies FlyoverState) : null),
     getProfile: (): ProfileInfo => profile,
   };
@@ -76,18 +76,18 @@ beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
 
 describe('the flyover buttons (the dock\'s row)', () => {
-  it('«Spill av», «Stopp», the speed, and no «Fortsett» to begin with', () => {
+  it('«Spill av», «Stopp», the speed, and no «Følg» to begin with', () => {
     const { q } = mount();
     expect(q('.kart3d-play').getAttribute('aria-label')).toBe('Spill av');
     expect(q('.kart3d-stop').getAttribute('aria-label')).toBe('Stopp');
     expect(q('.kart3d-speed').getAttribute('aria-label')).toBe('Hastighet: 1×');
-    expect(q<HTMLElement>('.kart3d-resume').hidden).toBe(true);
+    expect(q<HTMLElement>('.kart3d-follow').hidden).toBe(true);
     expect(q('.kart3d-flyover').getAttribute('aria-label')).toBe('Flyvning');
   });
 
   it('every button has a tooltip equal to its name, and the icons are SVG', () => {
     const { qa } = mount();
-    for (const b of qa<HTMLButtonElement>('.kart3d-flyover button, .kart3d-resume')) {
+    for (const b of qa<HTMLButtonElement>('.kart3d-flyover button, .kart3d-follow')) {
       expect(b.title, b.className).toBe(b.getAttribute('aria-label'));
       expect(b.querySelector('svg')?.namespaceURI).toBe('http://www.w3.org/2000/svg');
     }
@@ -97,7 +97,7 @@ describe('the flyover buttons (the dock\'s row)', () => {
     const { q } = mount({}, { strings: en });
     expect(q('.kart3d-play').getAttribute('aria-label')).toBe('Play');
     expect(q('.kart3d-stop').getAttribute('aria-label')).toBe('Stop');
-    expect(q('.kart3d-resume').textContent).toBe('Continue');
+    expect(q('.kart3d-follow').textContent).toBe('Follow');
     expect(q('.kart3d-speed').getAttribute('aria-label')).toBe('Speed: 1×');
   });
 
@@ -126,24 +126,53 @@ describe('the flyover buttons (the dock\'s row)', () => {
     expect(m.raw.stop).toHaveBeenCalledOnce();
   });
 
-  it('«Fortsett» shows after the user moved the map, and asks the viewer to resume', () => {
+  it('«Følg» shows while the flyover plays and the user has the camera, and asks the viewer to follow', () => {
     const m = mount();
-    m.push({ flyover: flyover({ pausedByUser: true }) });
-    const resume = m.q<HTMLButtonElement>('.kart3d-resume');
-    expect(resume.hidden).toBe(false);
-    expect(resume.getAttribute('aria-label')).toBe('Fortsett');
-    resume.click();
-    expect(m.raw.resume).toHaveBeenCalledOnce();
-    m.push({ flyover: flyover({ pausedByUser: false, playing: true }) });
-    expect(resume.hidden).toBe(true);
+    const follow = m.q<HTMLButtonElement>('.kart3d-follow');
+    m.push({ flyover: flyover({ playing: true, following: true }) });
+    expect(follow.hidden).toBe(true); // playing, the camera on the car: nothing to bring back
+    m.push({ flyover: flyover({ playing: true, following: false }) });
+    expect(follow.hidden).toBe(false);
+    expect(follow.getAttribute('aria-label')).toBe('Følg');
+    expect(follow.querySelector('.kart3d-icon-follow')).not.toBeNull();
+    follow.click();
+    expect(m.raw.follow).toHaveBeenCalledOnce();
+    m.push({ flyover: flyover({ playing: true, following: true }) });
+    expect(follow.hidden).toBe(true);
   });
 
-  it('«Fortsett» does not show for a pause the user did not cause, nor when the flyover cannot run', () => {
+  it('«Følg» goes away on pause, on stop and at the end, even with the camera still detached', () => {
     const m = mount();
-    m.push({ flyover: flyover({ pausedByUser: false }) });
-    expect(m.q<HTMLElement>('.kart3d-resume').hidden).toBe(true);
-    m.push({ flyover: flyover({ pausedByUser: true }), error: { code: 'webgl_lost', message: 'x' } });
-    expect(m.q<HTMLElement>('.kart3d-resume').hidden).toBe(true);
+    const follow = m.q<HTMLElement>('.kart3d-follow');
+    m.push({ flyover: flyover({ playing: true, following: false }) });
+    expect(follow.hidden).toBe(false);
+    m.push({ flyover: flyover({ playing: false, following: false }) }); // paused
+    expect(follow.hidden).toBe(true);
+    m.push({ flyover: flyover({ playing: true, following: false }) });
+    m.push({ flyover: flyover({ playing: false, following: true }) }); // stopped
+    expect(follow.hidden).toBe(true);
+    m.push({ flyover: flyover({ playing: true, following: false }) });
+    m.push({ flyover: flyover({ playing: false, following: false, ended: true }) });
+    expect(follow.hidden).toBe(true);
+  });
+
+  it('«Følg» does not show when the flyover cannot run', () => {
+    const m = mount();
+    m.push({ flyover: flyover({ playing: true, following: false }), error: { code: 'webgl_lost', message: 'x' } });
+    expect(m.q<HTMLElement>('.kart3d-follow').hidden).toBe(true);
+  });
+
+  it('the key C presses «Følg» while it shows, and does nothing while it is hidden', () => {
+    const m = mount();
+    const map = document.createElement('div');
+    map.tabIndex = 0;
+    m.element.append(map);
+    m.key(map, 'c');
+    expect(m.raw.follow).not.toHaveBeenCalled();
+    m.push({ flyover: flyover({ playing: true, following: false }) });
+    m.key(map, 'c');
+    m.key(map, 'C');
+    expect(m.raw.follow).toHaveBeenCalledTimes(2);
   });
 
   it('shows the speed the viewer has, on the button and in the list', () => {
@@ -259,7 +288,7 @@ describe('what is disabled when', () => {
   it('controls: false draws no flyover buttons, no profile and no fade, and listens to nothing extra', () => {
     const m = mount({}, { controls: false });
     expect(m.q('.kart3d-flyover')).toBeNull();
-    expect(m.q('.kart3d-resume')).toBeNull();
+    expect(m.q('.kart3d-follow')).toBeNull();
     expect(m.q('.kart3d-profile')).toBeNull();
     expect(m.q('.kart3d-fade')).toBeNull();
     expect(m.listenerCount()).toBe(1);
@@ -268,7 +297,7 @@ describe('what is disabled when', () => {
   it('unmount removes the buttons, the pill, the profile and the fade, and every listener', () => {
     const m = mount();
     expect(m.q('.kart3d-profile')).not.toBeNull();
-    expect(m.q('.kart3d-resume')).not.toBeNull();
+    expect(m.q('.kart3d-follow')).not.toBeNull();
     m.unmount();
     expect(m.element.children).toHaveLength(0);
     expect(m.listenerCount()).toBe(0);

@@ -55,7 +55,7 @@ The element needs a size (for example `height: 100vh`); MapLibre does not size i
 | `mode` | `'3d' \| '2d'` | `'3d'` | `'3d'`: terrain on, tilted 60 degrees. `'2d'`: flat, terrain off. |
 | `theme` | `'auto' \| 'light' \| 'dark'` | `'auto'` | The look of the interface and the map. `'auto'` follows the visitor's system setting (`prefers-color-scheme`), live. Anything else counts as `'auto'`. Change it later with `setTheme`. See [Theming](#theming). |
 | `strings` | `Partial<Strings>` | Norwegian (`nb`) | The words of the interface. Missing keys fall back to Norwegian. See [Strings](#strings). |
-| `controls` | `boolean` | `true` | The built-in interface: a rail (map layers, 2D/3D, «Vis hele ruta» on a route viewer, compass, zoom with a mouse) and, on a route viewer, a dock (the elevation profile or the slim scrub bar, play/pause, stop, speed, the profile's button) with «Fortsett» above it. Credits and status messages are always shown. `false` is headless mode: none of this is drawn or listened to, and there is no zoom or compass; draw your own from the state and events. |
+| `controls` | `boolean` | `true` | The built-in interface: a rail (map layers, 2D/3D, «Vis hele ruta» on a route viewer, compass, zoom with a mouse) and, on a route viewer, a dock (the elevation profile or the slim scrub bar, play/pause, stop, speed, the profile's button) with «Følg» above it while the flyover plays with the camera detached. Credits and status messages are always shown. `false` is headless mode: none of this is drawn or listened to, and there is no zoom or compass; draw your own from the state and events. |
 | `sources` | `SourcesConfig` | `DEFAULT_SOURCES` | Other tile sources than the Norwegian defaults. See [Sources](#sources). |
 | `center` | `[lon, lat]` | `[10.75, 59.91]` (Oslo) | The first view, before any route fits. |
 | `zoom` | `number` | `9` | The zoom of the first view. |
@@ -94,15 +94,23 @@ The element needs a size (for example `height: 100vh`); MapLibre does not size i
 | `setRoute(route \| null, options?): void` | Shows a route, replacing the one before, or clears it with `null`. Throws a `RouteError` for an invalid document and leaves the old route as it was. `options.fit` (default `true`) fits the camera on the new route. The new route starts at progress 0, not playing. Cheap to call again and again: layers are added once, only their data changes. |
 | `getRoute(): RouteDocument \| null` | The route as you gave it, not the simplified drawing. |
 | `getBounds(): Bounds \| null` | `[minLon, minLat, maxLon, maxLat]` of the current route, or `null`. |
-| `fitRoute(): void` | The whole route in view («Vis hele ruta»). A flyover under way pauses as the user's pause. |
-| `play(): void` | Flies the camera along the route from the playhead (from the start at the end). Does nothing without a route, and while the graphics context is lost. |
+| `fitRoute(): void` | The whole route in view («Vis hele ruta»). A flyover under way goes on and the camera is detached, like for any move of the user's (see [Free look](#free-look-and-follow)). |
+| `play(): void` | Flies the camera along the route from the playhead (from the start at the end). Always returns to the rig: if the camera is not on it (moved while paused, or detached before the pause) it eases back first, in about `EASE_MS` (800 ms), with the playhead held, then plays on and follows. Does nothing without a route, and while the graphics context is lost. |
 | `pause(): void` | Pauses where it is. |
-| `resume(): void` | After the user moved the map: eases back to the camera's path, then plays on from the same metre. The same as `play()`. |
-| `stop(): void` | Back to the start and to the whole-route view; the walked line and the marker are cleared. |
-| `seek(metres): void` | Moves the playhead to a distance along the route (clamped) and the camera with it. Playing carries on from there. |
+| `follow(): void` | «Følg»: while the flyover plays and the camera is detached, brings the camera back to the rig in about `EASE_MS` and rides on, **without** holding or skipping the playhead. Does nothing while following, while nothing plays, and while the graphics context is lost. Reachable from the Vue component through its exposed `viewer`. |
+| `stop(): void` | Back to the start and to the whole-route view; the walked line and the marker are cleared. Leaves the flyover following. |
+| `seek(metres): void` | Moves the playhead to a distance along the route (clamped), and the marker and the walked line with it, and the camera: except while the flyover plays and the camera is detached, when the camera is left alone. Playing carries on from there. |
 | `setSpeed(0.5 \| 1 \| 2 \| 4 \| 8): void` | The playback speed (default 1). Throws a `RangeError` for any other number. Kept when the route changes. |
 | `getFlyover(): FlyoverState \| null` | The flyover as it is now, with the live playhead; `null` without a map. |
 | `getProfile(): ProfileInfo` | The elevation profile. Asking for it is what starts fetching the terrain tiles it needs (when the route has no heights of its own). |
+
+### Free look and follow
+
+A move the user starts while the flyover is active (easing, playing, or in a cut) **does not pause it**: a drag, a wheel notch, a pinch, a rotate or tilt gesture, the zoom buttons, «Vis hele ruta» (`fitRoute()`) and the compass. The camera is *detached*: the playhead goes on at the same rate, the marker and the walked line are drawn, `progress` and the elevation profile's dot keep coming, the flyover ends when the playhead reaches the end, and from that move on the flyover does not touch the camera. `FlyoverState.following` says which it is (`true` while the camera rides the rig; a change emits `state`), and the interface shows «Følg» (key `C`) while the flyover plays and `following` is `false`.
+
+`follow()` (or the button) brings the camera back: the user's camera is blended into the rig's own camera frame by frame over about `EASE_MS`, and at the end the camera is the rig's exactly, so there is no stop and no jump (an `easeTo` to where the rig is now would end behind it, because the playhead is not held). A move during the return detaches again. Nothing brings the camera back by itself after a time. `play()` always returns to the rig (above), also after a move made while paused, stopped or at the end; `stop()`, `setRoute()` and a `play()` after the end leave the flyover following.
+
+While detached, a cut (a gap between segments) carries the marker across the gap without holding the playhead, does not move the camera and does not make a `cut` event, so no fade is drawn (the fade hides a camera that jumps; a camera that stays put has nothing to hide). A cut already under way when the user moves finishes as it was. A hidden tab, a lost graphics context and five failed frames still pause the flyover. The elevation profile's drag, which holds the playhead for the drag and plays on at the lift, leaves a flyover alone when its camera is detached, because that `play()` would bring the camera back.
 
 How long the whole route takes at 1x: `FLYOVER_SECONDS_PER_KM` (16) seconds per kilometre, at least `FLYOVER_MIN_DURATION_S` (60) and at most `FLYOVER_MAX_DURATION_S` (300), so 500 m is 60 s, 5 km is 80 s and 60 km is 300 s. Speeds scale that: 5 km takes 160 s at 0.5x, 40 s at 2x and 10 s at 8x. A frame's step is capped at 100 ms, so a stalled tab never turns into a leap.
 
@@ -150,7 +158,7 @@ How long the whole route takes at 1x: `FLYOVER_SECONDS_PER_KM` (16) seconds per 
 |---|---|---|
 | `hasRoute` | `boolean` | The viewer has a route with some length to fly. |
 | `playing` | `boolean` | Playing, including the ease at the start and a cut. |
-| `pausedByUser` | `boolean` | Paused because the user moved the map: show «Fortsett». |
+| `following` | `boolean` | The camera rides the rig. `true` from the start, `false` from the moment the user moves the map (a drag, the wheel, a pinch, the zoom buttons, «Vis hele ruta», the compass) until `follow()` or the next `play()`. While `playing` and not `following`, show «Følg». See [Free look and follow](#free-look-and-follow). |
 | `ended` | `boolean` | The playhead reached the end. |
 | `failed` | `boolean` | Five frames in a row failed and the flyover paused itself (one `console.warn`). `play()` tries again. |
 | `speed` | `0.5 \| 1 \| 2 \| 4 \| 8` | The playback speed. |
@@ -350,7 +358,8 @@ The interface is Norwegian by default (`nb`); `en` ships too. Pass `strings: { .
 | `webglMissing` | `ViewerError` `webgl_missing`, shown instead of a map | Your browser does not support WebGL, which is needed to show the map in 3D. … |
 | `webglLost` | `ViewerError` `webgl_lost` | The map lost its graphics context. It often comes back by itself; if not, reload the page. |
 | `terrainCreditLabel` | In front of the terrain credit (text: it is escaped) | Terrain |
-| `play`, `pause`, `stop`, `resume` | The flyover buttons (`play` and `pause` are one button) | Play, Pause, Stop, Continue |
+| `play`, `pause`, `stop` | The flyover buttons (`play` and `pause` are one button) | Play, Pause, Stop |
+| `follow` | The pill above the dock while the flyover plays and the camera is detached: brings the camera back (it was `resume`, «Fortsett», before the camera could be detached) | Follow |
 | `speedLabel` | The speed button and its list, for screen readers | Speed |
 | `profileLabel`, `profileLoading`, `profileUnavailable` | The elevation profile: its name for screen readers and its two notes | Elevation profile, Loading elevation profile …, The elevation profile is not available. |
 | `profileShow`, `profileHide` | The dock's profile button, named for what a press does now (`aria-expanded` says whether it is shown) | Show elevation profile, Hide elevation profile |
@@ -364,7 +373,7 @@ The interface is Norwegian by default (`nb`); `en` ships too. Pass `strings: { .
 | `helpMapHeading`, `helpMouseLabel`, `helpTouchLabel` | The help's first section and the headings of its two gesture groups | The map, Mouse, Touch |
 | `helpMouseDrag`, `helpMouseWheel`, `helpMouseTurn` | The mouse gestures: drag, wheel, right-drag or Ctrl-drag (turning; tilting in 3D) | Drag to move the map. … |
 | `helpTouchDrag`, `helpTouchPinch`, `helpTouchTurn`, `helpTouchTilt` | The touch gestures: one finger, pinch, twist, two fingers up or down (tilting, in 3D) | Drag with one finger to move the map. … |
-| `helpFlyoverHeading`, `helpFlyPlay`, `helpFlyStop`, `helpFlySpeed`, `helpFlyResume` | The flyover section. Each line comes after the name of its button, taken from `play`, `pause`, `stop`, `speedLabel` and `resume`; `helpFlySpeed` comes before the speeds («0,5× · 1× · 2× · 4× · 8×») | The flyover, Starts the flyover along the route, … |
+| `helpFlyoverHeading`, `helpFlyPlay`, `helpFlyStop`, `helpFlySpeed`, `helpFlyFollow` | The flyover section. Each line comes after the name of its button, taken from `play`, `pause`, `stop`, `speedLabel` and `follow`; `helpFlySpeed` comes before the speeds («0,5× · 1× · 2× · 4× · 8×») | The flyover, Starts the flyover along the route, … |
 | `helpProfileHeading`, `helpProfileTimeline`, `helpProfileToggle` | The elevation profile section: it is the timeline, and its button | The elevation profile, … |
 | `helpViewHeading`, `helpViewLayers`, `helpViewMode`, `helpViewFit`, `helpViewNorth` | The view section: each line comes after the name of its button (`basemapLabel`, `mode2d` / `mode3d`, `fitRoute`, `compassLabel`); `helpViewLayers` comes before the names of the basemaps | View, Chooses which map is shown:, … |
 | `helpLegendHeading`, `helpLegendRoute`, `helpLegendWalked`, `helpLegendStart`, `helpLegendEnd`, `helpLegendPosition` | The legend: what the line and the dots on the map are | Legend, The route, The part already flown, Start, End, Where the flyover is now |
@@ -387,7 +396,7 @@ With `controls` on (the default), «?» is the last button of the rail and opens
 
 **The help** is a modal dialog (`role="dialog"`, `aria-modal="true"`, named by its visible heading through `aria-labelledby`; the scrolling body, which is a tab stop so a keyboard can scroll it, is a labelled `region`) that lives inside the viewer's element, in the overlay: a bottom sheet in a container narrower than 600 px, a centred panel from 600 px up (container queries, like the rest of the interface), scrollable inside itself and never larger than the box, so it works in a small embed and your CSS variables reach it. It is not a `<dialog>` opened with `showModal()`, because that goes to the browser's top layer, which is the whole window and not the viewer's box. Focus moves into it when it opens and stays in (Tab wraps), and while it is open the rest of the viewer (the rail, the route card, the dock and the map) is `inert`, so nothing under the dim part can take focus or a key press; the credits line is left live, so a click on a credit link leaves focus there, and Escape and Tab still work from it (they are heard on the viewer's element while the help is open). Escape, the close button and a press on the dim part outside the panel (down and up both on the dim part) close it, and focus goes back to «?»; what `inert` was set is given back on close and when the viewer is destroyed. A wheel or a finger on the dim part or the header does not scroll your page (`touch-action: none` on the layer, a wheel listener that cancels it; only the body scrolls, with `overscroll-behavior: contain`), and the scroll keys with focus on the panel scroll the help and not the page. Opening it does not touch the viewer: a flyover under way goes on. It rests above the credits line, which stays on screen.
 
-What it says depends on what the viewer has **when it opens** (a viewer that changes while the help is open is not followed, except for the map data, which follow the basemap), in this order: **the map** (the mouse and touch gestures, the group that fits the device first: touch where the main pointer is coarse, otherwise the mouse); **the flyover** (route viewers: play and pause, stop, the speeds, «Fortsett»); **the elevation profile** (route viewers, while the profile has data and so its button is there: it is the timeline, and its button); **view** (map layers, named as the basemaps are, 2D/3D, show whole route on route viewers, north up); **legend** (only while a route is shown: the route line, the part already flown and the position dot only with a flyover, start, end); **keyboard**; **map data** (the credits of the basemap on show, as links that open in a new tab with `rel="noopener noreferrer"`).
+What it says depends on what the viewer has **when it opens** (a viewer that changes while the help is open is not followed, except for the map data, which follow the basemap), in this order: **the map** (the mouse and touch gestures, the group that fits the device first: touch where the main pointer is coarse, otherwise the mouse); **the flyover** (route viewers: play and pause, stop, the speeds, «Følg»); **the elevation profile** (route viewers, while the profile has data and so its button is there: it is the timeline, and its button); **view** (map layers, named as the basemaps are, 2D/3D, show whole route on route viewers, north up); **legend** (only while a route is shown: the route line, the part already flown and the position dot only with a flyover, start, end); **keyboard**; **map data** (the credits of the basemap on show, as links that open in a new tab with `rel="noopener noreferrer"`).
 
 **The legend's swatches** are painted in the colours the map's route layers are drawn with now: the same reading (`readMapColors`) of the viewer's element and the theme on screen that the viewer uses for the layers, so a `--kart3d-route` or `--kart3d-walked` you set shows, `oklch()` included, and a theme change while the help is open repaints them.
 
@@ -400,6 +409,7 @@ What it says depends on what the viewer has **when it opens** (a viewer that cha
 | Space | Play or pause | Only while the map itself has focus: on a button, a link, a slider or a field Space is theirs |
 | K | Play or pause | A route viewer with a route |
 | S | Stop, back to the start | A route viewer with a route |
+| C | «Følg»: bring the camera back to the flyover | Only while the flyover plays with the camera detached (the button is shown) |
 | F | Show the whole route | A route viewer, with a map |
 | 3 | Switch between 2D and 3D | With a map |
 | H | Show or hide the elevation profile | The profile's button is there |

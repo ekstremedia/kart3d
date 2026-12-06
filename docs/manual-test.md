@@ -14,9 +14,9 @@ Fill in the Result column with the date, the device and OS, the browser and vers
 | 2 | «Pause» stops it; «Spill av» goes on from the same metre | headless desktop Chrome (run 6) | PASS |
 | 3 | The speeds 0.5×, 1×, 2×, 4×, 8× change the rate (about 31, 62, 125, 250, 500 m/s on the 5 km example) and changing speed does not jump | headless desktop Chrome (run 6, at the earlier pace and four steps; `verify` now checks the five steps and has not been run since) | PASS for the earlier steps. Not re-run for 8× |
 | 4 | «Stopp» goes back to the whole route, north up, marker and walked line gone | headless desktop Chrome (run 6) | PASS |
-| 5 | Dragging the map with the mouse pauses it and shows «Fortsett»; «Fortsett» eases back and goes on from the same metre | headless desktop Chrome (run 6) | PASS |
-| 6 | Zooming with the mouse wheel pauses it too | headless desktop Chrome (run 6) | PASS |
-| 7 | **Touching the map with a finger** (drag, pinch, two-finger tilt) pauses it; «Fortsett» resumes at the same metre | iOS Safari | PENDING: maintainer, on device |
+| 5 | Dragging the map with the mouse does not pause it: the playhead and the marker go on, the camera stays where you left it and «Følg» shows; «Følg» brings the camera back to the car in about a second with no stop and no jump | headless desktop Chrome (run 6) | PASS |
+| 6 | Zooming with the mouse wheel lets go of the camera too (and so do the zoom buttons, the compass and «Vis hele ruta») | headless desktop Chrome (runs 6 and 14) | PASS |
+| 7 | **Touching the map with a finger** (drag, pinch, two-finger tilt) lets go of the camera and the flyover plays on; «Følg» brings the camera back | iOS Safari | PENDING: maintainer, on device |
 | 8 | Same | Android Chrome | PENDING: maintainer, on device |
 | 9 | The profile under the map has a marker that follows the flyover | headless desktop Chrome (run 6) | PASS |
 | 10 | A click on the profile moves the camera to that place; a drag scrubs; while dragging the flyover is paused and goes on from where the pointer is lifted | headless desktop Chrome (run 6, with the mouse) | PASS |
@@ -37,7 +37,7 @@ Fill in the Result column with the date, the device and OS, the browser and vers
 | 15 | Android Chrome: the same | PENDING: maintainer, on device |
 | 16 | iOS Safari: play at 4×. Do tiles keep up, how much blank map do you see? | PENDING: maintainer, on device |
 | 17 | Android Chrome: the same | PENDING: maintainer, on device |
-| 18 | iOS Safari: lock the phone or switch app during a flyover, come back. It should be paused (not as «Fortsett»), and «Spill av» should go on | PENDING: maintainer, on device |
+| 18 | iOS Safari: lock the phone or switch app during a flyover, come back. It should be paused, and «Spill av» should go on | PENDING: maintainer, on device |
 | 19 | Android Chrome: the same | PENDING: maintainer, on device |
 | 20 | Rotate the phone during a flyover: the map resizes, the profile redraws at the new width, the flyover goes on | PENDING: maintainer, on device |
 | 21 | Phone's reduced motion setting on: `autoplay: true` must not start the flyover (the buttons still work) | PENDING: maintainer, on device. The logic is unit-tested with a fake `matchMedia` |
@@ -55,7 +55,7 @@ Fill in the Result column with the date, the device and OS, the browser and vers
 | 28 | Open and close ten times on a phone, and watch the memory in the browser's tools | iOS Safari, Android Chrome | PENDING: maintainer, on device |
 | 29 | A **long route** (20 km bike, 300 s at 1×; 150 s at the earlier pace, which is what the frame times measured): plays to the end, the profile is readable, tiles keep up | headless desktop Chrome: the frame times are in `docs/performance.md`. The route is the synthetic one | PASS for frame times. Not looked at by eye on a real track |
 | 30 | A **long drive** (60 km): the camera backs off (the drive preset grows with speed), the flyover reads as a drive, not as a blur. A GPX file does not say what kind of trip it was, so choose «Bil» in the demo's «Type tur» selector in the dialog of «Åpne rute» (it sets `route.activity`) before dropping the 60 km file | headless desktop Chrome, real tiles: `verify` (run 11) checks that choosing «Bil» applies the drive preset (the camera is 900 m and more behind the playhead, against 350 m for the foot preset); `npm --prefix demo run frametime` plays the 60 km drive (cases `drive60 2x` and `drive60 8x`, the ground speeds it was measured at when they were called 1x and 4x) | PASS for the preset and the frame times. Not looked at by eye on a real track: PENDING: maintainer |
-| 31 | **Manual navigation during playback**, repeatedly: drag, wheel, double-click zoom, right-drag tilt. Each pauses it once; «Fortsett» always resumes at the same metre | headless desktop Chrome for drag and wheel (run 6). The rest: PENDING: maintainer | partial |
+| 31 | **Manual navigation during playback**, repeatedly: drag, wheel, double-click zoom, right-drag tilt. Each lets go of the camera and the flyover plays on; «Følg» always brings the camera back, with the playhead never held | headless desktop Chrome for drag and wheel (run 6). The rest: PENDING: maintainer | partial |
 | 32 | **The tab in the background**: switch tab during a flyover, wait ten seconds, come back. It is paused, at the same metre, not marked as the user's pause, and does not jump ahead | headless desktop Chrome (run 6, by faking `visibilityState`). A real background tab: PENDING: maintainer | partial |
 | 33 | **Lost WebGL**: the browser takes the graphics context away. The message appears, the flyover is paused, nothing throws, and when the context is back the message goes and the flyover plays again | headless desktop Chrome (run 10, with `WEBGL_lose_context`). A real GPU reset: PENDING: maintainer | PASS for the simulated loss |
 | 33b | While the context is lost, «Spill av» is disabled and a click on the profile does nothing | headless desktop Chrome (run 10) | PASS for the simulated loss |
@@ -64,7 +64,7 @@ Fill in the Result column with the date, the device and OS, the browser and vers
 | 35 | Theming: the profile and the buttons follow `--kart3d-*` variables set on an ancestor | by eye | PENDING: maintainer |
 | 36 | A screen reader: the profile is a slider with a value in metres; «Spill av» says it is pressed while playing | VoiceOver / TalkBack | PENDING: maintainer, on device |
 | 37 | **Drop a new GPX repeatedly, also while the flyover plays**: each drop shows the new route from the start (progress 0, not playing, the whole route in view), the old route's layers are gone, and playing the new route runs one frame loop, not two | headless desktop Chrome (run 6: a second file dropped during playback; run 1 for the plain drops). A phone: PENDING: maintainer | PASS in the emulation |
-| 38 | «Vis hele ruta» while the flyover plays: the flyover pauses as the user's pause («Spill av» continues from the same metre) and the whole route is in view | headless desktop Chrome (run 6) | PASS |
+| 38 | «Vis hele ruta» while the flyover plays: the flyover plays on under the overview (the camera is let go, «Følg» shows) and the whole route is in view | headless desktop Chrome (run 6) | PASS |
 
 ## The help, the gestures it describes and the keyboard
 

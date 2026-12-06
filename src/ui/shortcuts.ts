@@ -12,11 +12,11 @@
  */
 
 /** What a shortcut does. */
-export type ShortcutId = 'play' | 'stop' | 'fit' | 'mode' | 'profile' | 'layers' | 'slower' | 'faster' | 'help';
+export type ShortcutId = 'play' | 'stop' | 'follow' | 'fit' | 'mode' | 'profile' | 'layers' | 'slower' | 'faster' | 'help';
 
 /** What the viewer has, which decides the shortcuts that exist. */
 export interface ShortcutFeatures {
-  /** The viewer has a flyover (play, stop, speed). */
+  /** The viewer has a flyover (play, stop, follow, speed). */
   flyover: boolean;
   /** The viewer has an elevation profile (and so a button that shows and hides it). */
   profile: boolean;
@@ -28,6 +28,7 @@ export interface ShortcutFeatures {
 export const SHORTCUT_KEYS: Readonly<Record<ShortcutId, readonly string[]>> = {
   play: ['k', ' '],
   stop: ['s'],
+  follow: ['c'],
   fit: ['f'],
   mode: ['3'],
   profile: ['h'],
@@ -40,7 +41,7 @@ export const SHORTCUT_KEYS: Readonly<Record<ShortcutId, readonly string[]>> = {
 /** The shortcuts a viewer with these features has, in the order the help lists them. */
 export function availableShortcuts(features: ShortcutFeatures): ShortcutId[] {
   const ids: ShortcutId[] = [];
-  if (features.flyover) ids.push('play', 'stop');
+  if (features.flyover) ids.push('play', 'stop', 'follow');
   if (features.fit) ids.push('fit');
   ids.push('mode');
   if (features.profile) ids.push('profile');
@@ -54,6 +55,8 @@ export function availableShortcuts(features: ShortcutFeatures): ShortcutId[] {
 export interface ShortcutTargets {
   play?: HTMLButtonElement | null;
   stop?: HTMLButtonElement | null;
+  /** «Følg»: only there while the flyover plays with the camera detached, and a hidden button is not pressed. */
+  follow?: HTMLButtonElement | null;
   fit?: HTMLButtonElement | null;
   mode?: HTMLButtonElement | null;
   profile?: HTMLButtonElement | null;
@@ -132,6 +135,9 @@ export function mountShortcuts({ element, overlay, targets, helpOpen }: Shortcut
         break;
       case 's':
         done = press(targets.stop);
+        break;
+      case 'c':
+        done = press(targets.follow);
         break;
       case 'f':
         done = press(targets.fit);

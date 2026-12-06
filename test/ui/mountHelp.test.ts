@@ -13,7 +13,7 @@ import type { ProfileInfo } from '../../src/terrain/profileLoader.js';
 // and a map element with a canvas in it (outside the overlay, as MapLibre's is).
 
 const snapshot = (over: Partial<FlyoverSnapshot> = {}): FlyoverSnapshot => ({
-  hasRoute: true, playing: false, pausedByUser: false, ended: false, speed: 1, length_m: 5000, duration_s: 40, preset: 'foot', failed: false, ...over,
+  hasRoute: true, playing: false, following: true, ended: false, speed: 1, length_m: 5000, duration_s: 40, preset: 'foot', failed: false, ...over,
 });
 const DATA = { length_m: 5000, source: 'route' as const, distances_m: [0, 5000], heights_m: [100, 200], min_m: 100, max_m: 200 };
 const READY: ProfileInfo = { status: 'ready', data: DATA };
@@ -38,7 +38,7 @@ function mount(opts: { state?: Partial<ViewerState>; controls?: boolean; plain?:
     ...(opts.plain
       ? {}
       : {
-          fitRoute: vi.fn(), play: vi.fn(), pause: vi.fn(), resume: vi.fn(), stop: vi.fn(), setSpeed: vi.fn(), seek: vi.fn(),
+          fitRoute: vi.fn(), play: vi.fn(), pause: vi.fn(), follow: vi.fn(), stop: vi.fn(), setSpeed: vi.fn(), seek: vi.fn(),
           getFlyover: () => (state.flyover ? ({ ...state.flyover, progress_m: 0, position: null, altitude: null } satisfies FlyoverState) : null),
           getProfile: (): ProfileInfo => profile,
           getRoute: () => route,
@@ -90,7 +90,7 @@ type Mounted = ReturnType<typeof mount>;
 
 /** Every call the viewer got, so a test can say «exactly this, once». */
 const calls = (m: Mounted): string[] =>
-  (['play', 'pause', 'resume', 'stop', 'setSpeed', 'seek', 'fitRoute', 'setMode', 'setBasemap'] as const).flatMap((name) => {
+  (['play', 'pause', 'follow', 'stop', 'setSpeed', 'seek', 'fitRoute', 'setMode', 'setBasemap'] as const).flatMap((name) => {
     const fn = (m.raw as unknown as Record<string, { mock?: { calls: unknown[][] } }>)[name];
     return (fn?.mock?.calls ?? []).map((args) => `${name}(${args.join(',')})`);
   });

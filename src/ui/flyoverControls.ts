@@ -1,7 +1,7 @@
 /**
  * The flyover's controls in plain DOM, the row of the dock: «Spill av» / «Pause» (one button), «Stopp», the readout (metres
- * flown over the route's length, as km), and the speed (a button showing the speed, that opens the list of speeds). «Fortsett»
- * is a pill of its own, shown above the dock after the user has moved the map. It draws what the viewer's state says and asks the
+ * flown over the route's length, as km), and the speed (a button showing the speed, that opens the list of speeds). «Følg»
+ * is a pill of its own, shown above the dock while the flyover plays and the user has moved the map away from it. It draws what the viewer's state says and asks the
  * viewer to act; nothing here knows how the camera moves.
  */
 
@@ -22,7 +22,7 @@ export interface FlyoverHost {
   on(event: 'progress', listener: (progress: FlyoverProgress) => void): () => void;
   play(): void;
   pause(): void;
-  resume(): void;
+  follow(): void;
   stop(): void;
   setSpeed(speed: FlyoverSpeed): void;
 }
@@ -35,10 +35,10 @@ export function hasFlyover(viewer: object): viewer is FlyoverHost {
 export interface FlyoverControls {
   /** The row of buttons and the readout, for the dock. */
   element: HTMLElement;
-  /** «Fortsett», for the place just above the dock. Hidden unless the user has moved the map. */
-  resume: HTMLElement;
+  /** «Følg», for the place just above the dock. Hidden unless the flyover plays and the user has moved the map away from it. */
+  follow: HTMLElement;
   /** The buttons the keyboard shortcuts press. */
-  buttons: { play: HTMLButtonElement; stop: HTMLButtonElement };
+  buttons: { play: HTMLButtonElement; stop: HTMLButtonElement; follow: HTMLButtonElement };
   /** What `,` and `.` do: the speed list's own choice, one step down or up the speeds (nothing at either end, nothing while the speed button is disabled). */
   speed: { enabled(): boolean; step(direction: -1 | 1): void };
   /** Draws the state; `disabled` is true when the flyover cannot run: no map, or the graphics context is lost. */
@@ -62,8 +62,8 @@ export function createFlyoverControls({ viewer, strings, overlay }: FlyoverContr
   const stopButton = iconButton('kart3d-stop', strings.stop, 'stop');
   const readout = el('span', 'kart3d-readout');
   const speedButton = iconButton('kart3d-speed', '', 'chevron', formatSpeed(DEFAULT_SPEED, strings.decimalSeparator));
-  const resumeButton = iconButton('kart3d-resume', strings.resume, 'play', strings.resume);
-  resumeButton.hidden = true;
+  const followButton = iconButton('kart3d-follow', strings.follow, 'follow', strings.follow);
+  followButton.hidden = true;
   row.append(playButton, stopButton, readout, speedButton);
 
   // «0,5×» in Norwegian: the speed is a number like the others, with the language's decimal separator.
@@ -98,15 +98,15 @@ export function createFlyoverControls({ viewer, strings, overlay }: FlyoverContr
     else viewer.play();
   };
   const onStop = (): void => viewer.stop();
-  const onResume = (): void => viewer.resume();
+  const onFollow = (): void => viewer.follow();
   playButton.addEventListener('click', onPlay);
   stopButton.addEventListener('click', onStop);
-  resumeButton.addEventListener('click', onResume);
+  followButton.addEventListener('click', onFollow);
 
   return {
     element: row,
-    resume: resumeButton,
-    buttons: { play: playButton, stop: stopButton },
+    follow: followButton,
+    buttons: { play: playButton, stop: stopButton, follow: followButton },
     speed: {
       enabled: () => !speedButton.disabled,
       step(direction) {
@@ -125,7 +125,7 @@ export function createFlyoverControls({ viewer, strings, overlay }: FlyoverContr
       stopButton.disabled = !usable;
       speedButton.disabled = !usable;
       if (!usable) speeds.close();
-      resumeButton.hidden = !(flyover?.pausedByUser && usable);
+      followButton.hidden = !(flyover?.playing && !flyover.following && usable);
       if (flyover) showSpeed(flyover.speed);
       hasRoute = !!flyover?.hasRoute;
       length_m = flyover?.length_m ?? 0;
@@ -136,9 +136,9 @@ export function createFlyoverControls({ viewer, strings, overlay }: FlyoverContr
       speeds.dispose();
       playButton.removeEventListener('click', onPlay);
       stopButton.removeEventListener('click', onStop);
-      resumeButton.removeEventListener('click', onResume);
+      followButton.removeEventListener('click', onFollow);
       row.remove();
-      resumeButton.remove();
+      followButton.remove();
     },
   };
 }

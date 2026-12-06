@@ -7,7 +7,7 @@
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
-export type IconName = 'layers' | 'fit' | 'compass' | 'plus' | 'minus' | 'play' | 'pause' | 'stop' | 'chevron' | 'profile' | 'distance' | 'ascent' | 'descent' | 'peak' | 'help' | 'close';
+export type IconName = 'layers' | 'fit' | 'compass' | 'plus' | 'minus' | 'play' | 'pause' | 'stop' | 'chevron' | 'profile' | 'distance' | 'ascent' | 'descent' | 'peak' | 'help' | 'close' | 'follow';
 
 interface Shape {
   /** The path's `d`. */
@@ -43,6 +43,8 @@ const ICONS: Record<IconName, Shape[]> = {
   // Help: a question mark in a circle. Close: a cross.
   help: [{ d: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z' }, { d: 'M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 .9-1 1.7' }, { d: 'M12 17h.01' }],
   close: [{ d: 'M6 6l12 12M18 6L6 18' }],
+  // «Følg»: a target, the camera coming back to what it follows.
+  follow: [{ d: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z' }, { d: 'M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4' }],
 };
 
 /** A new icon element. Every call makes its own, so an icon can sit in several places. */

@@ -278,7 +278,7 @@ describe('the shortcuts', () => {
   });
 
   it('lists the shortcuts a viewer has by what it has', () => {
-    expect(availableShortcuts({ flyover: true, profile: true, fit: true })).toEqual<ShortcutId[]>(['play', 'stop', 'fit', 'mode', 'profile', 'layers', 'slower', 'faster', 'help']);
+    expect(availableShortcuts({ flyover: true, profile: true, fit: true })).toEqual<ShortcutId[]>(['play', 'stop', 'follow', 'fit', 'mode', 'profile', 'layers', 'slower', 'faster', 'help']);
     expect(availableShortcuts({ flyover: false, profile: false, fit: false })).toEqual<ShortcutId[]>(['mode', 'layers', 'help']);
   });
 });

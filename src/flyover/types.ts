@@ -12,7 +12,7 @@ export type FlyoverSpeed = (typeof SPEEDS)[number];
 /** The speed a flyover starts at, and the one the interface shows before it knows better. */
 export const DEFAULT_SPEED: FlyoverSpeed = 1;
 
-/** The easing back to the rig, in ms: after a manual move, after stop, and at the first play. */
+/** The easing back to the rig, in ms: at play after a manual move, a stop or a change of mode, and the blend «Følg» makes. */
 export const EASE_MS = 800;
 /** A cut: the view fades out and in over this long, and jumps half way. */
 export const CUT_MS = 500;
@@ -32,8 +32,12 @@ export interface FlyoverState {
   hasRoute: boolean;
   /** Playing, including the ease at the start and a cut. */
   playing: boolean;
-  /** Paused because the user moved the map: show «Fortsett». */
-  pausedByUser: boolean;
+  /**
+   * The camera rides the rig (the flyover's own camera). True from the start; false from the moment the user moves the map
+   * (a drag, the wheel, a pinch, the zoom buttons, «Vis hele ruta», the compass) until `follow()` or the next `play()`. While
+   * it is false and the flyover plays, the playhead, the marker and the walked line go on and the camera is left alone: show «Følg».
+   */
+  following: boolean;
   /** The playhead reached the end. */
   ended: boolean;
   speed: FlyoverSpeed;

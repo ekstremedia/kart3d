@@ -49,7 +49,7 @@ describe('RouteViewer: the flyover on the viewer', () => {
     expect(f?.playing).toBe(false);
     expect(f?.length_m).toBeCloseTo(3000, 0);
     expect(f?.speed).toBe(1);
-    expect(f?.pausedByUser).toBe(false);
+    expect(f?.following).toBe(true);
     // The state is the discrete facts only: the playhead is not in it, it would be stale.
     expect(f).not.toHaveProperty('progress_m');
     expect(f).not.toHaveProperty('position');
@@ -61,7 +61,7 @@ describe('RouteViewer: the flyover on the viewer', () => {
     expect(() => {
       none.play();
       none.pause();
-      none.resume();
+      none.follow();
       none.stop();
       none.seek(5);
       none.setSpeed(2);
@@ -365,32 +365,39 @@ describe('RouteViewer: the flyover and the profile get the validated route', () 
 });
 
 describe('RouteViewer: «Vis hele ruta» during a flight', () => {
-  it('pauses it as the user\'s pause (so «Fortsett» shows), then fits', () => {
+  it('detaches the camera (so «Følg» shows) and fits; the flyover plays on under the overview', () => {
     const { viewer, frames, map } = setup({ route: WITH_ELE });
     map.finishLoad();
     viewer.play();
     frames.run(1000);
     const fits = map.calls.filter(([n]) => n === 'fitBounds').length;
-    viewer.fitRoute();
-    expect(viewer.getFlyover()?.playing).toBe(false);
-    expect(viewer.getFlyover()?.pausedByUser).toBe(true);
-    expect(viewer.getState().flyover?.pausedByUser).toBe(true);
-    expect(map.calls.filter(([n]) => n === 'fitBounds').length).toBe(fits + 1);
-    expect(frames.pendingCount).toBe(0);
-    // «Fortsett» picks it up at the same metre.
     const at = viewer.getFlyover()?.progress_m ?? 0;
-    viewer.resume();
+    viewer.fitRoute();
     expect(viewer.getFlyover()?.playing).toBe(true);
-    expect(viewer.getFlyover()?.progress_m).toBe(at);
+    expect(viewer.getFlyover()?.following).toBe(false);
+    expect(viewer.getState().flyover?.following).toBe(false);
+    expect(map.calls.filter(([n]) => n === 'fitBounds').length).toBe(fits + 1);
+    expect(frames.pendingCount).toBe(1);
+    const jumps = map.calls.filter(([n]) => n === 'jumpTo').length;
+    frames.run(1000);
+    expect(map.calls.filter(([n]) => n === 'jumpTo').length).toBe(jumps);
+    expect(viewer.getFlyover()?.progress_m).toBeGreaterThan(at + 40);
+    // «Følg» brings the camera back to the car and nothing stops.
+    viewer.follow();
+    expect(viewer.getFlyover()?.playing).toBe(true);
+    expect(viewer.getFlyover()?.following).toBe(true);
+    expect(viewer.getState().flyover?.following).toBe(true);
+    frames.run(1500);
+    expect(map.calls.filter(([n]) => n === 'jumpTo').length).toBeGreaterThan(jumps + 60);
   });
 
-  it('stop() fits too, and is not mistaken for the user\'s pause', () => {
+  it('stop() fits too, and is not mistaken for the user\'s move: the flyover is following after it', () => {
     const { viewer, frames, map } = setup({ route: WITH_ELE });
     map.finishLoad();
     viewer.play();
     frames.run(500);
     viewer.stop();
-    expect(viewer.getFlyover()?.pausedByUser).toBe(false);
+    expect(viewer.getFlyover()?.following).toBe(true);
     expect(viewer.getFlyover()?.progress_m).toBe(0);
   });
 });
@@ -409,24 +416,25 @@ describe('RouteViewer: the rail\'s zoom and compass during a flight (the user\'s
   }
   const press = { type: 'click' };
 
-  it.each(['zoomIn', 'zoomOut', 'resetNorth'] as const)('%s pauses a flyover as the user\'s pause («Fortsett»), and the flyover does not pull the camera back', (name) => {
+  it.each(['zoomIn', 'zoomOut', 'resetNorth'] as const)('%s detaches the camera of a flyover (it plays on, «Følg» shows), and the flyover does not pull the camera back', (name) => {
     const { viewer, frames, map, camera } = withCamera();
     viewer.play();
     frames.run(1000);
     expect(viewer.getFlyover()?.playing).toBe(true);
+    const at = viewer.getFlyover()?.progress_m ?? 0;
     camera[name](press);
-    expect(viewer.getFlyover()?.playing).toBe(false);
-    expect(viewer.getFlyover()?.pausedByUser).toBe(true);
-    expect(viewer.getState().flyover?.pausedByUser).toBe(true);
-    expect(frames.pendingCount).toBe(0);
+    expect(viewer.getFlyover()?.playing).toBe(true);
+    expect(viewer.getFlyover()?.following).toBe(false);
+    expect(viewer.getState().flyover?.following).toBe(false);
+    expect(frames.pendingCount).toBe(1);
     const jumps = map.calls.filter(([n]) => n === 'jumpTo').length;
     frames.run(1000);
     expect(map.calls.filter(([n]) => n === 'jumpTo').length).toBe(jumps);
-    // «Fortsett» picks it up at the same metre.
-    const at = viewer.getFlyover()?.progress_m ?? 0;
-    viewer.resume();
+    expect(viewer.getFlyover()?.progress_m).toBeGreaterThan(at + 40);
+    // «Følg» brings the camera back, the flyover still playing.
+    viewer.follow();
     expect(viewer.getFlyover()?.playing).toBe(true);
-    expect(viewer.getFlyover()?.progress_m).toBe(at);
+    expect(viewer.getFlyover()?.following).toBe(true);
   });
 
   it('the compass follows the bearing the flyover itself turns the camera to', () => {
@@ -475,12 +483,12 @@ describe('RouteViewer: autoplay when a route is replaced later', () => {
 });
 
 describe('RouteViewer: a lost WebGL context keeps the flyover off until it is back', () => {
-  it('play, resume and seek do nothing while it is lost, and work again when it is restored', () => {
+  it('play, follow and seek do nothing while it is lost, and work again when it is restored', () => {
     const { viewer, frames, map } = setup({ route: WITH_ELE });
     map.finishLoad();
     map.fire('webglcontextlost');
     viewer.play();
-    viewer.resume();
+    viewer.follow();
     viewer.seek(500);
     expect(viewer.getFlyover()?.playing).toBe(false);
     expect(viewer.getFlyover()?.progress_m).toBe(0);

@@ -156,7 +156,7 @@
   gap: var(--kart3d-gap, 8px);
   pointer-events: none;
 }
-.kart3d-card-slot, .kart3d-rail, .kart3d-resume { pointer-events: auto; }
+.kart3d-card-slot, .kart3d-rail, .kart3d-follow { pointer-events: auto; }
 .kart3d-card-slot { align-self: flex-start; max-width: min(100%, 420px); }
 
 /*
@@ -432,7 +432,7 @@
 }
 .kart3d-play { min-width: 56px; background: var(--kart3d-accent, var(--k3d-accent)); color: var(--kart3d-accent-fg, var(--k3d-accent-fg)); }
 @media (hover: hover) {
-  .kart3d-play:hover:not(:disabled), .kart3d-resume:hover:not(:disabled) { background: var(--kart3d-accent, var(--k3d-accent)); filter: brightness(1.1); }
+  .kart3d-play:hover:not(:disabled), .kart3d-follow:hover:not(:disabled) { background: var(--kart3d-accent, var(--k3d-accent)); filter: brightness(1.1); }
 }
 .kart3d-readout {
   flex: 1 1 auto;
@@ -447,8 +447,8 @@
 .kart3d-speed { min-width: 64px; }
 .kart3d-speed .kart3d-button-text { order: -1; }
 
-/* «Fortsett»: a pill just above the dock, centred, only after the user moved the map. Solid accent: no blur, no border. */
-.kart3d-resume {
+/* «Følg»: a pill just above the dock, centred, only while the flyover plays and the user has moved the map away from it. Solid accent: no blur, no border. */
+.kart3d-follow {
   position: absolute;
   left: 50%;
   bottom: var(--kart3d-gap, 8px);
@@ -460,7 +460,7 @@
   box-shadow: var(--kart3d-shadow, var(--k3d-shadow));
   white-space: nowrap;
 }
-.kart3d-resume[hidden] { display: none; }
+.kart3d-follow[hidden] { display: none; }
 
 /* The credits: one line at the very bottom, under the dock. */
 .kart3d-credits {
@@ -566,7 +566,7 @@
 /* Forced colours: the system's own colours, and a border on every button so each one still has an edge. */
 @media (forced-colors: active) {
   .kart3d-button, .kart3d-menuitem { border: 1px solid ButtonText; }
-  .kart3d-button[aria-pressed='true'], .kart3d-menuitem[aria-checked='true'], .kart3d-play, .kart3d-resume {
+  .kart3d-button[aria-pressed='true'], .kart3d-menuitem[aria-checked='true'], .kart3d-play, .kart3d-follow {
     background: Highlight;
     color: HighlightText;
     border-color: HighlightText;

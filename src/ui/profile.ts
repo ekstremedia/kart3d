@@ -9,7 +9,8 @@
  * could not be had), a slim scrub bar with a thumb. Pointer, keyboard and value text are the same in both. A route has a length
  * without heights, so seeking never depends on the profile.
  *
- * While the user drags, the flyover is paused; if it was playing it plays on from where the finger was lifted.
+ * While the user drags, the flyover is paused; if it was playing it plays on from where the finger was lifted. (Not when the user has
+ * moved the camera away from it: that flyover is left playing, so that letting go does not bring the camera back.)
  *
  * The geometry is in `profileLayout.ts`, the drawing in `profileDraw.ts`, the bar in `scrubBar.ts` and the data in
  * `core/profile.ts`; this file wires events, state and the DOM.
@@ -277,7 +278,11 @@ export function mountProfile(viewer: ProfileHost, parent: HTMLElement, strings: 
     if (scrubbing || !currentSpan() || (event.pointerType === 'mouse' && event.button !== 0)) return;
     event.preventDefault();
     root.focus({ preventScroll: true });
-    const wasPlaying = !!viewer.getFlyover()?.playing;
+    // Holding the playhead for the drag is for a flyover whose camera follows. When the user has the camera, a pause and the play
+    // after it would bring the camera back to the car (play always does): the playhead goes on under the finger instead, and only
+    // the marker moves.
+    const flyover = viewer.getFlyover();
+    const wasPlaying = !!flyover?.playing && flyover.following !== false;
     if (wasPlaying) viewer.pause();
     scrubbing = { pointerId: event.pointerId, wasPlaying };
     try {

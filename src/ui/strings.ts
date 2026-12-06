@@ -45,8 +45,8 @@ export interface Strings {
   play: string;
   pause: string;
   stop: string;
-  /** Shown after the user moved the map during the flyover: picks it up where it was. */
-  resume: string;
+  /** Shown while the flyover plays and the user has moved the map away from it: brings the camera back to the flyover. */
+  follow: string;
   speedLabel: string;
   /** The elevation profile under the map: its name for screen readers, and its two small notes. */
   profileLabel: string;
@@ -87,13 +87,13 @@ export interface Strings {
   helpTouchPinch: string;
   helpTouchTurn: string;
   helpTouchTilt: string;
-  /** The flyover. Each line is read after the name of its button («Spill av / Pause», «Stopp», the speed, «Fortsett»). */
+  /** The flyover. Each line is read after the name of its button («Spill av / Pause», «Stopp», the speed, «Følg»). */
   helpFlyoverHeading: string;
   helpFlyPlay: string;
   helpFlyStop: string;
   /** Read before the speeds: «Velger hvor fort flyvningen går: 0,5× · 1× · 2× · 4× · 8×». */
   helpFlySpeed: string;
-  helpFlyResume: string;
+  helpFlyFollow: string;
   /** The elevation profile as the timeline, and its button. */
   helpProfileHeading: string;
   helpProfileTimeline: string;
@@ -150,7 +150,7 @@ export const nb: Readonly<Strings> = Object.freeze<Strings>({
   play: 'Spill av',
   pause: 'Pause',
   stop: 'Stopp',
-  resume: 'Fortsett',
+  follow: 'Følg',
   speedLabel: 'Hastighet',
   profileLabel: 'Høydeprofil',
   profileLoading: 'Laster høydeprofil …',
@@ -184,7 +184,7 @@ export const nb: Readonly<Strings> = Object.freeze<Strings>({
   helpFlyPlay: 'Starter flyvningen langs ruta, og stopper den der den er.',
   helpFlyStop: 'Stopper og går tilbake til start.',
   helpFlySpeed: 'Velger hvor fort flyvningen går:',
-  helpFlyResume: 'Flytter du kartet under flyvningen, stanser den. Denne knappen tar den opp igjen der den var.',
+  helpFlyFollow: 'Flytter du kartet under flyvningen, går den videre uten at kameraet følger med. Denne knappen henter kameraet tilbake.',
   helpProfileHeading: 'Høydeprofilen',
   helpProfileTimeline: 'Høydeprofilen er tidslinjen. Trykk eller dra på den for å gå til det stedet på ruta.',
   helpProfileToggle: 'Knappen nederst viser og skjuler grafen. Skjult er en tynn linje igjen å dra i.',
@@ -236,7 +236,7 @@ export const en: Readonly<Strings> = Object.freeze<Strings>({
   play: 'Play',
   pause: 'Pause',
   stop: 'Stop',
-  resume: 'Continue',
+  follow: 'Follow',
   speedLabel: 'Speed',
   profileLabel: 'Elevation profile',
   profileLoading: 'Loading elevation profile …',
@@ -270,7 +270,7 @@ export const en: Readonly<Strings> = Object.freeze<Strings>({
   helpFlyPlay: 'Starts the flyover along the route, and stops it where it is.',
   helpFlyStop: 'Stops and goes back to the start.',
   helpFlySpeed: 'Chooses how fast the flyover goes:',
-  helpFlyResume: 'If you move the map during the flyover, it stops. This button picks it up where it was.',
+  helpFlyFollow: 'If you move the map during the flyover, it carries on without the camera. This button brings the camera back.',
   helpProfileHeading: 'The elevation profile',
   helpProfileTimeline: 'The elevation profile is the timeline. Press or drag on it to go to that place on the route.',
   helpProfileToggle: 'The button at the bottom shows and hides the graph. Hidden, a thin bar is left to drag.',

@@ -104,7 +104,7 @@ describe('the length of a flyover: clamp(km x 16 s, 60 s, 300 s)', () => {
     expect(s.playing).toBe(false);
     expect(s.progress_m).toBe(0);
     expect(s.speed).toBe(1);
-    expect(s.pausedByUser).toBe(false);
+    expect(s.following).toBe(true);
   });
 });
 
@@ -142,7 +142,7 @@ describe('play, pause, stop', () => {
     controller.pause();
     const at = controller.getState().progress_m;
     expect(controller.getState().playing).toBe(false);
-    expect(controller.getState().pausedByUser).toBe(false);
+    expect(controller.getState().following).toBe(true);
     expect(frames.pendingCount).toBe(0);
     frames.run(3000);
     expect(controller.getState().progress_m).toBe(at);
@@ -300,27 +300,45 @@ describe('speed', () => {
 });
 
 describe('manual navigation', () => {
-  it('a move the user starts pauses, and says it was the user', () => {
-    const { controller, frames, map } = setup();
+  const jumps = (map: FakeMap) => map.calls.filter(([n]) => n === 'jumpTo').length;
+  const eases = (map: FakeMap) => map.calls.filter(([n]) => n === 'easeTo').length;
+
+  it('a move the user starts detaches the camera and the flyover plays on: the playhead, the marker and the walked line keep going', () => {
+    const { controller, frames, map, sink, progresses, states } = setup();
     controller.play();
     frames.run(1000);
+    const at = controller.getState().progress_m;
+    const jumpsBefore = jumps(map);
+    sink.setPosition.mockClear();
+    sink.setWalked.mockClear();
+    progresses.length = 0;
     map.fireUserMove();
     const s = controller.getState();
-    expect(s.playing).toBe(false);
-    expect(s.pausedByUser).toBe(true);
-    expect(frames.pendingCount).toBe(0);
-    const at = s.progress_m;
+    expect(s.playing).toBe(true);
+    expect(s.following).toBe(false);
+    expect(states.at(-1)?.following).toBe(false);
+    expect(frames.pendingCount).toBe(1);
     frames.run(2000);
-    expect(controller.getState().progress_m).toBe(at);
+    expect(controller.getState().progress_m).toBeCloseTo(at + 100, 0); // 50 m a second, as before
+    expect(jumps(map)).toBe(jumpsBefore); // the camera is not touched from the move on
+    expect(sink.setPosition.mock.calls.length).toBeGreaterThanOrEqual(115);
+    expect(sink.setWalked.mock.calls.length).toBeGreaterThanOrEqual(7);
+    expect(progresses.length).toBeGreaterThan(10);
+    expect(progresses.at(-1)?.progress_m).toBeGreaterThan(at + 90); // sent about 10 times a second
+    expect(controller.getState().playing).toBe(true);
   });
 
-  it('a scroll over the map pauses it too (MapLibre raises no originalEvent for a single wheel notch)', () => {
+  it('a scroll over the map detaches it too (MapLibre raises no originalEvent for a single wheel notch)', () => {
     const { controller, frames, map } = setup();
     controller.play();
     frames.run(1000);
+    const before = jumps(map);
     map.fireWheel();
-    expect(controller.getState().playing).toBe(false);
-    expect(controller.getState().pausedByUser).toBe(true);
+    map.fireWheel();
+    frames.run(500);
+    expect(controller.getState().playing).toBe(true);
+    expect(controller.getState().following).toBe(false);
+    expect(jumps(map)).toBe(before);
   });
 
   it('the flyover\'s own jumpTo, which raises movestart without an originalEvent, is not mistaken for the user', () => {
@@ -328,50 +346,357 @@ describe('manual navigation', () => {
     controller.play();
     frames.run(2000);
     expect(controller.getState().playing).toBe(true);
-    expect(controller.getState().pausedByUser).toBe(false);
+    expect(controller.getState().following).toBe(true);
   });
 
-  it('«Fortsett» eases back to the rig and resumes from the same metre', () => {
+  it('a move while the camera eases to the first position stops being the flyover\'s: the playhead, held for the ease, runs from there', () => {
     const { controller, frames, map } = setup({ easeMs: 800 });
     controller.play();
-    frames.run(2000); // 800 ms ease, then 1.2 s of flying
-    map.fireUserMove();
-    const at = controller.getState().progress_m;
-    expect(at).toBeCloseTo(60, 0);
-    const easesBefore = map.calls.filter(([n]) => n === 'easeTo').length;
-    controller.resume();
-    const eases = map.calls.filter(([n]) => n === 'easeTo');
-    expect(eases.length).toBe(easesBefore + 1);
-    expect((eases.at(-1)?.[1] as { duration: number }).duration).toBe(800);
-    expect(controller.getState().playing).toBe(true);
-    expect(controller.getState().pausedByUser).toBe(false);
-    frames.run(700);
-    expect(controller.getState().progress_m).toBeCloseTo(at, 6); // still easing: the playhead has not moved
-    frames.run(200); // the ease ends at 800 ms; the playhead moves again after it, from the same metre
-    expect(controller.getState().progress_m).toBeGreaterThan(at);
-    expect(controller.getState().progress_m).toBeLessThan(at + 15);
-  });
-
-  it('touching the map during the ease back pauses again', () => {
-    const { controller, frames, map } = setup({ easeMs: 800 });
-    controller.play();
-    frames.run(1500);
-    map.fireUserMove();
-    controller.resume();
     frames.run(300);
+    expect(controller.getState().progress_m).toBe(0); // held for the ease
     map.fireUserMove();
-    expect(controller.getState().playing).toBe(false);
-    expect(controller.getState().pausedByUser).toBe(true);
+    expect(controller.getState().following).toBe(false);
+    frames.run(1000);
+    expect(controller.getState().progress_m).toBeCloseTo(50, 0);
+    expect(jumps(map)).toBe(0);
   });
 
-  it('a move while paused or idle does not count as pausing, but the next play eases to the rig', () => {
-    const { controller, map, frames } = setup({ easeMs: 800 });
-    map.fireUserMove();
-    expect(controller.getState().pausedByUser).toBe(false);
-    const eases = () => map.calls.filter(([n]) => n === 'easeTo').length;
-    controller.play();
-    expect(eases()).toBe(1);
-    frames.run(100);
+  describe('«Følg»: follow()', () => {
+    /** Plays 2 s (the ease, then 1.2 s of flying), then the user moves the map away: the camera is at `user`, far from the rig. */
+    const detached = () => {
+      const s = setup({ easeMs: 800 });
+      s.controller.play();
+      s.frames.run(2000);
+      s.map.fireUserMove();
+      Object.assign(s.map, { center: [10.02, 60.03], zoom: 11.5, bearing: 200, pitch: 20, centerElevation: 300 });
+      return s;
+    };
+
+    it('brings the camera back and rides on: following again, an event, no ease, the playhead not held, not reset', () => {
+      const { controller, frames, map, states } = detached();
+      frames.run(1000);
+      const at = controller.getState().progress_m;
+      const easesBefore = eases(map);
+      controller.follow();
+      expect(controller.getState().following).toBe(true);
+      expect(controller.getState().playing).toBe(true);
+      expect(states.at(-1)?.following).toBe(true);
+      expect(eases(map)).toBe(easesBefore);
+      frames.run(100);
+      expect(controller.getState().progress_m).toBeCloseTo(at + 5, 0);
+      frames.run(900);
+      expect(controller.getState().progress_m).toBeCloseTo(at + 50, 0); // one second of playing: nothing held, nothing skipped
+    });
+
+    it('draws the user\'s own camera first and the rig\'s after about EASE_MS, with no jump where the per-frame camera takes over', () => {
+      const user = detached();
+      // The same flyover that never left the rig, driven through the same frames.
+      const reference = setup({ easeMs: 800 });
+      reference.controller.play();
+      reference.frames.run(2000);
+      reference.frames.run(1000);
+      user.frames.run(1000);
+      const first = jumps(user.map);
+      user.controller.follow();
+      user.frames.frame();
+      reference.frames.frame();
+      const start = user.map.calls.filter(([n]) => n === 'jumpTo').at(-1)?.[1] as { center: [number, number]; zoom: number; bearing: number; pitch: number; elevation?: number };
+      expect(start.center[0]).toBeCloseTo(10.02, 6);
+      expect(start.center[1]).toBeCloseTo(60.03, 6);
+      expect(start.zoom).toBeCloseTo(11.5, 6);
+      expect(start.bearing).toBeCloseTo(200, 6);
+      expect(start.pitch).toBeCloseTo(20, 6);
+      // Every frame of the blend: the camera moves a little each time, never in one jump; the sum of the steps is the whole way.
+      const centres: Array<[number, number]> = [start.center];
+      for (let i = 0; i < 60; i++) {
+        user.frames.frame();
+        reference.frames.frame();
+        const last = user.map.calls.filter(([n]) => n === 'jumpTo').at(-1)?.[1] as { center: [number, number] };
+        centres.push(last.center);
+      }
+      expect(jumps(user.map)).toBeGreaterThan(first + 55);
+      const steps = centres.slice(1).map((c, i) => haversine(centres[i] as [number, number], c));
+      const whole = haversine([10.02, 60.03], centres.at(-1) as [number, number]);
+      expect(Math.max(...steps)).toBeLessThan(whole / 10); // smoothstep: the biggest step is a few percent of the way
+      // After the blend the camera is the rig's, as the same flyover that never left it draws at the same instant.
+      const mine = user.map.calls.filter(([n]) => n === 'jumpTo').at(-1)?.[1] as { center: [number, number]; zoom: number; bearing: number; pitch: number };
+      const theirs = reference.map.calls.filter(([n]) => n === 'jumpTo').at(-1)?.[1] as { center: [number, number]; zoom: number; bearing: number; pitch: number };
+      expect(mine.center[0]).toBeCloseTo(theirs.center[0], 4);
+      expect(mine.center[1]).toBeCloseTo(theirs.center[1], 4);
+      expect(mine.zoom).toBeCloseTo(theirs.zoom, 3);
+      expect(mine.bearing).toBeCloseTo(theirs.bearing, 2);
+      expect(mine.pitch).toBeCloseTo(theirs.pitch, 2);
+    });
+
+    it('turns the short way round: a user bearing of 350 and a rig bearing of about 0 does not swing through 180', () => {
+      const { controller, frames, map } = detached();
+      Object.assign(map, { bearing: 350 });
+      controller.follow();
+      const seen: number[] = [];
+      for (let i = 0; i < 40; i++) {
+        frames.frame();
+        seen.push((map.calls.filter(([n]) => n === 'jumpTo').at(-1)?.[1] as { bearing: number }).bearing);
+      }
+      for (const b of seen) expect(Math.min(b, 360 - b)).toBeLessThan(30); // 350, 355 ... never near 180
+    });
+
+    it('does nothing while the camera already follows, and nothing while nothing plays', () => {
+      const { controller, frames, map, states } = setup({ easeMs: 800 });
+      controller.follow(); // idle
+      controller.play();
+      frames.run(1500);
+      const before = { eases: eases(map), jumps: jumps(map), states: states.length };
+      controller.follow();
+      expect(eases(map)).toBe(before.eases);
+      expect(states.length).toBe(before.states);
+      controller.pause();
+      map.fireUserMove();
+      const eventsBefore = states.length;
+      controller.follow(); // paused: play() is the way back
+      expect(controller.getState().following).toBe(false);
+      expect(states.length).toBe(eventsBefore);
+      expect(jumps(map)).toBe(before.jumps);
+    });
+
+    it('a move during the return detaches again: the camera is left where the user put it', () => {
+      const { controller, frames, map } = detached();
+      controller.follow();
+      frames.run(300);
+      const before = jumps(map);
+      expect(before).toBeGreaterThan(0);
+      map.fireUserMove();
+      expect(controller.getState().following).toBe(false);
+      expect(controller.getState().playing).toBe(true);
+      const at = controller.getState().progress_m;
+      frames.run(1500);
+      expect(jumps(map)).toBe(before);
+      expect(controller.getState().progress_m).toBeCloseTo(at + 75, 0);
+      controller.follow(); // and can be asked again
+      expect(controller.getState().following).toBe(true);
+    });
+
+    it('with no ease (easeMs 0) the camera is the rig\'s from the next frame', () => {
+      const { controller, frames, map } = setup();
+      controller.play();
+      frames.run(500);
+      map.fireUserMove();
+      Object.assign(map, { center: [10.5, 60.5] });
+      const before = jumps(map);
+      controller.follow();
+      frames.frame();
+      expect(jumps(map)).toBe(before + 1);
+      const jump = map.calls.filter(([n]) => n === 'jumpTo').at(-1)?.[1] as { center: [number, number] };
+      expect(jump.center[0]).toBeCloseTo(10, 6);
+    });
+
+    it('pausing half way through the return leaves the camera not on the rig: the next play eases to it and follows', () => {
+      const { controller, frames, map } = detached();
+      controller.follow();
+      frames.run(300);
+      controller.pause();
+      expect(controller.getState().following).toBe(false);
+      const easesBefore = eases(map);
+      controller.play();
+      expect(eases(map)).toBe(easesBefore + 1);
+      expect(controller.getState().following).toBe(true);
+    });
+
+    it('the compass, the zoom buttons and the host\'s fit count as the user\'s moves: they ask as the user, and `userMoved` is the host\'s', () => {
+      const { controller, frames, map } = setup();
+      controller.play();
+      frames.run(500);
+      controller.userMoved();
+      expect(controller.getState().following).toBe(false);
+      expect(controller.getState().playing).toBe(true);
+      controller.follow();
+      map.resetNorth({}, { originalEvent: 'click' });
+      expect(controller.getState().following).toBe(false);
+      controller.follow();
+      map.zoomIn({}, { originalEvent: 'click' });
+      expect(controller.getState().following).toBe(false);
+      expect(controller.getState().playing).toBe(true);
+    });
+  });
+
+  describe('seek and cuts while the user has the camera', () => {
+    it('a seek while playing and detached moves the playhead, the marker and the line, and leaves the camera alone', () => {
+      const { controller, frames, map, sink } = setup();
+      controller.play();
+      frames.run(1000);
+      map.fireUserMove();
+      map.calls.length = 0;
+      sink.setWalked.mockClear();
+      controller.seek(2000);
+      expect(map.calls.filter(([n]) => n === 'jumpTo' || n === 'easeTo' || n === 'calculateCameraOptionsFromTo')).toEqual([]);
+      expect(controller.getState().progress_m).toBe(2000);
+      expect(haversine([10, 60], sink.setPosition.mock.calls.at(-1)?.[0] as [number, number])).toBeCloseTo(2000, 0);
+      expect(sink.setWalked).toHaveBeenCalled();
+      expect(controller.getState().following).toBe(false);
+      frames.run(1000);
+      expect(controller.getState().progress_m).toBeCloseTo(2050, 0);
+      expect(map.calls.some(([n]) => n === 'jumpTo')).toBe(false);
+    });
+
+    it('a seek in any other state moves the camera: paused, idle, or playing and following', () => {
+      const a = setup();
+      a.controller.seek(1000);
+      expect(jumps(a.map)).toBe(1);
+      const b = setup();
+      b.controller.play();
+      b.frames.run(500);
+      b.controller.pause();
+      b.map.fireUserMove();
+      expect(b.controller.getState().following).toBe(false);
+      const before = jumps(b.map);
+      b.controller.seek(1500); // paused: the camera goes to the rig, as it always did
+      expect(jumps(b.map)).toBe(before + 1);
+      expect(b.controller.getState().following).toBe(true);
+      const c = setup();
+      c.controller.play();
+      c.frames.run(500);
+      const cBefore = jumps(c.map);
+      c.controller.seek(1500);
+      expect(jumps(c.map)).toBe(cBefore + 1);
+    });
+
+    it('the flyover ends when the playhead reaches the end, with the camera left where the user had it', () => {
+      const { controller, frames, map } = setup();
+      controller.play();
+      frames.run(1000);
+      map.fireUserMove();
+      const before = jumps(map);
+      frames.run(61_000);
+      expect(controller.getState().ended).toBe(true);
+      expect(controller.getState().playing).toBe(false);
+      expect(controller.getState().progress_m).toBeCloseTo(3000, 0);
+      expect(jumps(map)).toBe(before);
+      expect(frames.pendingCount).toBe(0);
+    });
+
+    const GAPPED = doc([north(10, 60, 1500), north(10.5, 61, 1500)]);
+
+    it('a cut while detached carries the marker across the gap, does not move the camera, makes no fade and does not hold the playhead', () => {
+      const { controller, frames, map, cuts, sink } = setup({ route: GAPPED });
+      controller.play();
+      frames.run(10_000);
+      map.fireUserMove();
+      const before = jumps(map);
+      frames.run(25_000); // over the gap and on into the second segment
+      expect(cuts).toHaveLength(0);
+      expect(jumps(map)).toBe(before);
+      expect(controller.getState().progress_m).toBeCloseTo(1750, 0); // 35 s at 50 m/s, none of it waiting
+      expect(controller.getState().position?.[0]).toBeCloseTo(10.5, 6);
+      expect(sink.setPosition.mock.calls.some(([p]) => p !== null && Math.abs(p[0] - 10.5) < 1e-9)).toBe(true);
+    });
+
+    it('a cut already under way when the user moves finishes on its own, and the camera is not touched', () => {
+      const { controller, frames, map, cuts } = setup({ route: GAPPED });
+      controller.play();
+      frames.run(30_100);
+      expect(cuts).toHaveLength(1);
+      map.fireUserMove();
+      const before = jumps(map);
+      frames.run(2000);
+      expect(jumps(map)).toBe(before);
+      expect(controller.getState().playing).toBe(true);
+      expect(controller.getState().progress_m).toBeGreaterThan(1550);
+      expect(controller.getState().position?.[0]).toBeCloseTo(10.5, 6);
+    });
+  });
+
+  describe('play, pause, stop and a new route', () => {
+    it('a move while paused or idle: nothing plays, and the next play eases to the rig and follows', () => {
+      const { controller, map, frames } = setup({ easeMs: 800 });
+      map.fireUserMove();
+      expect(controller.getState().playing).toBe(false);
+      expect(controller.getState().following).toBe(false);
+      expect(frames.pendingCount).toBe(0);
+      controller.play();
+      expect(eases(map)).toBe(1);
+      expect(controller.getState().following).toBe(true);
+      frames.run(100);
+    });
+
+    it('a move after a pause (the map was moved while paused): play eases back, holds the playhead for the ease, then plays on', () => {
+      const { controller, map, frames } = setup({ easeMs: 800 });
+      controller.play();
+      frames.run(2000);
+      controller.pause();
+      const at = controller.getState().progress_m;
+      map.fireUserMove();
+      const easesBefore = eases(map);
+      controller.play();
+      expect(eases(map)).toBe(easesBefore + 1);
+      expect((map.calls.filter(([n]) => n === 'easeTo').at(-1)?.[1] as { duration: number }).duration).toBe(800);
+      frames.run(700);
+      expect(controller.getState().progress_m).toBeCloseTo(at, 6);
+      frames.run(300);
+      expect(controller.getState().progress_m).toBeGreaterThan(at);
+      expect(controller.getState().following).toBe(true);
+    });
+
+    it('detached while playing, then paused: the next play eases back to the rig and follows', () => {
+      const { controller, map, frames } = setup({ easeMs: 800 });
+      controller.play();
+      frames.run(2000);
+      map.fireUserMove();
+      frames.run(500);
+      controller.pause();
+      expect(controller.getState().following).toBe(false);
+      const easesBefore = eases(map);
+      controller.play();
+      expect(eases(map)).toBe(easesBefore + 1);
+      expect(controller.getState().following).toBe(true);
+      frames.run(1500);
+      expect(jumps(map)).toBeGreaterThan(0);
+    });
+
+    it('play after the end, stop and a new route leave the flyover following', () => {
+      const a = setup();
+      a.controller.play();
+      a.frames.run(500);
+      a.map.fireUserMove();
+      a.frames.run(61_000);
+      expect(a.controller.getState().ended).toBe(true);
+      expect(a.controller.getState().following).toBe(false);
+      a.controller.play();
+      expect(a.controller.getState().following).toBe(true);
+
+      const b = setup();
+      b.controller.play();
+      b.frames.run(500);
+      b.map.fireUserMove();
+      b.controller.stop();
+      expect(b.controller.getState().following).toBe(true);
+      expect(b.showWholeRoute).toHaveBeenCalledTimes(1);
+
+      const c = setup();
+      c.controller.play();
+      c.frames.run(500);
+      c.map.fireUserMove();
+      c.controller.setRoute(doc([north(11, 61, 2000)]));
+      expect(c.controller.getState().following).toBe(true);
+    });
+
+    it('stop: the host\'s fit of the whole route, which calls `userMoved`, does not detach it', () => {
+      const { controller, frames, showWholeRoute } = setup();
+      showWholeRoute.mockImplementation(() => controller.userMoved());
+      controller.play();
+      frames.run(500);
+      controller.stop();
+      expect(controller.getState().following).toBe(true);
+    });
+
+    it('nothing brings the camera back by itself after a time', () => {
+      const { controller, frames, map } = setup();
+      controller.play();
+      frames.run(500);
+      map.fireUserMove();
+      const before = jumps(map);
+      frames.run(50_000);
+      expect(jumps(map)).toBe(before);
+      expect(controller.getState().following).toBe(false);
+    });
   });
 
   it('the first play eases to the start of the route; a plain pause and play does not ease again', () => {
@@ -784,23 +1109,23 @@ describe('the camera: presets, terrain, ridges', () => {
   });
 
   describe('the host moved the camera (userMoved): «Vis hele ruta», for one', () => {
-    it('pauses a flight as the user\'s pause, so «Fortsett» shows', () => {
+    it('detaches the camera of a flight, so «Følg» shows, and the flight plays on', () => {
       const { controller, frames } = setup();
       controller.play();
       frames.run(500);
       controller.userMoved();
-      expect(controller.getState().playing).toBe(false);
-      expect(controller.getState().pausedByUser).toBe(true);
-      expect(frames.pendingCount).toBe(0);
+      expect(controller.getState().playing).toBe(true);
+      expect(controller.getState().following).toBe(false);
+      expect(frames.pendingCount).toBe(1);
     });
 
-    it('does nothing to a flyover that is not flying, but the next play eases back to the rig', () => {
+    it('does not start a flyover that is not flying, but the next play eases back to the rig', () => {
       const { controller, frames, map } = setup({ easeMs: 800 });
       controller.play();
       frames.run(1000);
       controller.pause();
       controller.userMoved();
-      expect(controller.getState().pausedByUser).toBe(false);
+      expect(controller.getState().playing).toBe(false);
       map.calls.length = 0;
       controller.play();
       expect(map.calls.some(([n]) => n === 'easeTo')).toBe(true);
@@ -858,13 +1183,14 @@ describe('what is drawn while flying', () => {
 });
 
 describe('a hidden tab', () => {
-  it('pauses the flyover (not as «paused by the user»), and does not start it again by itself', () => {
-    const { controller, frames, visibility } = setup();
+  it('pauses the flyover, also one the user has the camera of, and does not start it again by itself', () => {
+    const { controller, frames, visibility, map } = setup();
     controller.play();
     frames.run(500);
+    map.fireUserMove();
     visibility.set(true);
     expect(controller.getState().playing).toBe(false);
-    expect(controller.getState().pausedByUser).toBe(false);
+    expect(controller.getState().following).toBe(false);
     const at = controller.getState().progress_m;
     visibility.set(false);
     frames.run(1000);
