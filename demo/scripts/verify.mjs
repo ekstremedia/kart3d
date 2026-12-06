@@ -3154,7 +3154,7 @@ for (const { label, scrollOn } of [{ label: 'the page scrolls on <html>', scroll
     document.body.style.position = 'static';
     if (scrollOn === 'body') {
       document.documentElement.style.overflow = 'hidden'; document.body.style.height = '100vh'; document.body.style.overflow = 'auto';
-      const filler = document.createElement('div'); filler.style.height = '4000px'; filler.id = 'verify-filler'; document.body.append(filler);
+      const filler = document.createElement('div'); filler.style.height = '4000px'; filler.style.flex = 'none'; filler.id = 'verify-filler'; document.body.append(filler);
     } else {
       document.documentElement.style.overflow = 'auto'; document.body.style.overflow = 'auto'; document.body.style.height = '4000px';
     }
