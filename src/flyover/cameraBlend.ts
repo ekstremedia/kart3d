@@ -29,16 +29,33 @@ export function mixBearing(from: number, to: number, weight: number): number {
   return from + delta * weight;
 }
 
+/** `degrees` as the same direction in (-180, 180]. */
+function wrap180(degrees: number): number {
+  const wrapped = ((((degrees + 180) % 360) + 360) % 360) - 180;
+  return wrapped === -180 ? 180 : wrapped;
+}
+
 /**
- * The bearing of a 2D flyover's camera while the map may be turned north up. `weight` is 0 when the map turns with the route
- * (the bearing is the route's `heading`) and 1 when north is up (the bearing is 0, exactly); between them the bearing goes the
- * short way round, eased like the rest of the blend. The weight itself runs linearly in time, so a press that is reversed half
- * way turns back from where the map is.
+ * The route's heading as one continuous number across frames. The first call (`previous` null) gives the heading in (-180, 180]:
+ * the side of north the turn goes by is chosen there, once. Every later call gives the representation of the heading nearest
+ * `previous`, so a heading that crosses due south (179 to 181) or due north (359 to 1) goes on as 179, 180, 181 or -1, 0, 1 and
+ * never jumps by 360.
  */
-export function northUpBearing(heading: number, weight: number): number {
-  if (weight <= 0) return heading;
+export function unwrapHeading(previous: number | null, heading: number): number {
+  return previous === null ? wrap180(heading) : previous + wrap180(heading - previous);
+}
+
+/**
+ * The bearing of a 2D flyover's camera between "turns with the route" and "north up": `unwrapped` is the route's heading from
+ * `unwrapHeading`, `weight` runs 0 (the bearing is the heading) to 1 (the bearing is 0, exactly), and the bearing is the heading
+ * scaled down by the eased weight. Because the heading is unwrapped, the direction of the turn is fixed when it starts and a
+ * heading that crosses 180 or 0 in the middle of it cannot flip the map. The weight itself runs linearly in time, so a press that
+ * is reversed half way turns back from where the map is.
+ */
+export function northUpBearing(unwrapped: number, weight: number): number {
+  if (weight <= 0) return unwrapped;
   if (weight >= 1) return 0;
-  return mixBearing(heading, 0, easeInOut(weight));
+  return (1 - easeInOut(weight)) * unwrapped;
 }
 
 const mix = (from: number, to: number, weight: number): number => from + (to - from) * weight;

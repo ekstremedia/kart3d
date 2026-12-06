@@ -277,6 +277,19 @@ describe('mountUi: the rail', () => {
       expect(compassOf(m).getAttribute('aria-label')).toBe(nb.compassLabel);
     });
 
+    it('paused (or idle) with north up on in 2D: the button is still pressed (the choice lasts), its name is the plain one, and a press is the plain move', () => {
+      const { m, setNorthUp } = withFlyover({ northUp: true, playing: false });
+      expect(compassOf(m).getAttribute('aria-pressed')).toBe('true');
+      expect(compassOf(m).getAttribute('aria-label')).toBe(nb.compassLabel);
+      expect(compassOf(m).title).toBe(nb.compassLabel);
+      compassOf(m).click();
+      expect(setNorthUp).not.toHaveBeenCalled();
+      expect(m.ui.cam.camera.resetNorth).toHaveBeenCalledOnce();
+      // Playing again: the same button now switches it back.
+      m.push({ ...({ flyover: flyover({ northUp: true, playing: true }) } as object) });
+      expect(compassOf(m).getAttribute('aria-label')).toBe(nb.compassTurnLabel);
+    });
+
     it('in a 3D flyover a press is the plain north-up move (which detaches the flyover), never the switch, and the name is the plain one', () => {
       const { m, setNorthUp } = withFlyover({ northUp: true }, '3d');
       expect(compassOf(m).getAttribute('aria-pressed')).toBe('false');

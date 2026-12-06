@@ -1348,6 +1348,68 @@ describe('north up in a 2D flyover', () => {
   /** The distance between two bearings, 0 to 180. */
   const apart = (a: number, b: number) => Math.abs((((a - b) % 360) + 540) % 360 - 180);
 
+  /**
+   * A route that goes straight at heading `from` for 100 m, bends to heading `to` over the next 300 m (the rig's heading, which
+   * leads the playhead, passes the midpoint at about 170 m) and then goes straight, a point every 10 m, 3000 m long. At 1x the playhead moves 50 m a second.
+   */
+  const bend = (from: number, to: number): RouteDocument => {
+    const coords: Coord[] = [[10, 60, null]];
+    let [lon, lat] = [10, 60];
+    for (let at = 0; at < 3000; at += 10) {
+      const heading = from + (((to - from + 540) % 360) - 180) * Math.min(1, Math.max(0, (at - 100) / 300)); // the short way round
+      lon += (10 * Math.sin((heading * Math.PI) / 180)) / (METRES_PER_DEG * Math.cos((lat * Math.PI) / 180));
+      lat += (10 * Math.cos((heading * Math.PI) / 180)) / METRES_PER_DEG;
+      coords.push([lon, lat, null]);
+    }
+    return doc([coords]);
+  };
+
+  /** Plays to just before the heading crosses the midpoint of the bend, switches north up (or back), and returns the bearings and headings of the next second. */
+  const turnAcrossBend = (route: RouteDocument, startNorthUp: boolean) => {
+    const s = setup({ route, mode: '2d', easeMs: 800 });
+    if (startNorthUp) s.controller.setNorthUp(true);
+    s.controller.play();
+    s.frames.run(3800); // 0.8 s of ease with the playhead held, then 3 s at 50 m/s: about 150 m; the route's heading leads the playhead and crosses 180 (or 0) about 0.4 s on
+    s.controller.setNorthUp(!startNorthUp);
+    const bearings: number[] = [lastBearing(s.map)];
+    const headings: number[] = [s.controller.getProgress().heading ?? Number.NaN];
+    for (let i = 0; i < 60; i++) {
+      s.frames.frame();
+      bearings.push(lastBearing(s.map));
+      headings.push(s.controller.getProgress().heading ?? Number.NaN);
+    }
+    return { ...s, bearings, headings, steps: bearings.slice(1).map((b, i) => apart(b, bearings[i] as number)) };
+  };
+
+  it('a route heading that crosses due south in the middle of the turn does not flip the map: the turn to north goes on the side it started', () => {
+    const { bearings, headings, steps, controller, map } = turnAcrossBend(bend(170, 190), false);
+    expect(Math.min(...headings)).toBeLessThan(179);
+    expect(Math.max(...headings)).toBeGreaterThan(181); // the heading really did cross 180 during the turn
+    expect(Math.max(...steps)).toBeLessThan(15); // a flip would be a step of about 180
+    expect(apart(bearings[0] as number, 175)).toBeLessThan(10);
+    expect(lastBearing(map)).toBe(0);
+    expect(controller.getState().northUp).toBe(true);
+  });
+
+  it('and the turn back, from north up to a heading that crosses due south, does not flip either', () => {
+    const { bearings, headings, steps, map } = turnAcrossBend(bend(170, 190), true);
+    expect(bearings[0]).toBe(0);
+    expect(Math.min(...headings)).toBeLessThan(179);
+    expect(Math.max(...headings)).toBeGreaterThan(181);
+    expect(Math.max(...steps)).toBeLessThan(15);
+    expect(apart(lastBearing(map), headings.at(-1) as number)).toBeLessThan(1);
+  });
+
+  it('a heading that crosses due north (350 to 10) in the middle of the turn goes smoothly too, in both directions', () => {
+    const to = turnAcrossBend(bend(350, 10), false);
+    expect(Math.max(...to.steps)).toBeLessThan(10);
+    expect(lastBearing(to.map)).toBe(0);
+    expect(to.headings.some((h) => h > 355 || h < 5)).toBe(true);
+    const back = turnAcrossBend(bend(350, 10), true);
+    expect(Math.max(...back.steps)).toBeLessThan(10);
+    expect(apart(lastBearing(back.map), back.headings.at(-1) as number)).toBeLessThan(1);
+  });
+
   it('turns with the route by default, and the state says north up is off', () => {
     const { controller, frames, map } = setup({ route: EAST, mode: '2d', easeMs: 800 });
     expect(controller.getState().northUp).toBe(false);
@@ -1495,11 +1557,113 @@ describe('north up in a 2D flyover', () => {
     frames.run(2000);
     expect(map.calls.filter(([n]) => n === 'easeTo').map(([, o]) => (o as { bearing: number }).bearing)).toEqual([0]);
     expect(lastBearing(map)).toBe(0);
+    // Changed from code while paused with the camera on the rig: the next play eases (it does not snap), to the new bearing.
     controller.pause();
+    map.calls.length = 0;
     controller.setNorthUp(false);
     controller.play();
+    const eased = map.calls.filter(([n]) => n === 'easeTo').map(([, o]) => o as { bearing: number });
+    expect(eased).toHaveLength(1);
+    expect(apart(eased[0]?.bearing ?? 0, 90)).toBeLessThan(2);
+    expect(controller.getState().playing).toBe(true);
     frames.run(2000);
     expect(apart(lastBearing(map), 90)).toBeLessThan(1);
+  });
+
+  it('a choice made while paused, with no frame since, does not snap the next play either way', () => {
+    const { controller, frames, map } = setup({ route: EAST, mode: '2d', easeMs: 800 });
+    controller.play();
+    frames.run(2000);
+    controller.pause();
+    map.calls.length = 0;
+    controller.setNorthUp(true);
+    const jumpsBefore = map.calls.filter(([n]) => n === 'jumpTo').length;
+    controller.play();
+    expect(map.calls.filter(([n]) => n === 'easeTo')).toHaveLength(1);
+    expect(map.calls.filter(([n]) => n === 'jumpTo').length).toBe(jumpsBefore);
+  });
+
+  it('pausing in the middle of the turn finishes it: the choice is the weight, and the next play eases to it', () => {
+    const { controller, frames, map } = setup({ route: EAST, mode: '2d', easeMs: 800 });
+    controller.play();
+    frames.run(2000);
+    controller.setNorthUp(true);
+    frames.run(300);
+    expect(lastBearing(map)).toBeGreaterThan(5);
+    controller.pause();
+    map.calls.length = 0;
+    controller.play();
+    const eased = map.calls.filter(([n]) => n === 'easeTo').map(([, o]) => o as { bearing: number });
+    expect(eased).toHaveLength(1);
+    expect(eased[0]?.bearing).toBe(0);
+    frames.run(2000);
+    expect(lastBearing(map)).toBe(0);
+  });
+
+  it('a seek while paused draws the choice at once, not a stalled half turn', () => {
+    const { controller, map } = setup({ route: EAST, mode: '2d', easeMs: 800 });
+    controller.setNorthUp(true);
+    controller.seek(1000);
+    expect(lastBearing(map)).toBe(0);
+    controller.setNorthUp(false);
+    controller.seek(1500);
+    expect(apart(lastBearing(map), 90)).toBeLessThan(1);
+  });
+
+  it('a seek while playing carries dt 0, so the turn waits for the next frame and then goes on', () => {
+    const { controller, frames, map } = setup({ route: EAST, mode: '2d', easeMs: 800 });
+    controller.play();
+    frames.run(2000);
+    controller.setNorthUp(true);
+    frames.run(200);
+    const mid = lastBearing(map);
+    controller.seek(2000);
+    controller.seek(2100);
+    expect(apart(lastBearing(map), mid)).toBeLessThan(20);
+    frames.run(1500);
+    expect(lastBearing(map)).toBe(0);
+  });
+
+  it('a press during the ease to the rig (the first 800 ms of play) restarts that ease to the new camera, so it shows at once', () => {
+    const { controller, frames, map } = setup({ route: EAST, mode: '2d', easeMs: 800 });
+    controller.play();
+    expect(controller.getState().playing).toBe(true);
+    frames.run(300);
+    map.calls.length = 0;
+    controller.setNorthUp(true);
+    const eased = map.calls.filter(([n]) => n === 'easeTo').map(([, o]) => o as { bearing: number; duration: number });
+    expect(eased).toHaveLength(1);
+    expect(eased[0]?.bearing).toBe(0);
+    expect(eased[0]?.duration).toBe(800);
+    const at = controller.getState().progress_m;
+    // The playhead is still held for the new ease (it is the same ease, begun again), and then plays on with the map already north up.
+    frames.run(500);
+    expect(controller.getState().progress_m).toBe(at);
+    frames.run(600);
+    expect(controller.getState().progress_m).toBeGreaterThan(at);
+    expect(lastBearing(map)).toBe(0);
+    frames.run(1000);
+    expect(lastBearing(map)).toBe(0);
+  });
+
+  it('a press while «Følg» is blending: the blend lands on a rig that is turning to north, with no jump', () => {
+    const { controller, frames, map } = setup({ route: EAST, mode: '2d', easeMs: 800 });
+    controller.play();
+    frames.run(2000);
+    map.fireUserMove();
+    Object.assign(map, { center: [10.02, 60.03], zoom: 11.5, bearing: 200, pitch: 0 });
+    controller.follow();
+    frames.run(200);
+    controller.setNorthUp(true);
+    let previous = lastBearing(map);
+    for (let i = 0; i < 90; i++) {
+      frames.frame();
+      const now = lastBearing(map);
+      expect(apart(now, previous)).toBeLessThan(25);
+      previous = now;
+    }
+    expect(controller.getState().following).toBe(true);
+    expect(lastBearing(map)).toBe(0);
   });
 
   it('survives 2D to 3D to 2D, has no effect on the 3D camera, and is north up again in 2D', () => {

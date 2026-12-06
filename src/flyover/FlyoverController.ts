@@ -33,7 +33,7 @@ import type { GroundFn, PoseState, Rig } from '../core/cameraPath.js';
 import { presetFor } from '../core/presets.js';
 import type { Preset } from '../core/presets.js';
 import type { RouteDocument } from '../core/route.js';
-import { blendCamera, cameraFromOptions, cameraToOptions, easeInOut, northUpBearing } from './cameraBlend.js';
+import { blendCamera, cameraFromOptions, cameraToOptions, easeInOut, northUpBearing, unwrapHeading } from './cameraBlend.js';
 import type { BlendCamera } from './cameraBlend.js';
 import { createEmitter } from '../map/emitter.js';
 import type { MapLike } from '../map/mapLike.js';
@@ -116,6 +116,8 @@ export class FlyoverController {
   private northUp = false;
   /** How far the 2D camera has turned from the route's heading to north: 0 turns with the route, 1 is north up. Runs to the choice over `easeMs`. */
   private northWeight = 0;
+  /** The route's heading as a continuous number while the map is part of the way to north (see `unwrapHeading`); null when it is at either end. */
+  private northUnwrapped: number | null = null;
   /** `stop` fits the whole route through the host, which calls `userMoved`: that is not a detach. */
   private ignoreUserMoves = false;
   private loop: unknown = null;
@@ -236,6 +238,7 @@ export class FlyoverController {
       this.lastWalked = -Infinity;
     }
     // Always back on the rig: eased when the camera is not on it (moved while paused, or detached before the pause), else at once.
+    this.settleNorth();
     this.following = true;
     this.blend = null;
     this.failures = 0;
@@ -270,15 +273,45 @@ export class FlyoverController {
   /**
    * North up in a 2D flyover: `true` keeps the camera following the marker with the map's north up, `false` turns the map with the
    * route again (the default). While a 2D flyover plays with the camera on the rig the map turns over about `EASE_MS`, the playhead
-   * never stops. In any other state nothing is on screen to turn, so the choice is simply taken (the next `play()` eases to it). The
-   * choice lasts for the controller's life: pause, stop, seek, `setRoute` and a change of mode leave it alone; in 3D it has no effect.
+   * never stops. During the ease to the rig at the start of `play()` the ease is started again towards the new camera. In any
+   * other state nothing is being drawn to turn, so the choice is taken at once: a camera that was on the rig is then not on it any
+   * more in 2D, and the next `play()` eases to it (a detached camera comes back through `follow()`'s blend). The choice lasts for
+   * the controller's life: pause, stop, seek, `setRoute` and a change of mode leave it alone; in 3D it has no effect.
    */
   setNorthUp(northUp: boolean): void {
     if (this.destroyed || this.northUp === northUp) return;
     this.northUp = northUp;
-    const turning = this.isActive() && this.following && this.deps.getMode() === '2d' && this.easeMs > 0;
-    if (!turning) this.northWeight = northUp ? 1 : 0;
+    const mode = this.deps.getMode();
+    const easing = this.phase === 'easing';
+    if (this.isActive() && this.following && mode === '2d' && this.easeMs > 0 && !easing) {
+      // Turning: `render` moves the weight towards the choice, a frame at a time.
+    } else {
+      this.snapNorth();
+      if (mode === '2d') {
+        if (easing && this.following && this.clock) {
+          // The ease to the rig has the old bearing in it: start it again to the new camera, the playhead still held for it.
+          this.easeToRig(this.clock.position);
+          this.easeEnd = this.deps.now() + this.easeMs;
+        } else {
+          this.cameraOnRig = false;
+        }
+      }
+    }
     this.emitState();
+  }
+
+  /** The turn to north is at the choice (0 or 1) at once, and the direction of a turn is forgotten. */
+  private snapNorth(): void {
+    this.northWeight = this.northUp ? 1 : 0;
+    this.northUnwrapped = null;
+  }
+
+  /** Nothing more will be drawn for now (a pause, the end, a failure): a turn that was half way is finished, and the camera is not on the rig. */
+  private settleNorth(): void {
+    const target = this.northUp ? 1 : 0;
+    if (this.northWeight === target) return;
+    this.snapNorth();
+    this.cameraOnRig = false;
   }
 
   pause(): void {
@@ -445,6 +478,7 @@ export class FlyoverController {
     this.cancelLoop();
     this.cut = null;
     this.phase = 'paused';
+    this.settleNorth();
     try {
       this.emitState();
     } catch {
@@ -512,6 +546,7 @@ export class FlyoverController {
     this.cancelLoop();
     this.phase = 'ended';
     this.blend = null;
+    this.settleNorth();
     this.flushDrawing(this.deps.now(), true);
     this.emitState();
   }
@@ -538,6 +573,7 @@ export class FlyoverController {
       if (!cut.jumped) this.cameraOnRig = false;
     }
     this.phase = this.clock.state === 'ended' ? 'ended' : 'paused';
+    this.settleNorth();
     this.flushDrawing(now, true);
     this.emitState();
     return true;
@@ -612,8 +648,22 @@ export class FlyoverController {
     return { p, pose };
   }
 
+  /** The 2D camera's bearing: the route's heading, north (0), or part of the way, with the side of the turn fixed where it starts. */
+  private bearing2d(heading: number): number {
+    if (this.northWeight <= 0) {
+      this.northUnwrapped = null;
+      return heading;
+    }
+    if (this.northWeight >= 1) {
+      this.northUnwrapped = null;
+      return 0;
+    }
+    this.northUnwrapped = unwrapHeading(this.northUnwrapped, heading);
+    return northUpBearing(this.northUnwrapped, this.northWeight);
+  }
+
   private cameraFor(pose: ReturnType<FlyoverController['poseAt']>['pose'], mode: '2d' | '3d') {
-    if (mode === '2d') return { center: [pose.target.lon, pose.target.lat], bearing: northUpBearing(pose.heading, this.northWeight), pitch: 0, zoom: this.preset.zoom2d };
+    if (mode === '2d') return { center: [pose.target.lon, pose.target.lat], bearing: this.bearing2d(pose.heading), pitch: 0, zoom: this.preset.zoom2d };
     return this.deps.map.calculateCameraOptionsFromTo([pose.camera.lon, pose.camera.lat], pose.camera.alt, [pose.target.lon, pose.target.lat], pose.target.alt);
   }
 
@@ -650,12 +700,15 @@ export class FlyoverController {
     return { ...rigCamera, ...cameraToOptions(blendCamera(blend.from, to, easeInOut(t))) };
   }
 
-  /** Moves the 2D camera's turn towards the choice by `dt` seconds of the ease; in 3D (nothing to turn) or with no ease it is there at once. */
+  /**
+   * Moves the 2D camera's turn towards the choice by `dt` seconds of the ease. A render that is not part of a running flyover (a
+   * seek while paused or idle), one in 3D (nothing to turn) and one with no ease are at the choice at once.
+   */
   private stepNorth(dt: number, mode: '2d' | '3d'): void {
     const target = this.northUp ? 1 : 0;
     if (this.northWeight === target) return;
-    if (mode === '3d' || this.easeMs <= 0) {
-      this.northWeight = target;
+    if (!this.isActive() || mode === '3d' || this.easeMs <= 0) {
+      this.snapNorth();
       return;
     }
     const step = (dt * 1000) / this.easeMs;

@@ -491,6 +491,32 @@ describe('RouteViewer: north up in a 2D flyover', () => {
     expect(lastJump(map).bearing).toBe(0);
   });
 
+  it('survives setMode and setRoute while PLAYING: the flyover goes on or stops as before, and north up is still on', () => {
+    const { viewer, map, frames } = setup({ route: eastRoute(), mode: '2d' });
+    map.finishLoad();
+    viewer.play();
+    frames.run(2000);
+    viewer.setNorthUp(true);
+    frames.run(1500);
+    expect(lastJump(map).bearing).toBe(0);
+    viewer.setMode('3d');
+    frames.run(500);
+    expect(viewer.getState().flyover?.playing).toBe(true);
+    expect(viewer.getState().flyover?.northUp).toBe(true);
+    viewer.setMode('2d');
+    frames.run(1000);
+    expect(viewer.getState().flyover?.playing).toBe(true);
+    expect(viewer.getState().flyover?.northUp).toBe(true);
+    expect(lastJump(map).bearing).toBe(0);
+    viewer.setRoute(eastRoute());
+    expect(viewer.getState().flyover?.playing).toBe(false);
+    expect(viewer.getState().flyover?.northUp).toBe(true);
+    viewer.play();
+    frames.run(3000);
+    expect(lastJump(map).bearing).toBe(0);
+    expect(viewer.getState().flyover?.northUp).toBe(true);
+  });
+
   it('a 2D flyover turns with the route until it is asked, and its marker\'s heading is the route\'s either way', () => {
     const { viewer, map, frames } = setup({ route: eastRoute(), mode: '2d' });
     map.finishLoad();

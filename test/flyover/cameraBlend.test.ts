@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { blendCamera, cameraFromOptions, cameraToOptions, easeInOut, mixBearing, northUpBearing } from '../../src/flyover/cameraBlend.js';
+import { blendCamera, cameraFromOptions, cameraToOptions, easeInOut, mixBearing, northUpBearing, unwrapHeading } from '../../src/flyover/cameraBlend.js';
 import type { BlendCamera } from '../../src/flyover/cameraBlend.js';
 
 const A: BlendCamera = { lon: 10, lat: 60, zoom: 10, bearing: 350, pitch: 0, elevation: 100 };
@@ -26,20 +26,49 @@ describe('mixBearing', () => {
   });
 });
 
-describe('northUpBearing', () => {
-  it('is the heading at weight 0 and exactly 0 at weight 1', () => {
-    expect(northUpBearing(123.4, 0)).toBe(123.4);
-    expect(northUpBearing(123.4, 1)).toBe(0);
-    expect(northUpBearing(350, 1)).toBe(0);
-    expect(northUpBearing(350, -2)).toBe(350);
-    expect(northUpBearing(350, 3)).toBe(0);
+describe('unwrapHeading', () => {
+  it('starts in (-180, 180]: the side of north the turn goes by is chosen once, at the start', () => {
+    expect(unwrapHeading(null, 350)).toBeCloseTo(-10, 9);
+    expect(unwrapHeading(null, 10)).toBeCloseTo(10, 9);
+    expect(unwrapHeading(null, 90)).toBeCloseTo(90, 9);
+    expect(unwrapHeading(null, 270)).toBeCloseTo(-90, 9);
+    expect(unwrapHeading(null, 180)).toBe(180);
+    expect(unwrapHeading(null, 540)).toBe(180);
   });
 
-  it('goes the short way round, eased: 350 reaches north through 355, not through 180', () => {
-    expect(northUpBearing(350, 0.5)).toBeCloseTo(355, 9);
+  it('goes on continuously over due south (179, 180, 181) and over due north (359, 1)', () => {
+    let u = unwrapHeading(null, 179);
+    for (const heading of [180, 181, 182]) {
+      const next = unwrapHeading(u, heading);
+      expect(next - u).toBeCloseTo(1, 9);
+      u = next;
+    }
+    expect(u).toBeCloseTo(182, 9); // not -178
+    let v = unwrapHeading(null, 359);
+    expect(v).toBeCloseTo(-1, 9);
+    v = unwrapHeading(v, 1);
+    expect(v).toBeCloseTo(1, 9);
+    v = unwrapHeading(v, 359);
+    expect(v).toBeCloseTo(-1, 9);
+  });
+});
+
+describe('northUpBearing', () => {
+  it('is the (unwrapped) heading at weight 0 and exactly 0 at weight 1', () => {
+    expect(northUpBearing(123.4, 0)).toBe(123.4);
+    expect(northUpBearing(123.4, 1)).toBe(0);
+    expect(northUpBearing(-10, 1)).toBe(0);
+    expect(northUpBearing(-10, -2)).toBe(-10);
+    expect(northUpBearing(-10, 3)).toBe(0);
+  });
+
+  it('is eased and goes to north by the side the unwrapped heading is on: -10 through -5, 179 through 89.5, 181 never through 1', () => {
+    expect(northUpBearing(-10, 0.5)).toBeCloseTo(-5, 9);
     expect(northUpBearing(90, 0.5)).toBeCloseTo(45, 9);
     expect(northUpBearing(90, 0.1)).toBeGreaterThan(80);
     expect(northUpBearing(90, 0.9)).toBeLessThan(10);
+    expect(northUpBearing(179, 0.5)).toBeCloseTo(89.5, 9);
+    expect(northUpBearing(181, 0.5)).toBeCloseTo(90.5, 9); // the same side as 179: no flip over due south
   });
 });
 

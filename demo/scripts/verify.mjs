@@ -1768,7 +1768,7 @@ for (const { name, size, mobile, dpr, box } of SHELL_SIZES) {
   check('«Følg» brings the camera back with the flyover still playing from where it was, and goes away', followed.playing && followed.following === true && followed.progress_m > metre + 50 && (await page.getByRole('button', { name: 'Følg', exact: true }).count()) === 0, `${metre.toFixed(0)} -> ${followed.progress_m.toFixed(0)}`);
   // North up in a 2D flyover: there the compass does not let go of the camera, it switches the map between turning with the route
   // and north up, over a short ease, while the camera keeps following the marker and the playhead never stops.
-  await page.evaluate(`${V}.stop(); ${V}.setMode('2d'); window.__heading = null; ${V}.on('progress', (p) => { window.__heading = p.heading; })`);
+  await page.evaluate(`${V}.stop(); ${V}.setMode('2d'); window.__heading = null; window.__offHeading = ${V}.on('progress', (p) => { window.__heading = p.heading; })`);
   await waitState(page, (s) => s.mode === '2d', 15000);
   await settle(page).catch(() => {});
   const norm = (d) => ((((d % 360) + 540) % 360) - 180);
@@ -1828,6 +1828,8 @@ for (const { name, size, mobile, dpr, box } of SHELL_SIZES) {
     await page.evaluate(`${V}.setNorthUp(false); ${V}.stop()`);
     await settle(page).catch(() => {});
   }
+  // Take the check's own listener and global off again, so the rest of the run (and a run that follows in the same page) never sees them.
+  await page.evaluate(() => { window.__offHeading?.(); delete window.__offHeading; delete window.__heading; });
   await page.evaluate(`${V}.setMode('3d')`);
   await waitState(page, (s) => s.mode === '3d', 45000).catch(() => {});
   await noErrors('no page errors, no console errors', page, log, { requests: false });
