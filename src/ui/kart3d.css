@@ -551,6 +551,9 @@
   opacity: 0.35;
 }
 .kart3d-scrub-walked { position: absolute; inset-block: 0; left: 0; width: 0; border-radius: inherit; background: var(--kart3d-accent, var(--k3d-accent)); }
+/* The host's cursor (setCursor): a tick across the track, in the cursor colour the code sets inline (the map's own, so the two read as one). It takes no event. */
+.kart3d-scrub-cursor { position: absolute; top: -7px; bottom: -7px; left: 0; width: 3px; margin-left: -1.5px; border-radius: 2px; pointer-events: none; }
+.kart3d-scrub-cursor[hidden] { display: none; }
 .kart3d-scrub-thumb {
   position: absolute;
   top: 50%;

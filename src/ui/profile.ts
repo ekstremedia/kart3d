@@ -16,8 +16,10 @@
  * `core/profile.ts`; this file wires events, state and the DOM.
  */
 
+import type { RouteCursor } from '../core/cursor.js';
 import { profileHeightAt } from '../core/profile.js';
 import type { FlyoverProgress, FlyoverState } from '../flyover/types.js';
+import { MAP_COLOR_DEFAULTS } from '../map/mapTheme.js';
 import type { Theme } from '../map/mapTheme.js';
 import type { ProfileInfo } from '../terrain/profileLoader.js';
 import { iconButton, setLabel } from './buttons.js';
@@ -36,6 +38,10 @@ export interface ProfileHost {
   getFlyover(): FlyoverState | null;
   on(event: 'profile', listener: (info: ProfileInfo) => void): () => void;
   on(event: 'progress', listener: (progress: FlyoverProgress) => void): () => void;
+  /** The host's cursor (`setCursor`): drawn as a tick, and only drawn, never acted on. */
+  on(event: 'cursor', listener: (cursor: RouteCursor | null) => void): () => void;
+  /** Optional: a host without it (a test's stand-in) simply has no cursor. The route viewer has it. */
+  getCursor?(): RouteCursor | null;
   play(): void;
   pause(): void;
   seek(metres: number): void;
@@ -103,6 +109,8 @@ export function mountProfile(viewer: ProfileHost, parent: HTMLElement, strings: 
   let scrubbing: { pointerId: number; wasPlaying: boolean } | null = null;
   /** The distance under a hovering pointer, drawn on the graph, or null. */
   let hover_m: number | null = null;
+  /** The host's cursor (`setCursor`): the distance a tick is drawn at, or null. */
+  let cursor_m: number | null = viewer.getCursor?.()?.distance ?? null;
   const cleanups: Array<() => void> = [];
 
   // What only changes with the data, the size or the theme is made once per change, not once per progress event: the layout, the
@@ -166,6 +174,8 @@ export function mountProfile(viewer: ProfileHost, parent: HTMLElement, strings: 
     setAttr('aria-valuetext', valueText(strings, progress_m, length_m, height_m));
     setAttr('aria-disabled', String(length_m <= 0));
     bar.update(length_m > 0 ? progress_m / length_m : 0);
+    const cursorShown = cursor_m !== null && length_m > 0 ? Math.min(1, Math.max(0, cursor_m / length_m)) : null;
+    bar.cursor(cursorShown, MAP_COLOR_DEFAULTS[themeHost.theme()].cursor);
     if (!graph || !data) {
       layout = null;
       dirty = true;
@@ -198,7 +208,8 @@ export function mountProfile(viewer: ProfileHost, parent: HTMLElement, strings: 
     const plot = layout;
     const markAt = (metres: number, h: number | null) => ({ x: plot.x(metres), y: h === null ? null : plot.y(h) });
     const hover = hover_m === null ? null : markAt(hover_m, profileHeightAt(data, hover_m));
-    drawProfile(ctx, { layout: plot, width, height: canvasHeight, dpr, marker: markAt(progress_m, height_m), hover }, colors, strings);
+    const cursor = cursor_m === null ? null : markAt(cursor_m, profileHeightAt(data, cursor_m));
+    drawProfile(ctx, { layout: plot, width, height: canvasHeight, dpr, marker: markAt(progress_m, height_m), hover, cursor }, colors, strings);
   };
 
   const measure = (): void => {
@@ -250,7 +261,12 @@ export function mountProfile(viewer: ProfileHost, parent: HTMLElement, strings: 
     dirty = true;
     draw();
   });
-  cleanups.push(offProfile, offProgress, offTheme);
+  // The host's cursor: a tick, nothing more. It changes at the host's pointer rate, so only what shows it is redrawn.
+  const offCursor = viewer.on('cursor', (next) => {
+    cursor_m = next ? next.distance : null;
+    draw();
+  });
+  cleanups.push(offProfile, offProgress, offTheme, offCursor);
 
   // Pointer: a press or a drag moves the camera to that place; a fine pointer over it only shows the readout.
   const distanceOf = (event: PointerEvent): { x: number; metres: number } | null => {

@@ -20,6 +20,7 @@ function fakeViewer(initialState: Record<string, unknown> = { mode: '3d', ready:
     setMode: vi.fn(),
     setTheme: vi.fn(),
     setMarker: vi.fn(),
+    setCursor: vi.fn(),
     destroy: vi.fn(),
     play: vi.fn(),
     getState: () => state,
@@ -324,6 +325,82 @@ describe('Kart3dViewer', () => {
     s.release();
     await flushPromises();
     await wrapper.setProps({ marker: { element: document.createElement('div') } });
+    expect(wrapper.emitted('error')?.[0]?.[0]).toBeInstanceOf(TypeError);
+  });
+
+  it('follows the cursor prop through setCursor: a distance, a coordinate and null, as plain values', async () => {
+    const s = setup();
+    const wrapper = mountIt(s);
+    s.release();
+    await flushPromises();
+    expect(s.fake.viewer.setCursor).not.toHaveBeenCalled();
+    await wrapper.setProps({ cursor: { distance: 1200 } });
+    expect(s.fake.viewer.setCursor).toHaveBeenLastCalledWith({ distance: 1200 });
+    await wrapper.setProps({ cursor: [10.1, 60.2] });
+    expect(s.fake.viewer.setCursor).toHaveBeenLastCalledWith([10.1, 60.2]);
+    await wrapper.setProps({ cursor: null });
+    expect(s.fake.viewer.setCursor).toHaveBeenLastCalledWith(null);
+    expect(s.fake.viewer.setCursor).toHaveBeenCalledTimes(3);
+    expect(s.createRouteViewer).toHaveBeenCalledTimes(1);
+  });
+
+  it('a new object with the same place is no change; a distance of 0 is one', async () => {
+    const s = setup();
+    const wrapper = mountIt(s, { cursor: { distance: 500 } });
+    s.release();
+    await flushPromises();
+    expect(s.fake.viewer.setCursor).toHaveBeenCalledTimes(1);
+    await wrapper.setProps({ cursor: { distance: 500 } });
+    expect(s.fake.viewer.setCursor).toHaveBeenCalledTimes(1);
+    await wrapper.setProps({ cursor: { distance: 0 } });
+    expect(s.fake.viewer.setCursor).toHaveBeenCalledTimes(2);
+    expect(s.fake.viewer.setCursor).toHaveBeenLastCalledWith({ distance: 0 });
+  });
+
+  it('a cursor given from the start is set once the viewer exists, and one given while the engine loads is not lost', async () => {
+    const early = setup();
+    mountIt(early, { cursor: [10, 60] });
+    early.release();
+    await flushPromises();
+    expect(early.fake.viewer.setCursor).toHaveBeenCalledWith([10, 60]);
+    expect(early.createRouteViewer.mock.calls[0]?.[1]).not.toHaveProperty('cursor'); // not an option: it is a place on a route, which the viewer has by then
+
+    const late = setup();
+    const wrapper = mountIt(late);
+    await wrapper.setProps({ cursor: { distance: 42 } });
+    expect(late.fake.viewer.setCursor).not.toHaveBeenCalled();
+    late.release();
+    await flushPromises();
+    expect(late.fake.viewer.setCursor).toHaveBeenCalledWith({ distance: 42 });
+  });
+
+  it('gives the viewer plain values, not the reactive proxy of a ref', async () => {
+    const place = ref<{ distance: number }>({ distance: 10 });
+    const coord = ref<[number, number]>([10, 60]);
+    const which = ref<'distance' | 'coord'>('distance');
+    const s = setup();
+    const Host = defineComponent({ setup: () => () => h(s.Component, { cursor: which.value === 'distance' ? place.value : coord.value }) });
+    mounted.push(mount(Host));
+    s.release();
+    await flushPromises();
+    which.value = 'coord';
+    await nextTick();
+    for (const [given] of s.fake.viewer.setCursor.mock.calls) expect(isReactive(given)).toBe(false);
+    expect(s.fake.viewer.setCursor).toHaveBeenLastCalledWith([10, 60]);
+    coord.value[1] = 61; // a change inside the array is seen
+    await nextTick();
+    expect(s.fake.viewer.setCursor).toHaveBeenLastCalledWith([10, 61]);
+  });
+
+  it('reports a cursor the viewer refuses as an error event, and carries on', async () => {
+    const s = setup();
+    s.fake.viewer.setCursor.mockImplementation(() => {
+      throw new TypeError('bad cursor');
+    });
+    const wrapper = mountIt(s);
+    s.release();
+    await flushPromises();
+    await wrapper.setProps({ cursor: { distance: 5 } });
     expect(wrapper.emitted('error')?.[0]?.[0]).toBeInstanceOf(TypeError);
   });
 

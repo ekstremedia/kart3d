@@ -19,7 +19,14 @@ function fakeStorage(initial: Record<string, string> = {}, throws = false) {
 
 describe('parseQuery', () => {
   it('has the controls on, no frame-time readout and no forced theme by default', () => {
-    expect(parseQuery('')).toEqual({ controls: true, hud: false, theme: null, marker: false, markerStart: false, markerTurn: true });
+    expect(parseQuery('')).toEqual({ controls: true, hud: false, theme: null, marker: false, markerStart: false, markerTurn: true, cursor: false });
+  });
+
+  it('adds the cursor slider only with cursor=1', () => {
+    expect(parseQuery('?cursor=1').cursor).toBe(true);
+    expect(parseQuery('?cursor=0').cursor).toBe(false);
+    expect(parseQuery('?cursor=').cursor).toBe(false);
+    expect(parseQuery('?cursor=true').cursor).toBe(false);
   });
 
   it('puts the page\'s own arrow on the route only with marker=arrow; markerStart=1 shows it at the start, markerTurn=0 does not let the viewer turn it', () => {
@@ -52,7 +59,7 @@ describe('parseQuery', () => {
   });
 
   it('reads the options together', () => {
-    expect(parseQuery('?controls=0&hud=1&theme=dark')).toEqual({ controls: false, hud: true, theme: 'dark', marker: false, markerStart: false, markerTurn: true });
+    expect(parseQuery('?controls=0&hud=1&theme=dark')).toEqual({ controls: false, hud: true, theme: 'dark', marker: false, markerStart: false, markerTurn: true, cursor: false });
   });
 });
 

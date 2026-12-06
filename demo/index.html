@@ -33,6 +33,14 @@
 
     <div id="map" aria-label="Kart"></div>
 
+    <!-- ?cursor=1: what a host with its own graph does. A slider outside the viewer that calls setCursor; the viewer's camera stays where it is. -->
+    <div id="demo-cursor-bar" class="demo-cursor-bar" hidden>
+      <label for="demo-cursor">Markør</label>
+      <input id="demo-cursor" type="range" min="0" max="1000" step="1" value="0" />
+      <output id="demo-cursor-out" for="demo-cursor">av</output>
+      <button id="demo-cursor-clear" class="demo-button demo-outlined" type="button">Fjern</button>
+    </div>
+
     <div id="demo-error" role="alert" hidden>
       <strong id="demo-error-heading"></strong>
       <p id="demo-error-detail"></p>

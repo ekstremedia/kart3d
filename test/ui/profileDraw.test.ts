@@ -9,7 +9,7 @@ import { canvasSpy } from '../helpers/canvasSpy.js';
 import type { CanvasSpy, Point } from '../helpers/canvasSpy.js';
 
 const BOX = { width: 400, height: 84, padLeft: 44, padRight: 10, padTop: 8, padBottom: 18, decimalSeparator: '.' };
-const COLORS: ProfileColors = { accent: 'ACCENT', fg: 'FG', muted: 'MUTED', grid: 'GRID', bg: 'BG', font: '11px sans-serif' };
+const COLORS: ProfileColors = { accent: 'ACCENT', fg: 'FG', muted: 'MUTED', grid: 'GRID', bg: 'BG', cursor: 'CURSOR', font: '11px sans-serif' };
 const LABELS = { unitKm: 'km', unitM: 'm' };
 
 const HILL: ProfileData = { length_m: 10_000, source: 'route', distances_m: [0, 5000, 10_000], heights_m: [100, 300, 200], min_m: 100, max_m: 300 };
@@ -273,6 +273,53 @@ describe('drawProfile: the fill is only drawn where there is something to fill',
     const s = scene(HOLE, 5000);
     const { left, width } = s.layout.plot;
     expect(within([{ from: left, to: left + width, alpha: 0.3 }], s.layout)).toBe(false);
+  });
+});
+
+describe('drawProfile: the host\'s cursor', () => {
+  const withCursor = (s: ProfileScene, metres: number | null): ProfileScene => {
+    if (metres === null) return { ...s, cursor: null };
+    const h = profileHeightAt(HILL, metres);
+    return { ...s, cursor: { x: s.layout.x(metres), y: h === null ? null : s.layout.y(h) } };
+  };
+  const ticks = (spy: CanvasSpy) => spy.calls('stroke').filter((op) => op.strokeStyle === 'CURSOR');
+
+  it('is a tick through the whole plot at the distance, in the cursor colour', () => {
+    const s = withCursor(scene(HILL, 0), 7500);
+    const tick = ticks(draw(s)).find((op) => (op.path[0]?.length ?? 0) === 2 && op.path[0]?.[0]?.[0] === s.layout.x(7500));
+    expect(tick?.path[0]).toEqual([
+      [s.layout.x(7500), s.layout.plot.top],
+      [s.layout.x(7500), s.layout.plot.top + s.layout.plot.height],
+    ]);
+  });
+
+  it('has an open ring on the curve at that height, apart from the playhead\'s solid dot', () => {
+    const s = withCursor(scene(HILL, 0), 7500);
+    const spy = draw(s);
+    const rings = spy.calls('arc').filter((op) => op.args[0] === s.layout.x(7500));
+    expect(rings).toHaveLength(2); // the surface behind it, and the ring itself
+    expect(rings[0]?.fillStyle).toBe('BG');
+    expect(rings[1]?.args[1]).toBeCloseTo(s.layout.y(250), 9);
+    expect(spy.calls('arc').at(-1)?.args[0]).toBeCloseTo(s.layout.x(0), 9); // the playhead's dot is last, on top
+    expect(ticks(spy).length).toBeGreaterThanOrEqual(2); // the tick and the ring's stroke
+  });
+
+  it('is drawn under the playhead: where the two meet the playhead\'s hairline is the last stroke', () => {
+    const s = withCursor(scene(HILL, 5000), 5000);
+    const spy = draw(s);
+    expect(spy.calls('stroke').at(-1)?.strokeStyle).toBe('ACCENT');
+  });
+
+  it('in a gap, with no height there, it is the tick alone', () => {
+    const base = scene(HILL, 0);
+    const spy = draw({ ...base, cursor: { x: base.layout.x(3000), y: null } });
+    expect(spy.calls('arc').filter((op) => op.args[0] === base.layout.x(3000))).toHaveLength(0);
+    expect(ticks(spy)).toHaveLength(1);
+  });
+
+  it('with no cursor, or none given at all, nothing of it is drawn', () => {
+    expect(ticks(draw(withCursor(scene(HILL, 0), null)))).toHaveLength(0);
+    expect(ticks(draw(scene(HILL, 0)))).toHaveLength(0);
   });
 });
 

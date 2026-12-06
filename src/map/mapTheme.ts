@@ -96,6 +96,10 @@ export interface MapColors {
   position: string;
   /** The ring round the position marker. */
   positionStroke: string;
+  /** The host's cursor marker (`setCursor`), also the tick on the elevation profile. Not the position marker's yellow: a viewer shows both at once. */
+  cursor: string;
+  /** The ring round the cursor marker. */
+  cursorStroke: string;
 }
 
 /**
@@ -114,6 +118,8 @@ export const MAP_COLOR_DEFAULTS: Readonly<Record<Theme, Readonly<MapColors>>> = 
     markerStroke: '#ffffff',
     position: '#ffd400',
     positionStroke: '#111111',
+    cursor: '#7c3aed',
+    cursorStroke: '#ffffff',
   }),
   dark: Object.freeze({
     route: '#e63946',
@@ -124,5 +130,7 @@ export const MAP_COLOR_DEFAULTS: Readonly<Record<Theme, Readonly<MapColors>>> = 
     markerStroke: '#ffffff',
     position: '#ffd400',
     positionStroke: '#111111',
+    cursor: '#b79cff',
+    cursorStroke: '#ffffff',
   }),
 });

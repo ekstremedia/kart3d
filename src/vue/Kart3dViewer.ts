@@ -10,7 +10,7 @@
  * It is a `defineComponent` in a `.ts` file, not a `.vue` file: a single-file component would
  * need Vue's compiler in the library build, for a component that is one `<div>`.
  *
- * Only `route`, `basemap`, `mode`, `theme` and `marker` are followed after the viewer exists. `strings`,
+ * Only `route`, `basemap`, `mode`, `theme`, `marker` and `cursor` are followed after the viewer exists. `strings`,
  * `profile`, `controls`, `fullscreen`, `autoplay`, `sources` and `drawBudget` are read once, when the viewer is
  * made; give the component a new `:key` to make a new viewer with new values.
  */
@@ -20,6 +20,7 @@ import type { PropType } from 'vue';
 import type { RouteDocument } from '../core/route.js';
 import type { CutEvent, FlyoverFrame, FlyoverProgress } from '../flyover/types.js';
 import type { HostMarker } from '../map/hostMarker.js';
+import type { CursorTarget } from '../core/cursor.js';
 import type { RouteViewer, RouteViewerOptions } from '../route/routeViewer.js';
 import type { SourcesConfig } from '../map/sources.js';
 import type { ThemeSetting } from '../map/mapTheme.js';
@@ -33,7 +34,7 @@ export interface RouteEngine {
   createRouteViewer(element: HTMLElement, options?: RouteViewerOptions): RouteViewer;
 }
 
-/** The props of `<Kart3dViewer>`. Only `route`, `basemap`, `mode`, `theme` and `marker` are followed after the viewer exists; the others are read once. */
+/** The props of `<Kart3dViewer>`. Only `route`, `basemap`, `mode`, `theme`, `marker` and `cursor` are followed after the viewer exists; the others are read once. */
 export interface Kart3dViewerProps {
   /** The route to show; null for none. Changing it calls `setRoute` on the viewer. */
   route?: RouteDocument | null;
@@ -60,6 +61,14 @@ export interface Kart3dViewerProps {
    * is moved into the map.
    */
   marker?: HostMarker | null;
+  /**
+   * A cursor the host moves (`RouteViewer.setCursor`): `{ distance }` in metres along the route, `[lon, lat]` snapped to the nearest
+   * place on it, or null for none. A second marker on the map and a tick on the elevation profile; the camera and the playback are
+   * never touched. A change of the value calls `setCursor` (a new `{ distance }` or `[lon, lat]`, or the same one with other numbers;
+   * a plain object or array that is mutated in place is not seen: give a new one). The viewer clears its cursor on a new route and on
+   * stop, and the prop is applied again only when its value changes, so a host that keeps the cursor across those sets it again.
+   */
+  cursor?: CursorTarget | null;
   /** The built-in controls: the rail, the flyover buttons and the elevation profile. Default true. */
   controls?: boolean;
   /** The full-screen button in the rail (it needs `controls`): the viewer's own box fills the screen. Default true; `false` leaves the button out. Read once. */
@@ -87,6 +96,12 @@ function asError(error: unknown): Error {
   return error instanceof Error ? error : new Error(String(error), { cause: error });
 }
 
+/** The prop as a plain value for `setCursor`: a reactive proxy of an object or an array is copied out. */
+function cursorOf(value: CursorTarget | null | undefined): CursorTarget | null {
+  if (!value) return null;
+  return Array.isArray(value) ? [value[0], value[1]] : { distance: (value as { distance: number }).distance };
+}
+
 /**
  * Makes the component around a way of loading the engine. `Kart3dViewer` is this with the real
  * one; tests pass a fake, which is why this is exported from the module and not from the package.
@@ -104,6 +119,7 @@ export function defineKart3dViewer(loadEngine: () => Promise<RouteEngine>) {
       // `default: undefined` keeps the viewer's own default (a Boolean prop would otherwise be false when left out).
       profile: { type: Boolean, default: undefined },
       marker: { type: Object as PropType<HostMarker | null>, default: null },
+      cursor: { type: [Object, Array] as PropType<CursorTarget | null>, default: null },
       controls: { type: Boolean, default: true },
       fullscreen: { type: Boolean, default: true },
       autoplay: { type: Boolean, default: false },
@@ -179,6 +195,8 @@ export function defineKart3dViewer(loadEngine: () => Promise<RouteEngine>) {
         // without them it is only asked for when the host listens.
         if (props.controls || instance?.vnode.props?.onProfile) stop.push(created.on('profile', (profile) => emit('profile', profile)));
         viewer.value = created;
+        // A cursor the host had from the start; later ones come through the watcher below.
+        if (props.cursor) guarded((v) => v.setCursor(cursorOf(props.cursor)));
         emit('ready', created);
         reportViewerError(created.getState().error);
       });
@@ -213,6 +231,14 @@ export function defineKart3dViewer(loadEngine: () => Promise<RouteEngine>) {
           const marker = props.marker;
           guarded((v) => v.setMarker(marker ? toRaw(marker) : null));
         },
+      );
+      // By value: a host moves the cursor at its pointer's rate, usually with a new object each time, and the same place twice is no change.
+      watch(
+        () => {
+          const c = props.cursor;
+          return !c ? null : Array.isArray(c) ? `p${c[0]},${c[1]}` : `d${(c as { distance: number }).distance}`;
+        },
+        () => guarded((v) => v.setCursor(cursorOf(props.cursor))),
       );
       // After the render (`flush: 'post'`): `setTheme` reads the CSS variables at once, and a host that sets its own attribute from the
       // same state (`<div :data-theme="t"><Kart3dViewer :theme="t" />`) has it patched on the ancestor only after this component's

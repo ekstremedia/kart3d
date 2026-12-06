@@ -14,6 +14,7 @@ export type { RouteViewer, RouteViewerOptions, SetRouteOptions } from './routeVi
 export type { FitOptions, MapViewerOptions, ViewerState, RouteViewerState, ViewerError, ViewMode, TerrainStatus } from '../map/viewer.js';
 export type { FlyoverState, FlyoverSnapshot, FlyoverProgress, FlyoverFrame, FlyoverSpeed, CutEvent } from '../flyover/types.js';
 export type { HostMarker } from '../map/hostMarker.js';
+export type { CursorTarget, RouteCursor } from '../core/cursor.js';
 export type { PresetName } from '../core/presets.js';
 export type { ProfileInfo, ProfileStatus } from '../terrain/profileLoader.js';
 export type { HeightSourceKind, ProfileData } from '../core/profile.js';

@@ -9,6 +9,7 @@ Everything here is a browser API except the route model, the GPX parser and the 
 - [Options](#options)
 - [Methods](#methods)
 - [A marker of your own](#a-marker-of-your-own)
+- [A cursor you move](#a-cursor-you-move)
 - [Events](#events)
 - [State](#state)
 - [Errors](#errors)
@@ -25,7 +26,7 @@ Everything here is a browser API except the route model, the GPX parser and the 
 | Import | Exports |
 |---|---|
 | `kart3d` | `createMapViewer`, `BASEMAPS`, `DEFAULT_SOURCES`, `TERRAIN`, `nb`, `en`; types `MapViewer`, `MapViewerOptions`, `ViewerState`, `ViewerError`, `ViewMode`, `TerrainStatus`, `FitOptions`, `BasemapId`, `BasemapSource`, `TerrainSource`, `SourcesConfig`, `Strings` |
-| `kart3d/route` | `createRouteViewer`, `parseGpx`, `parseGpxInWorker`, `MAX_GPX_SIZE`, `GpxError`, `RouteError`, `validateRoute`, `routeBounds`, `routeLength`, `nb`, `en`; types `RouteViewer`, `RouteViewerOptions`, `SetRouteOptions`, `MapViewerOptions`, `ViewerState`, `RouteViewerState`, `ViewerError`, `ViewMode`, `TerrainStatus`, `FitOptions`, `FlyoverState`, `FlyoverSnapshot`, `FlyoverProgress`, `FlyoverFrame`, `HostMarker`, `FlyoverSpeed`, `CutEvent`, `PresetName`, `ProfileInfo`, `ProfileStatus`, `ProfileData`, `HeightSourceKind`, `BasemapId`, `BasemapSource`, `TerrainSource`, `SourcesConfig`, `Strings`, `RouteDocument`, `RouteSegment`, `RouteStats`, `RoutePoint`, `RoutePointKind`, `Coord`, `Bounds`, `Activity`, `EleSource`, `GpxErrorCode`, `RouteErrorCode` |
+| `kart3d/route` | `createRouteViewer`, `parseGpx`, `parseGpxInWorker`, `MAX_GPX_SIZE`, `GpxError`, `RouteError`, `validateRoute`, `routeBounds`, `routeLength`, `nb`, `en`; types `RouteViewer`, `RouteViewerOptions`, `SetRouteOptions`, `MapViewerOptions`, `ViewerState`, `RouteViewerState`, `ViewerError`, `ViewMode`, `TerrainStatus`, `FitOptions`, `FlyoverState`, `FlyoverSnapshot`, `FlyoverProgress`, `FlyoverFrame`, `HostMarker`, `CursorTarget`, `RouteCursor`, `FlyoverSpeed`, `CutEvent`, `PresetName`, `ProfileInfo`, `ProfileStatus`, `ProfileData`, `HeightSourceKind`, `BasemapId`, `BasemapSource`, `TerrainSource`, `SourcesConfig`, `Strings`, `RouteDocument`, `RouteSegment`, `RouteStats`, `RoutePoint`, `RoutePointKind`, `Coord`, `Bounds`, `Activity`, `EleSource`, `GpxErrorCode`, `RouteErrorCode` |
 | `kart3d/vue` | `Kart3dViewer`; types `Kart3dViewerProps`, `Kart3dViewerInstance` |
 | `kart3d/style.css` | The interface styling (the only file with a side effect) |
 | `kart3d` (command) | `kart3d prepare`, see [the command](#the-command-kart3d-prepare) |
@@ -95,7 +96,7 @@ The element needs a size (for example `height: 100vh`); MapLibre does not size i
 
 | Method | What it does |
 |---|---|
-| `setRoute(route \| null, options?): void` | Shows a route, replacing the one before, or clears it with `null`. Throws a `RouteError` for an invalid document and leaves the old route as it was. `options.fit` (default `true`) fits the camera on the new route. The new route starts at progress 0, not playing. Cheap to call again and again: layers are added once, only their data changes. |
+| `setRoute(route \| null, options?): void` | Shows a route, replacing the one before, or clears it with `null`. Throws a `RouteError` for an invalid document and leaves the old route as it was. `options.fit` (default `true`) fits the camera on the new route. The new route starts at progress 0, not playing, with no [cursor](#a-cursor-you-move). Cheap to call again and again: layers are added once, only their data changes. |
 | `getRoute(): RouteDocument \| null` | The route as you gave it, not the simplified drawing. |
 | `getBounds(): Bounds \| null` | `[minLon, minLat, maxLon, maxLat]` of the current route, or `null`. |
 | `fitRoute(): void` | The whole route in view («Vis hele ruta»). A flyover under way goes on and the camera is detached, like for any move of the user's (see [Free look](#free-look-and-follow)). |
@@ -104,7 +105,9 @@ The element needs a size (for example `height: 100vh`); MapLibre does not size i
 | `follow(): void` | «Følg»: while the flyover plays and the camera is detached, brings the camera back to the rig in about `EASE_MS` and rides on, **without** holding or skipping the playhead. Does nothing while following, while nothing plays, and while the graphics context is lost. Reachable from the Vue component through its exposed `viewer`. |
 | `setNorthUp(northUp: boolean): void` | North up in a 2D flyover (`true`), or the map turning with the route (`false`, the default): see [North up in 2D](#north-up-in-2d). The built-in compass calls it while a 2D flyover plays with the camera following. `getState().flyover.northUp` says which is on. Does nothing without a map. |
 | `setMarker(marker: HostMarker \| null): void` | Sets the element of your own that stands at the playhead, replacing the one before (which is taken off the map and given back as it was), or clears it with `null` (the round marker is drawn again). Throws a `TypeError` for a value that is not `null` or an object with a DOM `element`, and for a `turn` or `showAtStart` that is given and is not a boolean (the marker in place stays). See [A marker of your own](#a-marker-of-your-own). |
-| `stop(): void` | Back to the start and to the whole-route view; the walked line and the marker are cleared (a host marker with `showAtStart` stands at the first point instead). Leaves the flyover following. |
+| `setCursor(target: CursorTarget \| null): void` | A cursor you move: a second marker on the route and a tick on the elevation profile, at a distance along the route or at the nearest place to a `[lon, lat]`, and `null` to remove them. It never moves the camera or the playhead and never changes `playing`. See [A cursor you move](#a-cursor-you-move). Throws a `TypeError` for anything but `null`, `{ distance: number }` or `[number, number]`. |
+| `getCursor(): RouteCursor \| null` | The cursor as drawn (`distance` along the route and `position`, after snapping or clamping), or `null`. A copy. |
+| `stop(): void` | Back to the start and to the whole-route view; the walked line and the marker are cleared (a host marker with `showAtStart` stands at the first point instead). Leaves the flyover following. Also clears the [cursor](#a-cursor-you-move). |
 | `seek(metres): void` | Moves the playhead to a distance along the route (clamped), and the marker and the walked line with it, and the camera: except while the flyover plays and the camera is detached, when the camera is left alone. Playing carries on from there. |
 | `setSpeed(0.5 \| 1 \| 2 \| 4 \| 8): void` | The playback speed (default 1). Throws a `RangeError` for any other number. Kept when the route changes. |
 | `getFlyover(): FlyoverState \| null` | The flyover as it is now, with the live playhead; `null` without a map. |
@@ -166,6 +169,43 @@ What kart3d does with the element:
 - **Known limit.** While the flyover eases the camera to its first view at the start of `play()` (about `EASE_MS`, 800 ms) no frame is drawn, so the marker stays where it was until the first frame: hidden, at the first point with `showAtStart`, or, for a play from the end of a finished flyover, at the end of the route, from where it then jumps to the start.
 - **Without a map** (no WebGL) or when the map has lost its context nothing is drawn and nothing throws.
 
+## A cursor you move
+
+A host that draws its own elevation or speed graph next to the viewer wants the place under its pointer shown on the route. `seek(metres)` is wrong for that: it moves the playhead and the camera with it, so the view would jump about while the pointer moves over the graph. `setCursor` is a passive marker: it changes with your pointer and leaves the camera, the playhead and the playback alone.
+
+```ts
+// A distance along the route, in metres: the host's graph knows its x axis in metres.
+graph.addEventListener('pointermove', (e) => viewer.setCursor({ distance: graph.metresAt(e.offsetX) }));
+graph.addEventListener('pointerleave', () => viewer.setCursor(null));
+
+// Or a coordinate, when the graph's sample is a point: it is snapped to the nearest place on the route.
+viewer.setCursor([10.4, 63.4]);
+
+const where = viewer.getCursor(); // { distance: 1234.5, position: [10.4, 63.4] }, or null
+viewer.on('cursor', (c) => console.log(c)); // the same, each time it moves or goes
+```
+
+```vue
+<Kart3dViewer :route="route" :cursor="hover" />  <!-- hover: { distance: number } | [lon, lat] | null -->
+```
+
+- **The target** (`CursorTarget`) is `{ distance: number }`, the metres along the route as `seek` and `progress_m` count them (a gap in the route has no length), or `[lon, lat]`. A distance beyond the route is clamped to its start or end, as `seek` clamps. A coordinate is snapped to the nearest place on the route, along the line the flyover's own marker rides, so a cursor at a distance is exactly where the position marker is at that distance. `null` removes it. `distanceAt` is not a method: `getCursor().distance` after `setCursor([lon, lat])` is the snapped distance.
+- **What is drawn.** A second marker on the map (the layer `kart3d-route-cursor-marker`, on top of the route and the position marker), smaller than the position marker and in another colour: violet (`#7c3aed`) in the light theme and a lighter violet (`#b79cff`) in the dark one, with a white ring: a colour of the map theme, not a `--kart3d-*` variable. And on the elevation profile a tick in the same colour: a line through the plot at that distance with an open ring where it crosses the curve, under the playhead's dot. Where the graph is not shown (hidden with its button, still loading, or unavailable) the same tick is drawn across the slim scrub bar. The tick is a picture: it takes no pointer and is not read out by the slider.
+- **Never the camera.** Nothing is moved, eased or fitted, the playhead and `progress`, `frame` and `state` are not touched, and `playing` stays what it was. It is a map layer of its own: it works with a [marker of your own](#a-marker-of-your-own) set (the host marker stands at the playhead, the cursor wherever you point), in 2D and in 3D, while the flyover plays or is paused and while the camera is [detached](#free-look-and-follow).
+- **Far from the route.** A `[lon, lat]` further than 200 m (the constant `CURSOR_MAX_OFFSET_M`, not a setting) from the nearest place on the route is not a place on the route. Nothing is drawn for it and **a cursor that was there is cleared**: the pointer has gone where the route is not, and the old marker would claim a place the host is no longer pointing at. A `NaN` distance or coordinate is treated the same way. A distance is never "far": it is clamped.
+- **When it goes.** `setRoute()` (with a route or with `null`) and `stop()` clear it, and a cursor set while there is no route is not drawn and not kept. Play, pause, `seek`, 2D and 3D, a detached camera and a theme change leave it where it is (a theme change recolours it). A cursor given before the style has loaded is drawn when the route is.
+- **Told.** The `cursor` event (`RouteCursor | null`) is sent when the cursor moves or goes, not for the same place twice. A `setCursor` with the place already shown draws nothing, so it is cheap to call on every pointer move.
+- **Wrong input.** Anything but `null`, `{ distance: number }` or a `[number, number]` throws a `TypeError` and leaves the cursor as it was. With the Vue component it arrives as the `error` event.
+- **Cost.** A coordinate is looked up over the points the flyover's route is resampled to (every 10 m, wider on a very long route, at most about 20 000 points): well under a millisecond.
+
+```ts
+interface RouteCursor {
+  distance: number;               // metres along the route, after clamping or snapping
+  position: [lon: number, lat: number]; // on the route
+}
+type CursorTarget = { distance: number } | readonly [lon: number, lat: number];
+```
+
 ## Events
 
 `viewer.on(event, listener)` returns an unsubscribe function. Listeners are called with a copy.
@@ -175,6 +215,7 @@ What kart3d does with the element:
 | `'state'` | both | `ViewerState` (a route viewer: `RouteViewerState`) | Something discrete changed: basemap, mode, theme, terrain, ready, an error, and on a route viewer the flyover's discrete state (playing, paused by the user, ended, speed, a new route, a failure). Only on a change. |
 | `'progress'` | route | `FlyoverProgress` | About 10 times a second while the flyover plays, and on seek, stop and a new route. |
 | `'frame'` | route | `FlyoverFrame \| null` | For a [host marker](#a-marker-of-your-own): every frame the flyover draws, at the frame rate, with the marker's place; and `null` when the marker is hidden (before the first frame, after `stop()` without `showAtStart`). Sent whether or not a `marker` is set (with none, a `null` is what `stop()` and a new route send, and there is nothing to place). A listener that throws is logged and does not stop the flyover or the other listeners. |
+| `'cursor'` | route | `RouteCursor \| null` | The [cursor](#a-cursor-you-move) moved or went (`setCursor`, and `setRoute` and `stop`, which clear it). Not sent for the same place twice, and not sent when there was none to clear. |
 | `'cut'` | route | `CutEvent` | The flyover crosses a gap between two segments. |
 | `'profile'` | route | `ProfileInfo` | The elevation profile changed (loading, ready, unavailable, none). Subscribing is what makes the viewer fetch the terrain tiles for it. |
 
@@ -271,6 +312,7 @@ Props (`Kart3dViewerProps`):
 | `controls` | `boolean` | `true` | No. |
 | `fullscreen` | `boolean` | `true` | No: read once. `false` leaves the full-screen button out. |
 | `marker` | `HostMarker \| null` | `null` | Yes: calls `setMarker`, with the object as it is (the element is not made reactive), when the prop gets a new value or when the `element`, `turn` or `showAtStart` of a reactive marker changes. A plain object that is mutated cannot be seen: give a new one. See [A marker of your own](#a-marker-of-your-own). |
+| `cursor` | `CursorTarget \| null` | `null` | Yes: calls `setCursor` with a plain copy, when the value changes (a new `{ distance }` or `[lon, lat]` with the same numbers is no change; a change inside a reactive array or object is seen). A cursor given from the start is set once the viewer exists. The viewer clears its cursor on a new route and on `stop()`, and the prop is applied again only when it changes. An invalid value arrives as the `error` event. See [A cursor you move](#a-cursor-you-move). |
 | `autoplay` | `boolean` | `false` | No. |
 | `sources` | `SourcesConfig` | the defaults | No. |
 | `drawBudget` | `number` | `20000` | No. |
@@ -530,6 +572,8 @@ None of them is a key MapLibre's keyboard handler uses (checked in MapLibre 6.21
 | `--kart3d-error-bg` | `#fde8e8` | `#4a2326` | Background of an error message |
 | `--kart3d-z` | `5` | same | The interface's `z-index` over the map, inside the viewer: the viewer's element is a stacking context (it is a size container), so this does not order the interface against the rest of your page |
 | `--kart3d-fade` | `#000000` | `#05080f` | The colour of the fade over a cut, and of the dim part behind the help (at half strength) |
+
+The [cursor](#a-cursor-you-move) (`setCursor`) has a colour in each theme (`#7c3aed` light, `#b79cff` dark, with a white ring) and no public variable: the marker on the map and the tick on the profile are drawn in it, and it follows the theme.
 
 The panel of the "no WebGL" message has its own light and dark colours and no public variable. The route colours are read from the viewer's element when the route is drawn and again on every theme change; to make the viewer read them after your palette changed without changing the theme, call `setTheme` with the value already on show. The zoom and compass buttons are kart3d's own, in the rail, and use the same variables as every other button.
 

@@ -4,10 +4,12 @@ import { mountProfile } from '../../src/ui/profile.js';
 import type { ProfileHost, ProfileTheme } from '../../src/ui/profile.js';
 import { THEME_FALLBACKS } from '../../src/ui/profileDraw.js';
 import { layoutProfile } from '../../src/ui/profileLayout.js';
+import { MAP_COLOR_DEFAULTS } from '../../src/map/mapTheme.js';
 import type { Theme } from '../../src/map/mapTheme.js';
 import { en, nb } from '../../src/ui/strings.js';
 import type { ProfileInfo } from '../../src/terrain/profileLoader.js';
 import type { ProfileData } from '../../src/core/profile.js';
+import type { RouteCursor } from '../../src/core/cursor.js';
 import type { FlyoverProgress, FlyoverState } from '../../src/flyover/types.js';
 import { canvasSpy } from '../helpers/canvasSpy.js';
 import { FlyoverController } from '../../src/flyover/FlyoverController.js';
@@ -34,12 +36,15 @@ function flyoverState(over: Partial<FlyoverState> = {}): FlyoverState {
 function fakeHost(initial: ProfileInfo = { status: 'ready', data: DATA }, flyover: Partial<FlyoverState> = {}) {
   const profileListeners = new Set<(i: ProfileInfo) => void>();
   const progressListeners = new Set<(p: FlyoverProgress) => void>();
+  const cursorListeners = new Set<(c: RouteCursor | null) => void>();
   let state = flyoverState(flyover);
+  let cursorNow: RouteCursor | null = null;
   const host = {
     getProfile: () => initial,
     getFlyover: () => state,
+    getCursor: () => cursorNow,
     on: vi.fn((event: string, fn: never) => {
-      const set = (event === 'profile' ? profileListeners : progressListeners) as Set<never>;
+      const set = (event === 'profile' ? profileListeners : event === 'cursor' ? cursorListeners : progressListeners) as Set<never>;
       set.add(fn);
       return () => set.delete(fn);
     }),
@@ -52,6 +57,12 @@ function fakeHost(initial: ProfileInfo = { status: 'ready', data: DATA }, flyove
     raw: host,
     profileListeners,
     progressListeners,
+    cursorListeners,
+    /** The host's cursor moves to `distance` metres (or is cleared), as the viewer's `cursor` event says. */
+    cursor(distance: number | null) {
+      cursorNow = distance === null ? null : { distance, position: [10, 60] };
+      for (const l of [...cursorListeners]) l(cursorNow);
+    },
     setProfile(info: ProfileInfo) {
       initial = info;
       for (const l of [...profileListeners]) l(info);
@@ -1011,5 +1022,76 @@ describe('mountProfile: unmount', () => {
     expect(add.mock.calls.filter(([type]) => type === 'resize')).toHaveLength(1);
     expect(remove.mock.calls.filter(([type]) => type === 'resize')).toHaveLength(1);
     vi.unstubAllGlobals();
+  });
+});
+
+describe('mountProfile: the host\'s cursor', () => {
+  const tickAt = (spy: ReturnType<typeof canvasSpy>) => spy.calls('stroke').filter((op) => op.strokeStyle === MAP_COLOR_DEFAULTS.light.cursor || op.strokeStyle === MAP_COLOR_DEFAULTS.dark.cursor);
+  const layout = () => layoutProfile(DATA, { width: 400, height: 84, padLeft: 44, padRight: 10, padTop: 8, padBottom: 18, decimalSeparator: ',' });
+
+  it('draws a tick at the cursor\'s distance on the graph, moves it, and takes it away with null', () => {
+    const spy = canvasSpy();
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(spy.ctx as never);
+    const f = fakeHost();
+    mount(f.host);
+    expect(tickAt(spy)).toHaveLength(0);
+    f.cursor(2500);
+    const last = () => spy.ops.slice(spy.ops.map((op) => op.name).lastIndexOf('setTransform'));
+    expect(last().filter((op) => op.name === 'stroke' && op.strokeStyle === MAP_COLOR_DEFAULTS.light.cursor && op.path[0]?.[0]?.[0] === layout().x(2500))).toHaveLength(1);
+    f.cursor(7500);
+    expect(last().filter((op) => op.name === 'stroke' && op.strokeStyle === MAP_COLOR_DEFAULTS.light.cursor && op.path[0]?.[0]?.[0] === layout().x(7500))).toHaveLength(1);
+    f.cursor(null);
+    expect(last().filter((op) => op.strokeStyle === MAP_COLOR_DEFAULTS.light.cursor)).toHaveLength(0);
+  });
+
+  it('a cursor the viewer already had when the profile was made is drawn at once', () => {
+    const spy = canvasSpy();
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(spy.ctx as never);
+    const f = fakeHost();
+    f.cursor(5000);
+    mount(f.host);
+    expect(tickAt(spy).length).toBeGreaterThan(0);
+  });
+
+  it('is in the dark theme\'s colour after a theme change, and it changes nothing about the playhead or the slider', () => {
+    const spy = canvasSpy();
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(spy.ctx as never);
+    const f = fakeHost();
+    const theme = fakeTheme('light');
+    const { root } = mount(f.host, nb, theme.host);
+    f.progress(1000);
+    const value = root.getAttribute('aria-valuenow');
+    f.cursor(4000);
+    theme.set('dark');
+    expect(spy.calls('stroke').some((op) => op.strokeStyle === MAP_COLOR_DEFAULTS.dark.cursor)).toBe(true);
+    expect(root.getAttribute('aria-valuenow')).toBe(value);
+    expect(f.raw.seek).not.toHaveBeenCalled();
+  });
+
+  it('the scrub bar has the tick too, where there is no graph: hidden, loading or unavailable; it takes no pointer and is not read out', () => {
+    for (const info of [undefined, { status: 'loading', data: null } as ProfileInfo]) {
+      const f = fakeHost(info);
+      const { bar } = mount(f.host, nb, fakeTheme().host, false);
+      const tick = bar.querySelector('.kart3d-scrub-cursor') as HTMLElement;
+      expect(tick.hidden).toBe(true);
+      f.cursor(2500);
+      expect(tick.hidden).toBe(false);
+      expect(tick.style.left).toBe('25%');
+      expect(tick.style.background).not.toBe('');
+      expect(tick.getAttribute('aria-hidden')).toBe('true');
+      f.cursor(20_000); // beyond the length: at the end, never outside the bar
+      expect(tick.style.left).toBe('100%');
+      f.cursor(null);
+      expect(tick.hidden).toBe(true);
+    }
+  });
+
+  it('listens once and stops with the profile', () => {
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(canvasSpy().ctx as never);
+    const f = fakeHost();
+    const { unmount } = mount(f.host);
+    expect(f.cursorListeners.size).toBe(1);
+    unmount();
+    expect(f.cursorListeners.size).toBe(0);
   });
 });

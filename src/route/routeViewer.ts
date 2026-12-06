@@ -7,6 +7,8 @@
  */
 
 import { validateRoute } from '../core/route.js';
+import { assertCursorTarget, buildCursorIndex, resolveCursor } from '../core/cursor.js';
+import type { CursorIndex, CursorTarget, RouteCursor } from '../core/cursor.js';
 import { createEmitter } from '../map/emitter.js';
 import type { Emitter } from '../map/emitter.js';
 import { FlyoverController } from '../flyover/FlyoverController.js';
@@ -54,7 +56,7 @@ export interface RouteViewerOptions extends MapViewerOptions {
   onFrame?: (frame: FlyoverFrame | null) => void;
 }
 
-type ExtraEvents = { progress: FlyoverProgress; cut: CutEvent; profile: ProfileInfo; frame: FlyoverFrame | null };
+type ExtraEvents = { progress: FlyoverProgress; cut: CutEvent; profile: ProfileInfo; frame: FlyoverFrame | null; cursor: RouteCursor | null };
 
 /** The options of `setRoute`. */
 export interface SetRouteOptions {
@@ -94,6 +96,10 @@ export class RouteViewer extends MapViewer {
   /** The validated route the profile is (to be) made of, and whether its load has started. */
   private profileRoute: RouteDocument | null = null;
   private profileStarted = false;
+  /** The host's cursor (`setCursor`), and what finds places on the current route for it (made on first use, forgotten with the route). */
+  private cursor: RouteCursor | null = null;
+  private cursorRoute: RouteDocument | null = null;
+  private cursorIndex: CursorIndex | null | undefined;
   private autoplay = false;
   private readonly viewerDeps: ViewerDeps;
   /** Made on first use: the interface subscribes while the base class is still constructing, before fields exist. */
@@ -169,13 +175,14 @@ export class RouteViewer extends MapViewer {
     return super.getState() as RouteViewerState;
   }
 
-  /** Subscribes to `state` (with the flyover's discrete state), `progress` (throttled), `frame` (every drawn frame, null when the marker is hidden), `cut` (a gap is crossed) and `profile`. Returns the unsubscribe function. */
+  /** Subscribes to `state` (with the flyover's discrete state), `progress` (throttled), `frame` (every drawn frame, null when the marker is hidden), `cut` (a gap is crossed), `profile` and `cursor` (the host's cursor moved or was cleared). Returns the unsubscribe function. */
   override on(event: 'state', listener: (payload: RouteViewerState) => void): () => void;
   override on(event: 'progress', listener: (payload: FlyoverProgress) => void): () => void;
   override on(event: 'frame', listener: (payload: FlyoverFrame | null) => void): () => void;
   override on(event: 'cut', listener: (payload: CutEvent) => void): () => void;
   override on(event: 'profile', listener: (payload: ProfileInfo) => void): () => void;
-  override on(event: 'state' | 'progress' | 'frame' | 'cut' | 'profile', listener: (payload: never) => void): () => void {
+  override on(event: 'cursor', listener: (payload: RouteCursor | null) => void): () => void;
+  override on(event: 'state' | 'progress' | 'frame' | 'cut' | 'profile' | 'cursor', listener: (payload: never) => void): () => void {
     if (event === 'state') return super.on('state', listener as (payload: ViewerState) => void);
     // Someone wants the profile: start it first, so the listener hears the changes after this moment (read the current one with getProfile()).
     if (event === 'profile') this.ensureProfile();
@@ -188,7 +195,8 @@ export class RouteViewer extends MapViewer {
   override off(event: 'frame', listener: (payload: FlyoverFrame | null) => void): void;
   override off(event: 'cut', listener: (payload: CutEvent) => void): void;
   override off(event: 'profile', listener: (payload: ProfileInfo) => void): void;
-  override off(event: 'state' | 'progress' | 'frame' | 'cut' | 'profile', listener: (payload: never) => void): void {
+  override off(event: 'cursor', listener: (payload: RouteCursor | null) => void): void;
+  override off(event: 'state' | 'progress' | 'frame' | 'cut' | 'profile' | 'cursor', listener: (payload: never) => void): void {
     if (event === 'state') super.off('state', listener as (payload: ViewerState) => void);
     else this.extra.off(event, listener as never);
   }
@@ -252,9 +260,47 @@ export class RouteViewer extends MapViewer {
     return this.getState().error?.code === 'webgl_lost';
   }
 
-  /** Back to the start and to the whole-route view. */
+  /** Back to the start and to the whole-route view. Also clears the host's cursor (`setCursor`). */
   stop(): void {
     this.flyover?.stop();
+    this.applyCursor(null);
+  }
+
+  /**
+   * A cursor the host moves: a second marker on the route, unlike the position marker (smaller, another colour), and a tick at the same
+   * distance on the elevation profile, for a host that draws its own graph next to the viewer and wants the place under its pointer
+   * shown. The target is a distance in metres along the route, `{ distance }` (clamped to the route, as `seek` clamps), or a `[lon, lat]`
+   * (snapped to the nearest place on the route). `null` removes it. The camera, the playhead and the playback are never touched, and
+   * nothing is drawn, nothing moves, when there is no route. A `[lon, lat]` further than `CURSOR_MAX_OFFSET_M` (200 m) from the route,
+   * or a NaN, is not a place on the route: nothing is drawn, and a cursor that was there is cleared. `setRoute()` and `stop()` clear it;
+   * play, pause, a detached camera, a host marker, 2D and 3D and a theme change leave it where it is (the theme recolours it). Throws a
+   * `TypeError` for anything but `null`, `{ distance: number }` or `[number, number]`, and leaves the cursor as it was then. Cheap enough
+   * to call on every pointer move (the same place twice is not drawn twice).
+   */
+  setCursor(target: CursorTarget | null): void {
+    assertCursorTarget(target);
+    if (this.destroyed) return;
+    this.applyCursor(target === null ? null : resolveCursor(this.cursorFinder(), target));
+  }
+
+  /** The host's cursor as drawn (`distance` along the route and its `position`, after any snapping or clamping), or null. A copy. */
+  getCursor(): RouteCursor | null {
+    const c = this.cursor;
+    return c ? { distance: c.distance, position: [c.position[0], c.position[1]] } : null;
+  }
+
+  /** Finds places on the current route; made on the first cursor, and again for the next route. Null without a route or with one that has no length. */
+  private cursorFinder(): CursorIndex | null {
+    if (this.cursorIndex === undefined) this.cursorIndex = this.cursorRoute ? buildCursorIndex(this.cursorRoute) : null;
+    return this.cursorIndex;
+  }
+
+  private applyCursor(next: RouteCursor | null): void {
+    const prev = this.cursor;
+    if (prev === next || (prev && next && prev.distance === next.distance && prev.position[0] === next.position[0] && prev.position[1] === next.position[1])) return;
+    this.cursor = next;
+    this.layers?.setCursor(next ? [next.position[0], next.position[1]] : null);
+    this.extra.emit('cursor', this.getCursor());
   }
 
   /** Moves the playhead to a distance in metres along the route (clamped), and the camera with it. */
@@ -299,6 +345,10 @@ export class RouteViewer extends MapViewer {
     this.route = original;
     this.features = features;
     this.drawn = false;
+    // The cursor was a place on the old route: it goes, and the next one is looked up on this one.
+    this.cursorRoute = valid;
+    this.cursorIndex = undefined;
+    this.applyCursor(null);
     this.flyover?.setRoute(valid);
     this.startProfile(valid);
     this.notifyRouteChange(); // the route card; before the fit below, which leaves the route clear of it
@@ -367,6 +417,9 @@ export class RouteViewer extends MapViewer {
     this.flyover = null;
     this.hostMarker?.destroy(); // the host's element is taken off the map before the map is removed
     this.hostMarker = null;
+    this.cursor = null;
+    this.cursorRoute = null;
+    this.cursorIndex = undefined;
     this.extraEmitter?.clear();
     this.layers?.destroy();
     this.layers = null;

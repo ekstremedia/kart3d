@@ -42,6 +42,20 @@ async function main(): Promise<void> {
   const onFrame = query.marker ? (frame: unknown): void => void (firstFrames.length < FIRST_FRAMES_KEPT && firstFrames.push(frame)) : undefined;
   const viewer = createRouteViewer($('map'), { basemap: 'topo', mode: '3d', controls: query.controls, theme: themeSwitch.choice, marker, onFrame });
   themeSwitch.onChange((choice) => viewer.setTheme(choice));
+  // ?cursor=1: a slider outside the viewer moves the viewer's cursor along the route, as a host's own graph would (docs/api.md, "A cursor you move").
+  if (query.cursor) {
+    const slider = $<HTMLInputElement>('demo-cursor');
+    const readout = $('demo-cursor-out');
+    $('demo-cursor-bar').hidden = false;
+    slider.addEventListener('input', () => {
+      const length = viewer.getFlyover()?.length_m ?? 0;
+      viewer.setCursor(length > 0 ? { distance: (Number(slider.value) / Number(slider.max)) * length } : null);
+    });
+    $('demo-cursor-clear').addEventListener('click', () => viewer.setCursor(null));
+    viewer.on('cursor', (cursor) => {
+      readout.textContent = cursor ? `${Math.round(cursor.distance)} m` : 'av';
+    });
+  }
   // For the browser checks in demo/scripts/verify.mjs.
   // (`createRouteViewer` too, so the checks can open and close viewers on their own elements.)
   // (`createArrow` and `firstFrames` too, for the marker checks.)

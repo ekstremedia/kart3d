@@ -3,6 +3,7 @@ import type { Kart3dViewer, Kart3dViewerInstance, Kart3dViewerProps } from '../.
 import type { RouteViewer } from '../../src/route/routeViewer.js';
 import type { CutEvent, FlyoverFrame, FlyoverProgress } from '../../src/flyover/types.js';
 import type { HostMarker } from '../../src/map/hostMarker.js';
+import type { CursorTarget, RouteCursor } from '../../src/core/cursor.js';
 import type { RouteViewerState, ViewerError } from '../../src/map/viewer.js';
 import type { ProfileInfo } from '../../src/terrain/profileLoader.js';
 
@@ -42,6 +43,16 @@ describe('the exported prop and instance types', () => {
     expectTypeOf<Props['route']>().toExtend<Kart3dViewerProps['route']>();
     expectTypeOf<Kart3dViewerProps['marker']>().toEqualTypeOf<HostMarker | null | undefined>();
     expectTypeOf<Props['marker']>().toExtend<Kart3dViewerProps['marker']>();
+    expectTypeOf<Kart3dViewerProps['cursor']>().toEqualTypeOf<CursorTarget | null | undefined>();
+    expectTypeOf<Props['cursor']>().toExtend<Kart3dViewerProps['cursor']>();
+  });
+
+  it('the viewer\'s cursor methods and event are typed', () => {
+    expectTypeOf<RouteViewer['setCursor']>().parameter(0).toEqualTypeOf<CursorTarget | null>();
+    expectTypeOf<RouteViewer['getCursor']>().returns.toEqualTypeOf<RouteCursor | null>();
+    expectTypeOf<{ distance: number }>().toExtend<CursorTarget>();
+    expectTypeOf<[number, number]>().toExtend<CursorTarget>();
+    expectTypeOf<RouteCursor['position']>().toEqualTypeOf<[lon: number, lat: number]>();
   });
 
   it('a template ref gives the viewer, null until it exists', () => {
