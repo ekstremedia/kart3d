@@ -78,14 +78,21 @@ describe('the length of a flyover: clamp(km x 16 s, 60 s, 300 s)', () => {
       }
       return seconds;
     };
-    expect(timeToEnd(5000, 1)).toBeGreaterThanOrEqual(80);
-    expect(timeToEnd(5000, 1)).toBeLessThanOrEqual(81);
-    expect(timeToEnd(5000, 2)).toBeGreaterThanOrEqual(40);
-    expect(timeToEnd(5000, 2)).toBeLessThanOrEqual(41);
-    expect(timeToEnd(500, 1)).toBeGreaterThanOrEqual(60);
-    expect(timeToEnd(500, 1)).toBeLessThanOrEqual(61);
-    expect(timeToEnd(60_000, 1)).toBeGreaterThanOrEqual(300);
-    expect(timeToEnd(60_000, 1)).toBeLessThanOrEqual(301);
+    // Whole seconds, so a route that takes N s ends within the (N, N + 1] second that is counted.
+    const taken = {
+      km5At1x: timeToEnd(5000, 1),
+      km5At2x: timeToEnd(5000, 2),
+      m500At1x: timeToEnd(500, 1),
+      km60At1x: timeToEnd(60_000, 1),
+    };
+    expect(taken.km5At1x).toBeGreaterThanOrEqual(80);
+    expect(taken.km5At1x).toBeLessThanOrEqual(81);
+    expect(taken.km5At2x).toBeGreaterThanOrEqual(40);
+    expect(taken.km5At2x).toBeLessThanOrEqual(41);
+    expect(taken.m500At1x).toBeGreaterThanOrEqual(60);
+    expect(taken.m500At1x).toBeLessThanOrEqual(61);
+    expect(taken.km60At1x).toBeGreaterThanOrEqual(300);
+    expect(taken.km60At1x).toBeLessThanOrEqual(301);
   });
 
   it('the state reports it, and the route length, with no playback yet', () => {

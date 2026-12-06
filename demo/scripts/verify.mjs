@@ -974,7 +974,7 @@ console.log('\n== 6. The flyover and the elevation profile (real tiles) ==');
   const v1 = Number(await page.locator('.kart3d-profile').getAttribute('aria-valuenow'));
   await sleep(page, 1500);
   const v2 = Number(await page.locator('.kart3d-profile').getAttribute('aria-valuenow'));
-  check('the profile marker follows the flyover (the slider value grows)', v2 > v1 + 100, `${v1} -> ${v2}`);
+  check('the profile marker follows the flyover (the slider value grows)', v2 > v1 + 50, `${v1} -> ${v2}`);
 
   // Pause and resume.
   await page.getByRole('button', { name: 'Pause', exact: true }).click();
@@ -985,7 +985,7 @@ console.log('\n== 6. The flyover and the elevation profile (real tiles) ==');
   await page.getByRole('button', { name: 'Spill av', exact: true }).click();
   await sleep(page, 2500);
   const pc = await flyoverOf(page);
-  check('resume continues from the same metre, not from zero', pc.playing && pc.progress_m > pa.progress_m + 150 && pc.progress_m < pa.progress_m + 500, `${pa.progress_m.toFixed(0)} -> ${pc.progress_m.toFixed(0)}`);
+  check('resume continues from the same metre, not from zero', pc.playing && pc.progress_m > pa.progress_m + 75 && pc.progress_m < pa.progress_m + 250, `${pa.progress_m.toFixed(0)} -> ${pc.progress_m.toFixed(0)}`);
 
   // Speeds.
   const rates = {};
@@ -1030,7 +1030,7 @@ console.log('\n== 6. The flyover and the elevation profile (real tiles) ==');
   check('«Fortsett» eases back first: the playhead has not moved from the same metre 350 ms later', rp.playing && Math.abs(rp.progress_m - mp.progress_m) < 1, `${mp.progress_m.toFixed(1)} -> ${rp.progress_m.toFixed(1)}`);
   await sleep(page, 3000);
   const rq = await flyoverOf(page);
-  check('then the flyover goes on from that metre, and «Fortsett» is gone', rq.progress_m > mp.progress_m + 150 && !rq.pausedByUser && !(await resumeBtn.isVisible()), `${mp.progress_m.toFixed(0)} -> ${rq.progress_m.toFixed(0)}`);
+  check('then the flyover goes on from that metre, and «Fortsett» is gone', rq.progress_m > mp.progress_m + 75 && !rq.pausedByUser && !(await resumeBtn.isVisible()), `${mp.progress_m.toFixed(0)} -> ${rq.progress_m.toFixed(0)}`);
   await page.screenshot({ path: join(OUT, '12-after-manual.png') });
 
   // Wheel zoom is a manual move too.
@@ -1158,7 +1158,7 @@ console.log('\n== 6. The flyover and the elevation profile (real tiles) ==');
   await page.getByRole('button', { name: 'Stopp', exact: true }).click();
 
   // End: the playhead reaches the end and stops.
-  await page.evaluate(`${V}.setSpeed(4); ${V}.seek(${V}.getFlyover().length_m - 300); ${V}.play()`);
+  await page.evaluate(`${V}.setSpeed(8); ${V}.seek(${V}.getFlyover().length_m - 300); ${V}.play()`);
   await page.waitForFunction(`${V}.getFlyover().ended`, null, { timeout: 15000 });
   const end = await flyoverOf(page);
   check('playing to the end stops there: ended, not playing, progress = length', end.ended && !end.playing && Math.abs(end.progress_m - end.length_m) < 1, JSON.stringify({ ended: end.ended, p: end.progress_m }));
@@ -1238,7 +1238,7 @@ console.log('\n== 7. A gap in the route is a cut, never a flight across it ==');
   check('the profile has a break at the gap (one segment ends, the next begins) and its heights come from the terrain', prof.breaks === 1 && prof.source === 'terrain', JSON.stringify(prof));
   const flyLen = (await flyoverOf(page)).length_m;
   check('the route length is the two stretches added: the gap has no length', Math.abs(flyLen - (1668 + 2224)) < 40, `${flyLen.toFixed(0)} m`);
-  await page.evaluate(`${V}.setSpeed(4); ${V}.play()`);
+  await page.evaluate(`${V}.setSpeed(8); ${V}.play()`);
   await page.waitForFunction(`${V}.getFlyover().ended`, null, { timeout: 40000 });
   const r = await page.evaluate(() => ({ cuts: window.__cuts, samples: window.__samples, fade: window.__fade, flyover: window.kart3dDemo.viewer.getFlyover() }));
   const onA = (p) => Math.abs(p[0] - A.lon) < 2e-4 && p[1] >= A.lat0 - 1e-4 && p[1] <= A.lat1 + 1e-4;
@@ -1363,7 +1363,7 @@ console.log('\n== 9. Terrain host blocked: the flyover still plays, flat ==');
   await sleep(page, 3500);
   const fly = await flyoverOf(page);
   const cam = await page.evaluate(`(() => { const m = ${MAP}; const c = m.getCenter(); const f = ${V}.getFlyover(); return { off: Math.hypot((c.lng - f.position[0]) * 111195 * Math.cos(f.position[1] * Math.PI / 180), (c.lat - f.position[1]) * 111195), pitch: m.getPitch(), zoom: m.getZoom(), mode: ${V}.getState().mode }; })()`);
-  check('flat flight: it plays (progress grows), the map is in 2D at pitch 0 centred on the playhead', fly.playing && fly.progress_m > 100 && cam.mode === '2d' && cam.pitch === 0 && cam.off < 40, JSON.stringify({ p: fly.progress_m, ...cam }));
+  check('flat flight: it plays (progress grows), the map is in 2D at pitch 0 centred on the playhead', fly.playing && fly.progress_m > 50 && cam.mode === '2d' && cam.pitch === 0 && cam.off < 40, JSON.stringify({ p: fly.progress_m, ...cam }));
   await page.screenshot({ path: join(OUT, '14-flat-flight.png') });
   await page.getByRole('button', { name: 'Pause', exact: true }).click();
   // A route that has heights gets its profile from them, even with the terrain host blocked.
@@ -1698,7 +1698,7 @@ for (const { name, size, mobile, dpr, box } of SHELL_SIZES) {
   const north = await introspect(page);
   check('compass: a press turns north up and keeps the tilt', Math.abs(north.bearing) < 0.5 && Math.abs(north.pitch - 55) < 1, `bearing ${north.bearing.toFixed(1)} pitch ${north.pitch.toFixed(1)}`);
   // The needle follows the bearing during a flyover too (the camera turns with the route).
-  await page.evaluate(`${V}.setSpeed(4); ${V}.seek(0); ${V}.play()`);
+  await page.evaluate(`${V}.setSpeed(8); ${V}.seek(0); ${V}.play()`); // 8x is the ground speed the old 4x had: the bearing turns as far in 4 s
   const samples = [];
   for (let i = 0; i < 8; i++) {
     await sleep(page, 500);
@@ -2063,8 +2063,9 @@ for (const { name, size, mobile, dpr, box } of HELP_SIZES) {
   await key(',');
   await key(',');
   await key(',');
+  await key(',');
   await key('.');
-  check('keyboard: back to 1×', (await fl()).speed === 1);
+  check('keyboard: back to 1× (8 down to 0.5 in four steps, then one up)', (await fl()).speed === 1);
   await key('k');
   await page.waitForTimeout(500);
   await key('s');
@@ -2851,7 +2852,7 @@ console.log('\n== 19. A host-shaped route (2000 vertices, two segments, a drive,
   check('the host\'s tokens are worn: the oklch() accent (buttons and walked line), the color-mix() surface and the font', (await asRgb(wear.pressed)) === wantAccent && wear.walked === wantAccent && /color-mix|oklab|color\(/.test(wear.surface) && /Inter Variable/.test(wear.font) && wear.theme === 'dark', JSON.stringify({ ...wear, wantAccent }));
   await page.screenshot({ path: join(OUT, '23-host-shaped.png') });
   // The whole flight: one cut at the gap, and the playhead never between the two segments.
-  await page.evaluate(`${V}.setSpeed(4); ${V}.play()`);
+  await page.evaluate(`${V}.setSpeed(8); ${V}.play()`);
   const midFlight = await timeShapedIn(page);
   await page.waitForFunction(`${V}.getFlyover().ended`, null, { timeout: 60000 });
   const r = await page.evaluate(() => ({ cuts: window.__cuts, samples: window.__samples, flyover: window.kart3dDemo.viewer.getFlyover() }));

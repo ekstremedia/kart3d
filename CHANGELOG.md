@@ -26,7 +26,8 @@ The first release.
 
 ### Changed
 
-- **The flyover's base pace is halved, and there is an 8× step.** The whole route now takes 16 s per km at 1× (was 8), never less than 60 s (was 30) and never more than 300 s (was 150): 5 km takes 80 s, 500 m take 60 s and 60 km take 300 s. The new 1× is the old 0.5×, so the speeds are 0.5×, 1×, 2×, 4× and 8× (`setSpeed(8)` is accepted; any other number is still a `RangeError`), and the speed list, the `,` and `.` keys and the help follow. The drive camera's pull-back still follows the speed over the ground, so at the new 1× it sits where the old 0.5× had it.
+- **The flyover's base pace is halved** (the new 1× is the old 0.5×): the whole route takes 16 s per km at 1× (was 8), never less than 60 s (was 30) and never more than 300 s (was 150), so 5 km takes 80 s, 500 m take 60 s and 60 km take 300 s. The drive camera's pull-back still follows the speed over the ground, so at the new 1× it sits where the old 0.5× had it.
+- **An 8× speed step is added.** `setSpeed(8)` is accepted (any other number is still a `RangeError`), and the speed list, the `,` and `.` keys and the help show it: 0.5×, 1×, 2×, 4×, 8×.
 
 ### Known limits
 

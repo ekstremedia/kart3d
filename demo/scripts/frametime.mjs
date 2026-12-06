@@ -1,9 +1,9 @@
 // Frame times of the flyover in headless Chrome on this machine (real GPU), for docs/performance.md.
 //
 //   npm run build && npm --prefix demo run build
-//   npm --prefix demo run frametime            (about 6 minutes: it plays the routes to the end)
+//   npm --prefix demo run frametime            (about 6 minutes: it plays the routes to the end; at 2x the 5 km walk takes 40 s, the 20 km bike ride and the 60 km drive 150 s each, and at 8x a quarter of that)
 //
-// For each of the 5 km walk, the 20 km bike and the 60 km drive (with the drive preset), at 1x and at 4x, it opens the demo, drops the route's
+// For each of the 5 km walk, the 20 km bike and the 60 km drive (with the drive preset), at 2x and at 8x (the ground speeds the numbers in docs/performance.md were measured at, when they were called 1x and 4x), it opens the demo, drops the route's
 // GPX file, waits for the map to settle, plays the flyover to the end, and records the interval between
 // requestAnimationFrame callbacks (a loop of its own, started with the playback). It prints the
 // median, 95th and 99th percentile, the longest, and the share of frames over 33.4 ms (a missed
@@ -12,7 +12,7 @@
 // This measures the page on a desktop GPU. It says nothing about a phone.
 //
 // Env: CHROME (default macOS Google Chrome), W, H, DPR (viewport, default 1280x800 @1),
-//      ONLY (a case name, e.g. "bike20 4x", to run one), BASE (a running dev server).
+//      ONLY (a case name, e.g. "bike20 8x", to run one), BASE (a running dev server).
 import { chromium } from 'playwright-core';
 import { preview } from 'vite';
 import { readFileSync } from 'node:fs';
@@ -30,13 +30,13 @@ const URL_ = process.env.BASE ?? server.resolvedUrls.local[0];
 const V = 'window.kart3dDemo.viewer';
 
 const cases = [
-  { name: 'walk5 1x', file: 'synthetic-walk-5km.gpx', speed: 1 },
-  { name: 'walk5 4x', file: 'synthetic-walk-5km.gpx', speed: 4 },
-  { name: 'bike20 1x', file: 'synthetic-bike-20km.gpx', speed: 1 },
-  { name: 'bike20 4x', file: 'synthetic-bike-20km.gpx', speed: 4 },
+  { name: 'walk5 2x', file: 'synthetic-walk-5km.gpx', speed: 2 },
+  { name: 'walk5 8x', file: 'synthetic-walk-5km.gpx', speed: 8 },
+  { name: 'bike20 2x', file: 'synthetic-bike-20km.gpx', speed: 2 },
+  { name: 'bike20 8x', file: 'synthetic-bike-20km.gpx', speed: 8 },
   // The drive preset (a GPX file carries no activity: the demo's «Type tur» selector sets it before the file is dropped).
-  { name: 'drive60 1x', file: 'synthetic-drive-60km.gpx', speed: 1, activity: 'drive' },
-  { name: 'drive60 4x', file: 'synthetic-drive-60km.gpx', speed: 4, activity: 'drive' },
+  { name: 'drive60 2x', file: 'synthetic-drive-60km.gpx', speed: 2, activity: 'drive' },
+  { name: 'drive60 8x', file: 'synthetic-drive-60km.gpx', speed: 8, activity: 'drive' },
 ].filter((c) => !process.env.ONLY || c.name === process.env.ONLY);
 
 const browser = await chromium.launch({ executablePath: CHROME, headless: true, args: ['--enable-webgl', '--ignore-gpu-blocklist'] });
