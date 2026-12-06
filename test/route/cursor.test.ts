@@ -345,3 +345,59 @@ describe('setCursor: the theme and a host marker', () => {
     expect(viewer.getCursor()?.distance).toBe(1000);
   });
 });
+
+describe('setCursor: the same rig as the position marker, a route near itself, and a lost style', () => {
+  const ROUND_SOURCE = 'kart3d-route-position';
+  const roundAt = (map: FakeMap): number[][] =>
+    (map.getSource(ROUND_SOURCE) as unknown as { data: { features: Array<{ geometry: { coordinates: number[] } }> } }).data.features.map((f) => f.geometry.coordinates);
+
+  it('seek(d) puts the position marker exactly where setCursor({ distance: d }) puts the cursor', () => {
+    const { viewer, map, drawn } = setup({ route: NORTH });
+    for (const d of [0, 10, 1234, 2999.5, 3000]) {
+      viewer.seek(d);
+      viewer.setCursor({ distance: d });
+      expect(roundAt(map)).toEqual(drawn());
+    }
+  });
+
+  it('a route that passes near itself (out and back, 20 m apart): a [lon, lat] snaps to the nearer pass, so the host should send a distance when it knows it', () => {
+    // 2 km north along lon 10, a step 20 m east, 2 km back south: the pass home is 2020 m on the way.
+    const out = north(10, 60, 2000);
+    const eastLon = eastOf(20, latAt(2000));
+    const back = out.map((c): Coord => [eastLon, c[1], c[2]]).reverse();
+    const { viewer } = setup({ route: doc([[...out, ...back]]) });
+    viewer.setCursor([eastOf(5, latAt(1500)), latAt(1500)]);
+    expect(viewer.getCursor()?.distance).toBeCloseTo(1500, -1);
+    viewer.setCursor([eastLon - (eastLon - 10) * 0.25, latAt(1500)]);
+    const home = viewer.getCursor()?.distance as number;
+    expect(home).toBeGreaterThan(2400);
+    expect(home).toBeCloseTo(2000 + 20 + 500, -1);
+    // A distance is not guessed at: the same place on the way out, by distance.
+    viewer.setCursor({ distance: 1500 });
+    expect(viewer.getCursor()?.distance).toBe(1500);
+  });
+
+  it('is drawn again when the style is made again: set while the map had no style, or lost with it', () => {
+    const { viewer, map, drawn } = setup({ route: NORTH });
+    viewer.setCursor({ distance: 1000 });
+    const first = drawn();
+    map.loseContext();
+    viewer.setCursor({ distance: 2000 });
+    const second = viewer.getCursor()?.position as [number, number];
+    // MapLibre makes the style again; its sources start empty.
+    (map.getSource(CURSOR_SOURCE) as unknown as { setData(d: unknown): void }).setData({ type: 'FeatureCollection', features: [] });
+    expect(drawn()).toEqual([]);
+    map.restoreContext();
+    expect(drawn()).toEqual([second]);
+    expect(drawn()).not.toEqual(first);
+  });
+
+  it('a cleared cursor stays cleared after the style is made again', () => {
+    const { viewer, map, drawn } = setup({ route: NORTH });
+    viewer.setCursor({ distance: 1000 });
+    map.loseContext();
+    viewer.setCursor(null);
+    map.restoreContext();
+    expect(drawn()).toEqual([]);
+  });
+});

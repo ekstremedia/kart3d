@@ -367,8 +367,12 @@ export class RouteViewer extends MapViewer {
   }
 
   protected override onStyleReady(): void {
+    const drawnBefore = this.drawn;
     this.draw();
     this.layers?.syncPositionMarker(); // a visibility set while the map had no style
+    // A style made again (a lost graphics context): its sources start empty, and the cursor may have been set or cleared meanwhile. The first
+    // drawing has just put the cursor on the map (`RouteLayers.set`), so it is not written twice.
+    if (drawnBefore) this.layers?.syncCursor();
   }
 
   /** The theme changed (or was asked for again): the route and the walked line take the colours the host's variables give now. */

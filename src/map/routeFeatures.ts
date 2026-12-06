@@ -25,7 +25,8 @@ export interface LineFeature {
 
 export interface EndFeature {
   type: 'Feature';
-  properties: { kind: 'start' | 'end' };
+  /** `start` and `end` are filtered by the end-point layers; `cursor` and the position marker's point have a source of their own. */
+  properties: { kind: 'start' | 'end' | 'cursor' };
   geometry: { type: 'Point'; coordinates: Position };
 }
 

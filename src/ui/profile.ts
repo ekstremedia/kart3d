@@ -261,7 +261,7 @@ export function mountProfile(viewer: ProfileHost, parent: HTMLElement, strings: 
     dirty = true;
     draw();
   });
-  // The host's cursor: a tick, nothing more. It changes at the host's pointer rate, so only what shows it is redrawn.
+  // The host's cursor: a tick, nothing more. It runs the full draw() (the canvas is painted again, as for the playhead); it is not throttled.
   const offCursor = viewer.on('cursor', (next) => {
     cursor_m = next ? next.distance : null;
     draw();

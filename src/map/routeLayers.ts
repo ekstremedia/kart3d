@@ -102,9 +102,14 @@ export class RouteLayers {
   private drawCursor(): void {
     const lonLat = this.cursor;
     const data: PointCollection = lonLat
-      ? { type: 'FeatureCollection', features: [{ type: 'Feature', properties: { kind: 'end' }, geometry: { type: 'Point', coordinates: lonLat } }] }
+      ? { type: 'FeatureCollection', features: [{ type: 'Feature', properties: { kind: 'cursor' }, geometry: { type: 'Point', coordinates: lonLat } }] }
       : EMPTY_POINTS;
     this.source(ROUTE_SOURCE_IDS.cursor)?.setData(data);
+  }
+
+  /** Draws the cursor again from what `setCursor` last gave (a style that was lost and made again has an empty source). Does nothing before the route is drawn. */
+  syncCursor(): void {
+    if (this.added) this.drawCursor();
   }
 
   /**
