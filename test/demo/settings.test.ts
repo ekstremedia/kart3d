@@ -19,7 +19,17 @@ function fakeStorage(initial: Record<string, string> = {}, throws = false) {
 
 describe('parseQuery', () => {
   it('has the controls on, no frame-time readout and no forced theme by default', () => {
-    expect(parseQuery('')).toEqual({ controls: true, hud: false, theme: null, marker: false, markerStart: false, markerTurn: true, cursor: false });
+    expect(parseQuery('')).toEqual({ controls: true, hud: false, theme: null, marker: false, markerLayer: false, antialias: false, markerStart: false, markerTurn: true, cursor: false });
+  });
+
+  it('gives the viewer the page\'s own 3D arrow only with marker=layer (and not at the same time as the DOM arrow), and antialias only with antialias=1', () => {
+    expect(parseQuery('?marker=layer')).toMatchObject({ markerLayer: true, marker: false });
+    expect(parseQuery('?marker=arrow')).toMatchObject({ markerLayer: false, marker: true });
+    expect(parseQuery('?marker=Layer').markerLayer).toBe(false);
+    expect(parseQuery('?marker=').markerLayer).toBe(false);
+    expect(parseQuery('?antialias=1').antialias).toBe(true);
+    expect(parseQuery('?antialias=0').antialias).toBe(false);
+    expect(parseQuery('?antialias=true').antialias).toBe(false);
   });
 
   it('adds the cursor slider only with cursor=1', () => {
@@ -59,7 +69,7 @@ describe('parseQuery', () => {
   });
 
   it('reads the options together', () => {
-    expect(parseQuery('?controls=0&hud=1&theme=dark')).toEqual({ controls: false, hud: true, theme: 'dark', marker: false, markerStart: false, markerTurn: true, cursor: false });
+    expect(parseQuery('?controls=0&hud=1&theme=dark')).toEqual({ controls: false, hud: true, theme: 'dark', marker: false, markerLayer: false, antialias: false, markerStart: false, markerTurn: true, cursor: false });
   });
 });
 

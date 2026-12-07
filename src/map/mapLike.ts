@@ -97,6 +97,12 @@ export interface MapLike {
    * has no style (a lost graphics context) and returns the map.
    */
   redraw(): unknown;
+  /**
+   * Asks for one more draw of the map in its next animation frame: a custom layer is drawn only when the map is. Any number of calls
+   * before that frame are one draw. MapLibre 6.21 returns nothing, and does not throw while the graphics context is lost (seen on the
+   * real map, both). The viewer calls it for a layer marker when the playhead moves and nothing else would draw.
+   */
+  triggerRepaint(): void;
   getContainer(): { clientWidth: number; clientHeight: number };
   /** The element the map's own gestures listen on (wheel, touch, mouse). */
   getCanvasContainer(): { addEventListener(type: string, listener: (event: any) => void, options?: any): void; removeEventListener(type: string, listener: (event: any) => void, options?: any): void };

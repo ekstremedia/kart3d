@@ -1,5 +1,5 @@
 // What the demo reads from its address and from its own storage: the options of the address (?controls=0, ?hud=1,
-// ?theme=..., ?marker=arrow, ?cursor=1) and the visitor's theme choice. Plain data in, plain data out, so it runs and is tested in Node (test/demo/).
+// ?theme=..., ?marker=arrow, ?marker=layer, ?antialias=1, ?cursor=1) and the visitor's theme choice. Plain data in, plain data out, so it runs and is tested in Node (test/demo/).
 // The library never reads or writes storage; the demo may, for its own choice only.
 
 /** The demo's theme choice. `auto` follows the visitor's system setting (the viewer's `theme: 'auto'`). */
@@ -20,7 +20,11 @@ export interface DemoQuery {
   theme: ThemeChoice | null;
   /** `?marker=arrow` gives the viewer an arrow element of the page's own as its marker, in place of the round one (`marker` option). */
   marker: boolean;
-  /** `?markerStart=1` (with `marker=arrow`) shows the arrow at the start of the route while nothing plays (`showAtStart`). */
+  /** `?marker=layer` gives the viewer a plain shaded 3D arrow the page draws itself in the map's WebGL pass (`marker: { layer }`), in place of the round one. */
+  markerLayer: boolean;
+  /** `?antialias=1` makes the map's WebGL context with `antialias` (the `antialias` option), which smooths the 3D arrow's edges. */
+  antialias: boolean;
+  /** `?markerStart=1` (with `marker=arrow` or `marker=layer`) shows the marker at the start of the route while nothing plays (`showAtStart`). */
   markerStart: boolean;
   /** `?markerTurn=0` (with `marker=arrow`) leaves the turning to the page: the arrow is not rotated by the viewer (`turn: false`). */
   markerTurn: boolean;
@@ -40,6 +44,8 @@ export function parseQuery(search: string): DemoQuery {
     hud: query.get('hud') === '1',
     theme: isThemeChoice(theme) ? theme : null,
     marker: query.get('marker') === 'arrow',
+    markerLayer: query.get('marker') === 'layer',
+    antialias: query.get('antialias') === '1',
     markerStart: query.get('markerStart') === '1',
     markerTurn: query.get('markerTurn') !== '0',
     cursor: query.get('cursor') === '1',

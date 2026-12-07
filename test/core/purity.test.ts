@@ -57,7 +57,7 @@ describe('core/ stays pure', () => {
 
   it('has the files of the architecture', () => {
     const names = sources.map((s) => s.name).sort();
-    expect(names).toEqual(['cameraPath.ts', 'clock.ts', 'cursor.ts', 'geometry.ts', 'gpx.ts', 'presets.ts', 'profile.ts', 'route.ts', 'stats.ts', 'terrain.ts', 'trim.ts', 'xml.ts']);
+    expect(names).toEqual(['cameraPath.ts', 'clock.ts', 'cursor.ts', 'geometry.ts', 'gpx.ts', 'markerPose.ts', 'presets.ts', 'profile.ts', 'route.ts', 'stats.ts', 'terrain.ts', 'trim.ts', 'xml.ts']);
   });
 
   for (const [label, pattern] of FORBIDDEN) {

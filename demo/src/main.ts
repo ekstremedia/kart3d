@@ -6,6 +6,7 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import 'kart3d/style.css';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import { createArrow } from './arrow';
+import { createLayerArrow } from './layerArrow';
 import { watchDrops } from './dropFiles';
 import { createErrorReporter } from './errors';
 import { EXAMPLE_ROUTE_URL } from './example';
@@ -25,7 +26,8 @@ const FIRST_FRAMES_KEPT = 5;
 // The options of the address: ?controls=0 hides the built-in controls (credits and messages stay), for checking the headless
 // mode; ?hud=1 shows rolling frame times (for reading the numbers off a phone, docs/performance.md); ?theme=light|dark|auto
 // forces a theme for this visit (for checks and screenshots; it is not remembered); ?marker=arrow puts the page's own arrow on the
-// route (?markerStart=1 shows it at the start, ?markerTurn=0 does not let the viewer turn it).
+// route (?markerStart=1 shows it at the start, ?markerTurn=0 does not let the viewer turn it); ?marker=layer puts a plain shaded 3D arrow,
+// drawn by the page in the map's own WebGL pass, on the route instead (?markerStart=1 works too); ?antialias=1 smooths its edges.
 const query = parseQuery(location.search);
 const storage = browserStorage();
 // The page's chrome gets its theme at once; the viewer gets the same one when it is made, and each later choice.
@@ -35,12 +37,18 @@ if (query.hud) startHud(document.querySelector('.demo-bar') as Element);
 async function main(): Promise<void> {
   const { createRouteViewer, parseGpxInWorker, MAX_GPX_SIZE, GpxError, RouteError } = await import('kart3d/route');
   // ?marker=arrow: the page's own arrow in place of the round marker (see arrow.ts, and docs/api.md, "A marker of your own").
-  const marker = query.marker ? { element: createArrow(), turn: query.markerTurn, showAtStart: query.markerStart } : null;
+  // ?marker=layer: the page's own 3D arrow, drawn in the map's WebGL pass (see layerArrow.ts, and docs/api.md, "A 3D marker of your own").
+  const layerArrow = query.markerLayer ? createLayerArrow() : null;
+  const marker = layerArrow
+    ? { layer: layerArrow.layer, showAtStart: query.markerStart }
+    : query.marker
+      ? { element: createArrow(), turn: query.markerTurn, showAtStart: query.markerStart }
+      : null;
   // The frames the viewer sends before the page could listen with `on('frame')` (the route's first one is drawn while it is made): kept
   // for the browser checks, the first few only.
   const firstFrames: unknown[] = [];
-  const onFrame = query.marker ? (frame: unknown): void => void (firstFrames.length < FIRST_FRAMES_KEPT && firstFrames.push(frame)) : undefined;
-  const viewer = createRouteViewer($('map'), { basemap: 'topo', mode: '3d', controls: query.controls, theme: themeSwitch.choice, marker, onFrame });
+  const onFrame = marker ? (frame: unknown): void => void (firstFrames.length < FIRST_FRAMES_KEPT && firstFrames.push(frame)) : undefined;
+  const viewer = createRouteViewer($('map'), { basemap: 'topo', mode: '3d', controls: query.controls, theme: themeSwitch.choice, marker, onFrame, antialias: query.antialias });
   themeSwitch.onChange((choice) => viewer.setTheme(choice));
   // ?cursor=1: a slider outside the viewer moves the viewer's cursor along the route, as a host's own graph would (docs/api.md, "A cursor you move").
   if (query.cursor) {
@@ -59,7 +67,8 @@ async function main(): Promise<void> {
   // For the browser checks in demo/scripts/verify.mjs.
   // (`createRouteViewer` too, so the checks can open and close viewers on their own elements.)
   // (`createArrow` and `firstFrames` too, for the marker checks.)
-  (window as unknown as { kart3dDemo: unknown }).kart3dDemo = { viewer, createRouteViewer, createArrow, firstFrames };
+  // (`layerArrow` too, the 3D arrow's own counters and its last pose, for the layer marker checks.)
+  (window as unknown as { kart3dDemo: unknown }).kart3dDemo = { viewer, createRouteViewer, createArrow, createLayerArrow, layerArrow, firstFrames };
 
   // An error is shown where the visitor is looking: in the dialog while it is open, in the page's box otherwise.
   const dialogElement = $<HTMLDialogElement>('demo-dialog');

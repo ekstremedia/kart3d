@@ -11,7 +11,7 @@
  * need Vue's compiler in the library build, for a component that is one `<div>`.
  *
  * Only `route`, `basemap`, `mode`, `theme`, `marker` and `cursor` are followed after the viewer exists. `strings`,
- * `profile`, `controls`, `fullscreen`, `autoplay`, `sources` and `drawBudget` are read once, when the viewer is
+ * `profile`, `controls`, `fullscreen`, `autoplay`, `antialias`, `sources` and `drawBudget` are read once, when the viewer is
  * made; give the component a new `:key` to make a new viewer with new values.
  */
 
@@ -55,12 +55,17 @@ export interface Kart3dViewerProps {
   profile?: boolean;
   /**
    * Your own marker in place of the round one: a DOM element kart3d puts at the playhead, on the ground, flat on the map and turned to
-   * the route's course (`HostMarker`). A new object, a new `element`, `turn` or `showAtStart` calls `setMarker` (a change to the
+   * the route's course, or a 3D thing you draw in the map's WebGL pass (`{ layer }`) (`HostMarker`). A new object, a new `element`, `layer`, `turn` or `showAtStart` calls `setMarker` (a change to the
    * fields of a reactive object is seen; a plain object that is mutated is not: give a new one); `null` brings the round marker
    * back. Give the element to kart3d (make it with `document.createElement` or from a template ref that Vue does not render): it
    * is moved into the map.
    */
   marker?: HostMarker | null;
+  /**
+   * Smooth the edges of what is drawn in 3D, which matters for a `marker` with a `layer` (the map's WebGL context is made with
+   * `antialias`). Default false. Read once: it is fixed for the life of the viewer, so give the component a new `:key` to change it.
+   */
+  antialias?: boolean;
   /**
    * A cursor the host moves (`RouteViewer.setCursor`): `{ distance }` in metres along the route, `[lon, lat]` snapped to the nearest
    * place on it, or null for none. A second marker on the map and a tick on the elevation profile; the camera and the playback are
@@ -119,6 +124,8 @@ export function defineKart3dViewer(loadEngine: () => Promise<RouteEngine>) {
       // `default: undefined` keeps the viewer's own default (a Boolean prop would otherwise be false when left out).
       profile: { type: Boolean, default: undefined },
       marker: { type: Object as PropType<HostMarker | null>, default: null },
+      // `default: undefined` keeps the viewer's own default (false).
+      antialias: { type: Boolean, default: undefined },
       cursor: { type: [Object, Array] as PropType<CursorTarget | null>, default: null },
       controls: { type: Boolean, default: true },
       fullscreen: { type: Boolean, default: true },
@@ -172,6 +179,7 @@ export function defineKart3dViewer(loadEngine: () => Promise<RouteEngine>) {
         if (props.sources) options.sources = props.sources;
         if (props.drawBudget !== undefined) options.drawBudget = props.drawBudget;
         if (props.marker) options.marker = toRaw(props.marker);
+        if (props.antialias !== undefined) options.antialias = props.antialias;
         // As an option, not a listener added after the viewer exists: a route given now draws a first frame (the marker at the
         // start) inside the factory. Only when the host listens: a frame is sent at the frame rate.
         if (instance?.vnode.props?.onFrame) options.onFrame = (frame) => emit('frame', frame);
@@ -221,11 +229,11 @@ export function defineKart3dViewer(loadEngine: () => Promise<RouteEngine>) {
       watch(() => props.route, (route) => guarded((v) => v.setRoute(route ? toRaw(route) : null)));
       watch(() => props.basemap, (basemap) => basemap !== undefined && guarded((v) => v.setBasemap(basemap)));
       watch(() => props.mode, (mode) => mode !== undefined && guarded((v) => v.setMode(mode)));
-      // The three fields as well as the object: `turn` and `showAtStart` changed on a reactive marker set it again.
+      // The fields as well as the object: `turn` and `showAtStart` changed on a reactive marker set it again, and so does a new `element` or `layer`.
       watch(
         () => {
           const marker = props.marker;
-          return marker ? [marker, marker.element, marker.turn, marker.showAtStart] : null;
+          return marker ? [marker, marker.element, marker.layer, marker.turn, marker.showAtStart] : null;
         },
         () => {
           const marker = props.marker;

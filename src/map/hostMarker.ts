@@ -1,7 +1,8 @@
 /**
- * A host's own marker: a DOM element the host made, which kart3d puts at the playhead in place of its round marker.
+ * A host's own marker, in place of the round marker at the playhead. Two kinds, exactly one given: a DOM element the host made
+ * (`element`, placed here), or a 3D thing the host draws in the map's own WebGL pass (`layer`, placed by `hostMarkerLayer.ts`).
  *
- * kart3d only places it. It sits on the ground (on the terrain in 3D), lies flat on the map, is turned to the route's course
+ * For an element, kart3d only places it. It sits on the ground (on the terrain in 3D), lies flat on the map, is turned to the route's course
  * (unless the host asked to do the turning itself), moves smoothly (no rounding to whole pixels) and is dimmed where the terrain
  * hides it, all by MapLibre's own `Marker`, which this file reaches through `MarkerFactory`: the real one is made in `maplibre.ts`,
  * and tests pass a fake, so nothing here needs MapLibre.
@@ -14,28 +15,98 @@
 import type { FlyoverFrame } from '../flyover/types.js';
 import type { MapLike } from './mapLike.js';
 
-/** What the host gives `marker` (option, prop) and `setMarker`. */
+/**
+ * What the host gives `marker` (option, prop) and `setMarker`: exactly one of `element` (a DOM element kart3d places) and `layer`
+ * (a 3D thing the host draws in the map's own WebGL pass). Both, or neither, is a `TypeError`.
+ */
 export interface HostMarker {
   /**
    * The element to place. Make it with `document.createElement` or a template and do not put it in the page yourself: kart3d moves it
    * into the map and takes it out again when the marker is cleared or the viewer destroyed (it does not put it back). Size it with
    * CSS; it is centred on the playhead.
    */
-  element: HTMLElement;
+  element?: HTMLElement;
+  /**
+   * A 3D thing the host draws itself, in the map's WebGL pass: on the terrain, hidden behind ridges, in the same draw as the map.
+   * kart3d gives it a pose at each draw and ships no model. See `HostMarkerLayer`.
+   */
+  layer?: HostMarkerLayer;
   /**
    * Turn the element to the route's course (default true): it is rotated clockwise by `course`, the direction the line runs at the
    * playhead (the chord from 25 m behind to 25 m ahead), relative to the map. The map's bearing follows the camera's own, smoother
    * heading, so in a bend the element turns against the screen, on a straight stretch it points up the screen, and it lies along the
    * line at the start and at the end of the route. `false` leaves the turning to the host, who reads `course` in the frames: the
    * element is still flat on the map and north up, and a rotation of `course` degrees on something inside it is the same turn.
+   * For an `element` only: a `layer` is given the course in its pose and turns itself.
    */
   turn?: boolean;
   /**
    * Show the marker at the start of the route while nothing plays (default false): before the first play, after `stop()` and after
    * `setRoute()`, at the route's first point, turned to the direction of the first stretch of line, and the host's frames say `playing: false`. At the end of a
-   * flyover it stays at the end, as it does for a pause. Without it the marker is hidden then, like the round marker.
+   * flyover it stays at the end, as it does for a pause. Without it the marker is hidden then, like the round marker. Both kinds.
    */
   showAtStart?: boolean;
+}
+
+/**
+ * A 3D thing of the host's, drawn in the map's own WebGL pass (MapLibre's `3d` rendering mode, so the map's depth buffer hides it
+ * behind ridges). kart3d owns the map layer and calls these. Mercator only: kart3d sets no globe projection. Making, drawing and
+ * freeing the GL objects is the host's job; kart3d ships no model, no light and no rule for size or tilt.
+ */
+export interface HostMarkerLayer {
+  /**
+   * The place to make GL objects (shaders, buffers). Called when the layer is put on the map, and again after a restored graphics
+   * context or a style made again, each time after a `remove`. `host.repaint()` asks for a draw of the map (a blink while paused,
+   * say). A throw is warned once and the layer marker is dropped: the round marker comes back.
+   */
+  add?(gl: WebGL2RenderingContext, host: { repaint(): void }): void;
+  /**
+   * The place to free what `add` made. Called when the layer leaves the map (the marker is cleared or replaced, the viewer is
+   * destroyed) and when the map has lost its graphics context, then with a context that is lost: it must not throw. A throw is caught
+   * and warned once.
+   */
+  remove?(gl: WebGL2RenderingContext): void;
+  /**
+   * Draws the thing. Called in the map's 3D pass at EVERY draw of the map while the marker is shown, with a pose made for that draw
+   * from the last frame's place: so it is right while the camera is let go and moves, while paused and while parked. On entry depth
+   * testing is on (less or equal), depth writing is on, blending is on (premultiplied alpha) and culling is off; the map sets its own
+   * state again afterwards, so the host may leave GL as it likes. A throw is warned once and the layer marker is dropped.
+   */
+  render(gl: WebGL2RenderingContext, pose: MarkerPose): void;
+}
+
+/** Where the marker stands in one draw of the map: what `HostMarkerLayer.render` is given. Made for that draw; do not keep it. */
+export interface MarkerPose {
+  /**
+   * Model metres to clip space, ready for `gl.uniformMatrix4fv`: the model's x is to the right of the course, y forward along it, z up,
+   * the origin on the ground at the playhead, the model level (it does not tilt with the slope) and at life size (one unit is one
+   * metre). Float32, composed in doubles from the map's own matrix, so a marker at zoom 20 does not shake. A face that is
+   * counter-clockwise from outside in the model is counter-clockwise on screen: `frontFace(CCW)` with `cullFace(BACK)` is right.
+   */
+  matrix: Float32Array;
+  /** Metres per CSS pixel at the marker in this draw's camera: for a fixed size on the screen (`pixels * metersPerPixel` metres). */
+  metersPerPixel: number;
+  /**
+   * The ground's height at a place in the marker's own frame, `forward_m` along the course and `right_m` to its right, in metres,
+   * minus the height at the origin: what to lift or tilt a wheel by. Reads the map's terrain at that place now. Null where the
+   * terrain there is not known (in 2D, or a tile that has not loaded).
+   */
+  groundAt(forward_m: number, right_m: number): number | null;
+  /** [lon, lat] of the origin. */
+  position: [number, number];
+  /** The direction of the line at the playhead, degrees clockwise from north (the frame's `course`). */
+  course: number;
+  /** The map's bearing in this draw, degrees. */
+  cameraBearing: number;
+  /** The map's pitch in this draw, degrees (0 flat, up to 85). */
+  cameraPitch: number;
+  /**
+   * '3d': the origin is on the terrain, and `render` is not called while the terrain under the playhead is not known (a marker is never
+   * drawn under the ground). '2d': the origin is at height 0 and `groundAt` is always null.
+   */
+  mode: '2d' | '3d';
+  /** The frame this pose was made from (progress, speed, whether it plays), as the `frame` event has it. */
+  frame: FlyoverFrame;
 }
 
 /** Both alignments of the marker: to the map, not to the screen. */
@@ -76,8 +147,21 @@ interface Untouched {
   opacity: string;
 }
 
+/** A host marker of the element kind: the one this file places. */
+type ElementMarker = HostMarker & { element: HTMLElement };
+
+/** Whether a (validated) host marker is the element kind. */
+export function isElementMarker(host: HostMarker | null | undefined): host is ElementMarker {
+  return !!host && host.element !== undefined;
+}
+
+/** Whether a (validated) host marker is the layer kind. */
+export function isLayerMarker(host: HostMarker | null | undefined): host is HostMarker & { layer: HostMarkerLayer } {
+  return !!host && host.layer !== undefined;
+}
+
 interface Placed {
-  host: HostMarker;
+  host: ElementMarker;
   turn: boolean;
   marker: MarkerLike;
   untouched: Untouched;
@@ -92,14 +176,27 @@ export function isElement(value: unknown): value is HTMLElement {
 }
 
 /**
- * Throws a `TypeError` for a host marker that is not `null`, `undefined` or an object with an `element` that is a DOM element, and
+ * Throws a `TypeError` for a host marker that is not `null`, `undefined` or an object with exactly one of an `element` that is a DOM
+ * element and a `layer` that is an object with a `render` function (and an `add` and a `remove` that are functions, if given), and
  * for a `turn` or `showAtStart` that is given and is not a boolean (a string such as `'false'` would otherwise count as true or
  * false by accident). Called before anything is made.
  */
 export function assertHostMarker(marker: unknown): asserts marker is HostMarker | null | undefined {
   if (marker === null || marker === undefined) return;
-  if (typeof marker !== 'object' || !isElement((marker as { element?: unknown }).element)) {
-    throw new TypeError('kart3d: marker must be null or an object with an `element` that is a DOM element.');
+  const shape = 'marker must be null or an object with exactly one of `element` (a DOM element) and `layer` (an object with a `render` function).';
+  if (typeof marker !== 'object') throw new TypeError(`kart3d: ${shape}`);
+  const { element, layer } = marker as { element?: unknown; layer?: unknown };
+  if (element !== undefined && layer !== undefined) throw new TypeError(`kart3d: marker has both an \`element\` and a \`layer\`: ${shape}`);
+  if (element === undefined && layer === undefined) throw new TypeError(`kart3d: ${shape}`);
+  if (element !== undefined && !isElement(element)) throw new TypeError(`kart3d: marker.element must be a DOM element. ${shape}`);
+  if (layer !== undefined) {
+    const parts = layer as { render?: unknown; add?: unknown; remove?: unknown } | null;
+    if (typeof layer !== 'object' || parts === null || typeof parts.render !== 'function') {
+      throw new TypeError('kart3d: marker.layer must be an object with a `render` function.');
+    }
+    for (const name of ['add', 'remove'] as const) {
+      if (parts[name] !== undefined && typeof parts[name] !== 'function') throw new TypeError(`kart3d: marker.layer.${name} must be a function when it is given.`);
+    }
   }
   for (const name of ['turn', 'showAtStart'] as const) {
     const value = (marker as Record<string, unknown>)[name];
@@ -168,10 +265,13 @@ export class HostMarkerPlacer {
     return this.placed?.host.showAtStart === true;
   }
 
-  /** Sets the marker, replacing the one before (its element is taken off the map and given back as it was), or clears it with null. */
+  /**
+   * Sets the marker, replacing the one before (its element is taken off the map and given back as it was), or clears it with null.
+   * A marker of the layer kind is not this class's: it clears the element, as null does (`HostMarkerLayerPlacer` takes the layer).
+   */
   set(host: HostMarker | null): void {
     this.release();
-    if (!host || !this.createMarker) return;
+    if (!isElementMarker(host) || !this.createMarker) return;
     const { element } = host;
     const untouched: Untouched = { classes: new Set(element.classList), transform: element.style.transform, opacity: element.style.opacity };
     let marker: MarkerLike;
