@@ -8,6 +8,14 @@ interface FakeSource {
   setData(data: unknown): void;
 }
 
+/** The map's WebGL context, as far as a custom layer sees it: `lost` is true for the one a lost context leaves behind. */
+export class FakeGl {
+  lost = false;
+}
+
+/** The matrix a draw of the fake map hands custom layers by default: the identity (the map's own space is clip space). */
+export const IDENTITY_MATRIX = (): Float64Array => Float64Array.of(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);
+
 /**
  * A stand-in for a MapLibre map that records what was done to it. It keeps the real registry of
  * sources, layers and listeners, so a test can assert that nothing is left behind.
@@ -51,12 +59,20 @@ export class FakeMap implements MapLike {
     this.counts.removeSource++;
     this.sources.delete(id);
   }
-  addLayer(layer: { id: string; [k: string]: unknown }): void {
-    this.record('addLayer', layer.id);
+  /**
+   * What MapLibre 6.21 does (seen on the real map): `before` puts the layer under that one (custom layers too, which `getStyle()` leaves
+   * out of its list); an unknown `before` is not an error and the layer goes last; a CUSTOM layer's `onAdd(map, gl)` is called after
+   * it is registered, and a throw from it propagates and leaves the layer registered.
+   */
+  addLayer(layer: { id: string; [k: string]: unknown }, before?: string): void {
+    this.record('addLayer', layer.id, before);
     if (this.layers.some((l) => l.id === layer.id)) throw new Error(`Layer "${layer.id}" already exists.`);
     this.counts.addLayer++;
-    this.layers.push(layer);
+    const at = before === undefined ? -1 : this.layers.findIndex((l) => l.id === before);
+    if (at >= 0) this.layers.splice(at, 0, layer);
+    else this.layers.push(layer);
     for (const [name, value] of Object.entries((layer.paint as Record<string, unknown> | undefined) ?? {})) this.paintProps.set(`${layer.id}.${name}`, value);
+    if (layer.type === 'custom') (layer.onAdd as ((map: FakeMap, gl: FakeGl) => void) | undefined)?.(this, this.gl);
   }
   getLayer(id: string): { id: string } | undefined {
     // The real map answers undefined until its style has loaded (and while the context is lost and it has none).
@@ -66,7 +82,9 @@ export class FakeMap implements MapLike {
   removeLayer(id: string): void {
     this.record('removeLayer', id);
     this.counts.removeLayer++;
+    const gone = this.layers.find((l) => l.id === id);
     this.layers = this.layers.filter((l) => l.id !== id);
+    if (gone?.type === 'custom') (gone.onRemove as ((map: FakeMap, gl: FakeGl) => void) | undefined)?.(this, this.gl);
     for (const key of [...this.paintProps.keys()]) if (key.startsWith(`${id}.`)) this.paintProps.delete(key);
   }
   setLayoutProperty(layer: string, name: string, value: unknown): void {
@@ -165,6 +183,14 @@ export class FakeMap implements MapLike {
   loseContext(): void {
     this.contextLost = true;
     this.styleLoaded = false;
+    // Seen on the real map: a custom layer's `onRemove` is called with the context that is now lost, and the layer is NOT brought back
+    // with the restored style (MapLibre warns that it must be added again by hand). The other layers are.
+    const lost = this.gl;
+    lost.lost = true;
+    for (const layer of this.layers.filter((l) => l.type === 'custom')) {
+      this.layers = this.layers.filter((l) => l !== layer);
+      (layer.onRemove as ((map: FakeMap, gl: FakeGl) => void) | undefined)?.(this, lost);
+    }
     this.fire('webglcontextlost');
   }
   /**
@@ -175,12 +201,31 @@ export class FakeMap implements MapLike {
    */
   restoreContext(styleLoad: 'after' | 'before' | 'later' = 'after'): void {
     this.contextLost = false;
+    this.gl = new FakeGl();
     if (styleLoad === 'before') this.fire('style.load');
     this.fire('webglcontextrestored');
     if (styleLoad === 'after') this.fire('style.load');
     const pending = this.pendingMove;
     this.pendingMove = null;
     pending?.();
+  }
+
+  /**
+   * MapLibre 6.21's worker pool restarts (`_handleWorkersRestarted`): the style is rebuilt from a snapshot through the same contract
+   * as a lost context, but the graphics context is ALIVE. In its order: `webglcontextlost` fires; the old style is destroyed (a
+   * custom layer's `onRemove` is called with the LIVE context, and the layer is not in the new style); the snapshot is restored;
+   * `webglcontextrestored` fires; `style.load` fires once the new style has loaded.
+   */
+  restartWorkers(): void {
+    const live = this.gl;
+    this.styleLoaded = false;
+    this.fire('webglcontextlost');
+    for (const layer of this.layers.filter((l) => l.type === 'custom')) {
+      this.layers = this.layers.filter((l) => l !== layer);
+      (layer.onRemove as ((map: FakeMap, gl: FakeGl) => void) | undefined)?.(this, live);
+    }
+    this.fire('webglcontextrestored');
+    this.fire('style.load');
   }
 
   on(type: string, listener: Handler): this {
@@ -395,6 +440,34 @@ export class FakeMap implements MapLike {
     this.record('redraw');
     if (!this.contextLost) this.fire('render');
     return this;
+  }
+  /** The map's context: custom layers are given it when they are added and when they are taken off. A restored context is a new one. */
+  gl = new FakeGl();
+  /** How many times a repaint was asked for (`triggerRepaint`), and whether one is waiting for the next draw. */
+  repaintRequests = 0;
+  repaintPending = false;
+  /** Like MapLibre's: asks for a draw in the next animation frame (any number of calls are one) and returns nothing. */
+  triggerRepaint(): void {
+    this.record('triggerRepaint');
+    this.repaintRequests++;
+    this.repaintPending = true;
+  }
+  /**
+   * One draw of the map, as the map's own animation frame does it: every custom layer, in order, is given `render(gl, args)` (two
+   * arguments, with the map's matrix in `args.defaultProjectionData.mainMatrix`, a Float64Array as on the real map), then `render` is
+   * fired. Nothing is drawn while the context is lost. A pending repaint request is answered. Returns how many layers were drawn.
+   */
+  draw(mainMatrix: ArrayLike<number> = IDENTITY_MATRIX()): number {
+    if (this.contextLost) return 0;
+    this.repaintPending = false;
+    let drawn = 0;
+    for (const layer of [...this.layers]) {
+      if (layer.type !== 'custom') continue;
+      (layer.render as (gl: FakeGl, args: unknown) => void)(this.gl, { defaultProjectionData: { mainMatrix } });
+      drawn++;
+    }
+    this.fire('render');
+    return drawn;
   }
   getContainer(): { clientWidth: number; clientHeight: number } {
     return this.containerSize;

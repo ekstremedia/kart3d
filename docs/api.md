@@ -9,6 +9,7 @@ Everything here is a browser API except the route model, the GPX parser and the 
 - [Options](#options)
 - [Methods](#methods)
 - [A marker of your own](#a-marker-of-your-own)
+- [A 3D marker of your own](#a-3d-marker-of-your-own)
 - [A cursor you move](#a-cursor-you-move)
 - [Events](#events)
 - [State](#state)
@@ -26,7 +27,7 @@ Everything here is a browser API except the route model, the GPX parser and the 
 | Import | Exports |
 |---|---|
 | `kart3d` | `createMapViewer`, `BASEMAPS`, `DEFAULT_SOURCES`, `TERRAIN`, `nb`, `en`; types `MapViewer`, `MapViewerOptions`, `ViewerState`, `ViewerError`, `ViewMode`, `TerrainStatus`, `FitOptions`, `BasemapId`, `BasemapSource`, `TerrainSource`, `SourcesConfig`, `Strings` |
-| `kart3d/route` | `createRouteViewer`, `parseGpx`, `parseGpxInWorker`, `MAX_GPX_SIZE`, `GpxError`, `RouteError`, `validateRoute`, `routeBounds`, `routeLength`, `nb`, `en`; types `RouteViewer`, `RouteViewerOptions`, `SetRouteOptions`, `MapViewerOptions`, `ViewerState`, `RouteViewerState`, `ViewerError`, `ViewMode`, `TerrainStatus`, `FitOptions`, `FlyoverState`, `FlyoverSnapshot`, `FlyoverProgress`, `FlyoverFrame`, `HostMarker`, `CursorTarget`, `RouteCursor`, `FlyoverSpeed`, `CutEvent`, `PresetName`, `ProfileInfo`, `ProfileStatus`, `ProfileData`, `HeightSourceKind`, `BasemapId`, `BasemapSource`, `TerrainSource`, `SourcesConfig`, `Strings`, `RouteDocument`, `RouteSegment`, `RouteStats`, `RoutePoint`, `RoutePointKind`, `Coord`, `Bounds`, `Activity`, `EleSource`, `GpxErrorCode`, `RouteErrorCode` |
+| `kart3d/route` | `createRouteViewer`, `parseGpx`, `parseGpxInWorker`, `MAX_GPX_SIZE`, `GpxError`, `RouteError`, `validateRoute`, `routeBounds`, `routeLength`, `nb`, `en`; types `RouteViewer`, `RouteViewerOptions`, `SetRouteOptions`, `MapViewerOptions`, `ViewerState`, `RouteViewerState`, `ViewerError`, `ViewMode`, `TerrainStatus`, `FitOptions`, `FlyoverState`, `FlyoverSnapshot`, `FlyoverProgress`, `FlyoverFrame`, `HostMarker`, `HostMarkerLayer`, `MarkerPose`, `CursorTarget`, `RouteCursor`, `FlyoverSpeed`, `CutEvent`, `PresetName`, `ProfileInfo`, `ProfileStatus`, `ProfileData`, `HeightSourceKind`, `BasemapId`, `BasemapSource`, `TerrainSource`, `SourcesConfig`, `Strings`, `RouteDocument`, `RouteSegment`, `RouteStats`, `RoutePoint`, `RoutePointKind`, `Coord`, `Bounds`, `Activity`, `EleSource`, `GpxErrorCode`, `RouteErrorCode` |
 | `kart3d/vue` | `Kart3dViewer`; types `Kart3dViewerProps`, `Kart3dViewerInstance` |
 | `kart3d/style.css` | The interface styling (the only file with a side effect) |
 | `kart3d` (command) | `kart3d prepare`, see [the command](#the-command-kart3d-prepare) |
@@ -63,6 +64,7 @@ The element needs a size (for example `height: 100vh`); MapLibre does not size i
 | `center` | `[lon, lat]` | `[10.75, 59.91]` (Oslo) | The first view, before any route fits. |
 | `zoom` | `number` | `9` | The zoom of the first view. |
 | `bearing` | `number` | `0` | The compass bearing of the first view in degrees, 0 = north up. |
+| `antialias` | `boolean` | `false` | Makes the map's WebGL context with `antialias`, which smooths the edges of what a [3D marker of your own](#a-3d-marker-of-your-own) draws (the map's own layers are not smoothed by it). Read once, when the viewer is made, and fixed for its life: a WebGL context cannot change it. Off is MapLibre's own default and costs nothing; on costs fill rate, most on a phone. A value that is not `true` counts as `false`. |
 
 `RouteViewerOptions` (`createRouteViewer` only) adds:
 
@@ -71,7 +73,7 @@ The element needs a size (for example `height: 100vh`); MapLibre does not size i
 | `route` | `RouteDocument \| null` | none | A route to open on. The viewer opens still, in 3D, fitted on the whole route. |
 | `drawBudget` | `number` | `20000` | The most vertices drawn over the whole route. A longer route is drawn simplified; `getRoute()` and the flyover keep the whole one. |
 | `autoplay` | `boolean` | `false` | Start the flyover as soon as the route is drawn. Never starts for a visitor who has asked for reduced motion (`prefers-reduced-motion`). |
-| `marker` | `HostMarker \| null` | `null` | An element of your own in place of the round position marker: see [A marker of your own](#a-marker-of-your-own). A value that is not `null` or an object with a DOM `element`, or a `turn` or `showAtStart` that is given and is not a boolean, throws a `TypeError` before anything is made. Change it later with `setMarker`. |
+| `marker` | `HostMarker \| null` | `null` | An element of your own (see [A marker of your own](#a-marker-of-your-own)) or a 3D layer of your own (see [A 3D marker of your own](#a-3d-marker-of-your-own)) in place of the round position marker. A value that is not `null` or an object with exactly one of a DOM `element` and a `layer`, or a `turn` or `showAtStart` that is given and is not a boolean, throws a `TypeError` before anything is made. Change it later with `setMarker`. |
 | `onFrame` | `(frame: FlyoverFrame \| null) => void` | none | A listener for the `frame` event from the very first frame, which `on('frame')` after creation cannot hear for a route given in the options (that frame is drawn while the viewer is made). |
 | `profile` | `boolean` | shown, except in a viewer under 420 px high | Whether the elevation profile starts shown. Unset: shown, but hidden when the viewer's box is lower than 420 px at the moment it is made. `true` shows it there too, `false` starts it hidden. The visitor changes it with the button in the dock (kept in memory only, not stored). Hidden, loading or unavailable, a slim scrub bar stands in, so there is always one slider for the playhead. Not drawn at all with `controls: false`. |
 
@@ -104,7 +106,7 @@ The element needs a size (for example `height: 100vh`); MapLibre does not size i
 | `pause(): void` | Pauses where it is. |
 | `follow(): void` | «Følg»: while the flyover plays and the camera is detached, brings the camera back to the rig in about `EASE_MS` and rides on, **without** holding or skipping the playhead. Does nothing while following, while nothing plays, and while the graphics context is lost. Reachable from the Vue component through its exposed `viewer`. |
 | `setNorthUp(northUp: boolean): void` | North up in a 2D flyover (`true`), or the map turning with the route (`false`, the default): see [North up in 2D](#north-up-in-2d). The built-in compass calls it while a 2D flyover plays with the camera following. `getState().flyover.northUp` says which is on. Does nothing without a map. |
-| `setMarker(marker: HostMarker \| null): void` | Sets the element of your own that stands at the playhead, replacing the one before (which is taken off the map and given back as it was), or clears it with `null` (the round marker is drawn again). Throws a `TypeError` for a value that is not `null` or an object with a DOM `element`, and for a `turn` or `showAtStart` that is given and is not a boolean (the marker in place stays). See [A marker of your own](#a-marker-of-your-own). |
+| `setMarker(marker: HostMarker \| null): void` | Sets the element or the 3D layer of your own that stands at the playhead, replacing the one before (an element is taken off the map and given back as it was; a layer is removed from the map and its `remove` is called), or clears it with `null` (the round marker is drawn again). Throws a `TypeError` for a value that is not `null` or an object with exactly one of a DOM `element` and a `layer`, and for a `turn` or `showAtStart` that is given and is not a boolean (the marker in place stays). See [A marker of your own](#a-marker-of-your-own) and [A 3D marker of your own](#a-3d-marker-of-your-own). |
 | `setCursor(target: CursorTarget \| null): void` | A cursor you move: a second marker on the route and a tick on the elevation profile, at a distance along the route or at the nearest place to a `[lon, lat]`, and `null` to remove them. It never moves the camera or the playhead and never changes `playing`. See [A cursor you move](#a-cursor-you-move). Throws a `TypeError` for anything but `null`, `{ distance: number }` or `[number, number]`. |
 | `getCursor(): RouteCursor \| null` | The cursor as drawn (`distance` along the route and `position`, after snapping or clamping), or `null`. A copy. |
 | `stop(): void` | Back to the start and to the whole-route view; the walked line and the marker are cleared (a host marker with `showAtStart` stands at the first point instead). Leaves the flyover following. Also clears the [cursor](#a-cursor-you-move). |
@@ -135,9 +137,10 @@ The round marker at the playhead can be replaced by a DOM element you made: an a
 
 ```ts
 interface HostMarker {
-  element: HTMLElement;   // made by you; not in the page
-  turn?: boolean;         // default true: kart3d turns it to the route's course (the direction of the line under it)
-  showAtStart?: boolean;  // default false: show it at the start of the route while nothing plays
+  element?: HTMLElement;  // made by you; not in the page. Exactly one of `element` and `layer` (see the next section)
+  layer?: HostMarkerLayer;
+  turn?: boolean;         // element only. Default true: kart3d turns it to the route's course (the direction of the line under it)
+  showAtStart?: boolean;  // both kinds. Default false: show it at the start of the route while nothing plays
 }
 ```
 
@@ -168,6 +171,107 @@ What kart3d does with the element:
 - **One MapLibre marker per element.** MapLibre's `Marker` puts a `mousedown` and a `dragstart` listener on its element that are never taken off, so kart3d makes one for each element and uses it again when the same element is given again (`setMarker(null)` then `setMarker({ element })`, or a changed `turn`): the listeners do not pile up. A marker that cannot be made (the marker class throwing) is logged with `console.warn`, the element is left as it was and the round marker stays; it never stops the viewer from being made.
 - **Known limit.** While the flyover eases the camera to its first view at the start of `play()` (about `EASE_MS`, 800 ms) no frame is drawn, so the marker stays where it was until the first frame: hidden, at the first point with `showAtStart`, or, for a play from the end of a finished flyover, at the end of the route, from where it then jumps to the start.
 - **Without a map** (no WebGL) or when the map has lost its context nothing is drawn and nothing throws.
+
+## A 3D marker of your own
+
+An element is flat on the map and cannot stand in the terrain. A host that wants a real 3D thing at the playhead (a car, a figure, a flag) gives `marker` a `layer`: kart3d puts one custom layer on the map and calls it at every draw of the map, in the map's own WebGL pass. The thing then stands on the terrain, is hidden behind ridges by the map's own depth buffer, and is always in step with the camera. kart3d ships **no model, no light, no rule for how big it is on the screen and no rule for how it tilts**: those are yours, and the pose has what they need.
+
+```ts
+interface HostMarkerLayer {
+  add?(gl: WebGL2RenderingContext, host: { repaint(): void }): void; // make your shaders and buffers
+  remove?(gl: WebGL2RenderingContext): void;                          // free them; it must not throw
+  render(gl: WebGL2RenderingContext, pose: MarkerPose): void;         // draw
+}
+
+interface MarkerPose {
+  matrix: Float32Array;     // model metres to clip space, for gl.uniformMatrix4fv
+  metersPerPixel: number;   // metres per CSS pixel at the marker, in this draw
+  groundAt(forward_m: number, right_m: number): number | null;
+  position: [number, number]; // [lon, lat] of the origin
+  course: number;           // the line's direction, degrees clockwise from north
+  cameraBearing: number;    // the map's bearing in this draw
+  cameraPitch: number;      // the map's pitch in this draw
+  mode: '2d' | '3d';
+  frame: FlyoverFrame;      // the frame it was made from: progress, speed, whether it plays
+}
+```
+
+A marker has exactly one of `element` and `layer`: both, or neither, is a `TypeError`, and so is a `layer` without a `render` function or an `add` or `remove` that is given and is not a function. `showAtStart` works as for an element; `turn` is the element's and is ignored (the pose has the `course`, and the model's forward axis already lies along it). The round marker is not drawn while one is set.
+
+```ts
+// A flat triangle that is always 40 px long, lying just above the ground and pointing along the course.
+const triangle: HostMarkerLayer = {
+  add(gl) {
+    const vs = gl.createShader(gl.VERTEX_SHADER)!;
+    gl.shaderSource(vs, `#version 300 es
+      uniform mat4 u_matrix; uniform float u_metres; uniform float u_lift;
+      in vec2 a_xy;
+      void main() { gl_Position = u_matrix * vec4(a_xy * u_metres, u_lift, 1.0); }`);
+    gl.compileShader(vs);
+    const fs = gl.createShader(gl.FRAGMENT_SHADER)!;
+    gl.shaderSource(fs, `#version 300 es
+      precision mediump float; out vec4 c;
+      void main() { c = vec4(0.9, 0.2, 0.1, 1.0); }`);
+    gl.compileShader(fs);
+    program = gl.createProgram()!;
+    gl.attachShader(program, vs); gl.attachShader(program, fs); gl.linkProgram(program);
+    buffer = gl.createBuffer()!;
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 1, -0.5, -0.5, 0.5, -0.5]), gl.STATIC_DRAW); // x right, y forward
+  },
+  remove(gl) {
+    if (gl.isContextLost()) return; // nothing to free, and asking only fills the console
+    gl.deleteBuffer(buffer); gl.deleteProgram(program);
+  },
+  render(gl, pose) {
+    gl.useProgram(program);
+    gl.uniformMatrix4fv(gl.getUniformLocation(program, 'u_matrix'), false, pose.matrix);
+    gl.uniform1f(gl.getUniformLocation(program, 'u_metres'), 40 * pose.metersPerPixel); // 40 px, whatever the zoom
+    // Two pixels above the origin: a shape at z = 0 lies in the terrain's own surface, and the terrain's mesh and the shape then fight over
+    // the depth (z-fighting: the triangle flickers and is cut by the hill). A thing with a body stands clear of it the same way.
+    gl.uniform1f(gl.getUniformLocation(program, 'u_lift'), 2 * pose.metersPerPixel);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    const a = gl.getAttribLocation(program, 'a_xy');
+    gl.enableVertexAttribArray(a);
+    gl.vertexAttribPointer(a, 2, gl.FLOAT, false, 0, 0);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  },
+};
+let program: WebGLProgram, buffer: WebGLBuffer;
+
+const viewer = createRouteViewer(el, { route, marker: { layer: triangle, showAtStart: true } });
+```
+
+`demo/src/layerArrow.ts` is a longer one: an extruded, shaded arrow with a vertex array, face culling and a lean that follows the slope from `groundAt`. The demo shows it with `?marker=layer` (and `&antialias=1`).
+
+**The pose.**
+
+- **`matrix`.** The model's axes are x to the right of the course, y forward along it, z up, in metres (one unit is one metre), and the origin is on the ground at the playhead. The model is level: it does not tilt with the slope (use `groundAt` for that). The matrix is composed in doubles from the map's own matrix and a Float32 is made at the end, so a marker at zoom 20 does not shake. A face that is counter-clockwise from outside in your model is counter-clockwise on the screen: `gl.frontFace(gl.CCW)` with `gl.cullFace(gl.BACK)` is right, with no mirror to allow for.
+- **`metersPerPixel`.** The size of a CSS pixel on the ground at the marker, in this draw's camera: `pixels * metersPerPixel` metres is a fixed size on the screen, and a fixed number of metres is life size. Which of the two you want is yours.
+- **`groundAt(forward_m, right_m)`.** The terrain's height at a place in the marker's own frame, `forward_m` metres along the course and `right_m` to its right, **minus the height at the origin**: what to lift a wheel by or tilt the body by. It reads the map's terrain at that moment, so call it in `render` (do not keep it). `null` where the terrain there is not known (a tile that has not loaded, and always in 2D).
+- **`mode`.** In `'3d'` the origin is on the terrain. In `'2d'` the origin is at height 0 and `groundAt` is always `null`; the map has no terrain there, so nothing hides the marker either.
+- **Never under the ground.** In 3D, `render` is **not called** while the terrain under the playhead is not known (its tile has not loaded, or terrain is off), so the marker is never drawn into the hill. A height of 0 from the map counts as "not loaded", unless the reference height there (the route's or the elevation profile's height at the playhead, once known) is within a few metres of sea level (5 m). So at a coast where the route has no heights of its own, nothing is drawn until the profile has its heights; and a 0 with no reference at all is never believed.
+- **A new object each draw.** `pose` and its `matrix` are made for that draw: do not keep them.
+
+**When it is called.**
+
+- `render` is called at **every** draw of the map while the marker is shown, with a pose rebuilt for that draw's camera and the last frame's place: while the flyover plays, while it is paused, and while the visitor moves the camera with the flyover idle. kart3d asks the map for a draw whenever the place changes. `host.repaint()` (given to `add`) asks for one more, for something that animates by itself. Nothing is drawn for a `null` frame (before the first frame and after `stop()`, unless `showAtStart` parks it at the first point).
+- On entry to `render` depth testing is on (less or equal), depth writing is on, blending is on (premultiplied alpha) and culling is off. The map sets its own state again after every custom layer, so leave GL as you like. Bind your own program, buffers and vertex array each time.
+- The element's tie, a `redraw` of the map in each frame that moved the camera, is for element markers only: a layer draws inside the map's own draw and has no need of it.
+- There is one layer, `kart3d-host-marker`, between the route's circles and the cursor's marker, so the [cursor](#a-cursor-you-move) stays on top of it.
+
+**Lost context, a new style, a throw.**
+
+- **Lost WebGL context.** MapLibre does not bring custom layers back. kart3d calls `remove` with the context it has (a lost one: it must free nothing and must not throw), and puts the layer back, calling `add` again with the new context, when the map's style is ready again. A switch between 2D and 3D keeps the layer, and `add` is not called again.
+- **A new style, and a restart of MapLibre's workers.** If the map's style is made again, the layer is added again the same way: `remove`, then `add`. MapLibre does this through the same path when its worker pool restarts (after a worker died, say) with the graphics context **alive**: your `remove` is then called with a live context, so free what you made for real (do not rely on `gl.isContextLost()` being true), and `add` follows with the same context.
+- **The same layer again.** `setMarker({ layer, showAtStart: true })` (or the Vue prop, with a changed `showAtStart`) with the very same `layer` object as the one in place keeps it on the map: no `remove`, no `add`, so your shaders are not rebuilt. Only `showAtStart` is read again. Another `layer` object replaces it, and the same object after it was dropped for a throw starts fresh.
+- **Throwing.** A throw from `add` or `render` is caught and warned once with `console.warn`; the layer marker is then dropped and the round marker returns (the viewer goes on). A throw from `remove` is caught and warned once. A `setMarker` with a working marker afterwards starts fresh.
+
+**Mercator only.** The matrix is made for MapLibre's mercator projection, which is what kart3d uses: it never sets a globe projection. A host that sets one itself gets a marker in the wrong place.
+
+**Not in this version.** A car or any other model, a 3D engine (kart3d imports none; a host may drive its own from the pose), draping onto the terrain's tiles (`renderToTerrainTile`) and the globe.
+
+**`antialias`.** The map's context has no antialiasing by default (MapLibre's default), so the edges of a 3D marker are jagged. `antialias: true` in the options (the Vue prop `antialias`) makes the context with it. It is read once, when the viewer is made, and cannot change later. See [Options](#options).
 
 ## A cursor you move
 
@@ -322,7 +426,8 @@ Props (`Kart3dViewerProps`):
 | `strings` | `Partial<Strings>` | Norwegian | No: read once. |
 | `controls` | `boolean` | `true` | No. |
 | `fullscreen` | `boolean` | `true` | No: read once. `false` leaves the full-screen button out. |
-| `marker` | `HostMarker \| null` | `null` | Yes: calls `setMarker`, with the object as it is (the element is not made reactive), when the prop gets a new value or when the `element`, `turn` or `showAtStart` of a reactive marker changes. A plain object that is mutated cannot be seen: give a new one. See [A marker of your own](#a-marker-of-your-own). |
+| `marker` | `HostMarker \| null` | `null` | Yes: calls `setMarker`, with the object as it is (the element and the layer are not made reactive), when the prop gets a new value or when the `element`, `layer`, `turn` or `showAtStart` of a reactive marker changes. A plain object that is mutated cannot be seen: give a new one. See [A marker of your own](#a-marker-of-your-own) and [A 3D marker of your own](#a-3d-marker-of-your-own). |
+| `antialias` | `boolean` | `false` | No: read once, a WebGL context's antialiasing is fixed for its life. See [Options](#options). |
 | `cursor` | `CursorTarget \| null` | `null` | Yes: calls `setCursor` with a plain copy, when the value changes (a new `{ distance }` or `[lon, lat]` with the same numbers is no change; a change inside a reactive array or object is seen). A cursor given from the start is set once the viewer exists. The viewer clears its cursor on a new route and on `stop()`, and the prop is applied again only when it changes. An invalid value arrives as the `error` event. See [A cursor you move](#a-cursor-you-move). |
 | `autoplay` | `boolean` | `false` | No. |
 | `sources` | `SourcesConfig` | the defaults | No. |

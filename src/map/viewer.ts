@@ -25,6 +25,7 @@ import { createEmitter } from './emitter.js';
 import type { Emitter } from './emitter.js';
 import type { MapLike } from './mapLike.js';
 import type { MarkerFactory } from './hostMarker.js';
+import type { MarkerLayerFactory, MercatorFn } from './hostMarkerLayer.js';
 import { DEFAULT_BASEMAP, DEFAULT_SOURCES } from './sources.js';
 import type { BasemapId, SourcesConfig } from './sources.js';
 import {
@@ -124,6 +125,13 @@ export interface MapViewerOptions {
   zoom?: number;
   /** The compass bearing of the first view in degrees, 0 = north up. Default 0. */
   bearing?: number;
+  /**
+   * Smooth the edges of what is drawn in 3D (4 samples): the map's WebGL context is made with `antialias`. Default false, which is
+   * MapLibre's own. It matters for a host's own 3D marker (`marker: { layer }`), whose edges are otherwise jagged; the basemap, the
+   * terrain and the route lines do not need it. A property of the context, so it is fixed for the life of the viewer: there is no
+   * setter, and a Vue component needs a new `:key` to change it. It costs memory and fill rate, most on a phone.
+   */
+  antialias?: boolean;
 }
 
 export interface MapInit {
@@ -134,6 +142,8 @@ export interface MapInit {
   bearing: number;
   maxPitch: number;
   centerClampedToGround: boolean;
+  /** The WebGL context's `antialias` (`MapViewerOptions.antialias`). */
+  antialias: boolean;
 }
 
 /** What the viewer needs from the outside world. The real ones are in `maplibre.ts`. */
@@ -161,6 +171,14 @@ export interface ViewerDeps {
    * a host marker cannot be drawn and the round marker stays. The real deps in `maplibre.ts` have it.
    */
   createMarker?: MarkerFactory;
+  /**
+   * For a host's own 3D marker (`marker: { layer }`): makes the MapLibre layer (a `custom` one in the `3d` rendering mode) whose callbacks
+   * are the hooks (see `map/hostMarkerLayer.ts`). Without it, or without `mercator`, a layer marker cannot be drawn and the round marker
+   * stays. The real deps in `maplibre.ts` have both.
+   */
+  createMarkerLayer?: MarkerLayerFactory;
+  /** For a host's own 3D marker: a place in the map's own (mercator) space, with the size of a metre there. The real one is MapLibre's `MercatorCoordinate`. */
+  mercator?: MercatorFn;
   /** For the elevation profile: fetches one terrain tile and returns its pixels unchanged (see `terrain/browserTiles.ts`), or null. Without it the profile can only use the route's own heights. */
   fetchTerrainTile?(tile: TileId, url: string, signal?: AbortSignal): Promise<TileImage | null>;
   /** Draws credits, status messages and (when `controls`) the rail and the dock. Returns a function that removes them. */
@@ -316,6 +334,7 @@ export class MapViewer {
           bearing: options.bearing ?? 0,
           maxPitch: mode === '3d' ? MAX_PITCH_3D : 0,
           centerClampedToGround: true,
+          antialias: options.antialias === true,
         });
       } catch {
         map = null; // the browser has WebGL but would not give this page a context

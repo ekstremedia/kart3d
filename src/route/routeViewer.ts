@@ -15,6 +15,7 @@ import { FlyoverController } from '../flyover/FlyoverController.js';
 import type { CutEvent, FlyoverFrame, FlyoverProgress, FlyoverSpeed, FlyoverState } from '../flyover/types.js';
 import { HostMarkerPlacer, assertHostMarker } from '../map/hostMarker.js';
 import type { HostMarker } from '../map/hostMarker.js';
+import { HostMarkerLayerPlacer } from '../map/hostMarkerLayer.js';
 import { pageFrames, pageReducedMotion, pageVisibility } from '../flyover/env.js';
 import { NO_PROFILE, loadProfile } from '../terrain/profileLoader.js';
 import type { ProfileInfo } from '../terrain/profileLoader.js';
@@ -22,7 +23,7 @@ import type { Bounds, RouteDocument } from '../core/route.js';
 import { MapViewer } from '../map/viewer.js';
 import type { MapViewerOptions, RouteViewerState, ViewerDeps, ViewerState } from '../map/viewer.js';
 import { profileHeightAt } from '../core/profile.js';
-import { RouteLayers } from '../map/routeLayers.js';
+import { ROUTE_LAYER_IDS, RouteLayers } from '../map/routeLayers.js';
 import { DEFAULT_DRAW_BUDGET, buildRouteFeatures } from '../map/routeFeatures.js';
 import type { RouteFeatures } from '../map/routeFeatures.js';
 
@@ -46,7 +47,8 @@ export interface RouteViewerOptions extends MapViewerOptions {
   profile?: boolean;
   /**
    * Your own marker, in place of kart3d's round one: a DOM element kart3d puts on the ground at the playhead, flat on the map and turned
-   * to the route's course. See `HostMarker`. Change it later with `setMarker`. Default: none, the round marker.
+   * to the route's course (`{ element }`), or a 3D thing you draw yourself in the map's WebGL pass (`{ layer }`). See `HostMarker`.
+   * Change it later with `setMarker`. Default: none, the round marker.
    */
   marker?: HostMarker | null;
   /**
@@ -91,6 +93,8 @@ export class RouteViewer extends MapViewer {
   private flyover: FlyoverController | null = null;
   /** Places the host's own marker; made with the flyover, so only a viewer with a map has one. */
   private hostMarker: HostMarkerPlacer | null = null;
+  /** Places the host's 3D marker (a layer of the map's own pass); made with the flyover too. At most one of this and `hostMarker` holds a marker. */
+  private hostLayer: HostMarkerLayerPlacer | null = null;
   private profile: ProfileInfo = NO_PROFILE;
   private profileAbort: AbortController | null = null;
   /** The validated route the profile is (to be) made of, and whether its load has started. */
@@ -120,8 +124,19 @@ export class RouteViewer extends MapViewer {
     if (this.map) {
       this.layers = new RouteLayers(this.map, () => this.mapColors());
       this.hostMarker = new HostMarkerPlacer(this.map, deps.createMarker);
-      this.hostMarker.set(options.marker ?? null);
-      this.layers.setPositionMarkerShown(!this.hostMarker.active);
+      this.hostLayer = new HostMarkerLayerPlacer(this.map, {
+        createLayer: deps.createMarkerLayer,
+        mercator: deps.mercator,
+        mode: () => this.getState().mode,
+        referenceHeight: (metres) => profileHeightAt(this.profile?.data ?? null, metres),
+        // The host's layer threw and was dropped: the round marker comes back, where the flyover is.
+        onDropped: () => {
+          if (this.destroyed) return;
+          this.layers?.setPositionMarkerShown(!this.markerActive);
+          this.flyover?.refreshFrame();
+        },
+      });
+      this.applyMarker(options.marker ?? null);
       this.startFlyover(this.map, this.layers, deps);
     }
     if (options.route) this.show(options.route, initial.valid, initial.features, true);
@@ -143,8 +158,9 @@ export class RouteViewer extends MapViewer {
       getMode: () => this.getState().mode,
       showWholeRoute: () => this.fitRoute(),
       referenceHeight: (metres) => profileHeightAt(this.profile?.data ?? null, metres),
-      showAtStart: () => this.hostMarker?.showAtStart === true,
-      // Only a DOM marker needs it: the round marker is drawn by the map itself, in the same draw as the camera.
+      showAtStart: () => this.hostMarker?.showAtStart === true || this.hostLayer?.showAtStart === true,
+      // Only a DOM marker needs it: the round marker is drawn by the map itself, in the same draw as the camera, and so is a layer marker
+      // (a pose is made in each draw from the place the frame left, so it is in step by construction).
       drawNow: () => {
         // The DOM marker is placed in this frame, so the canvas must show this frame's camera too, and the map's own draw (asked for
         // by the camera move) can come a frame late: once a draw has ended clean, MapLibre asks for the next one inside a frame
@@ -164,6 +180,9 @@ export class RouteViewer extends MapViewer {
       // The host's element first, so a listener that reads it hears it where the frame puts it.
       if (frame) this.hostMarker?.place(frame);
       else this.hostMarker?.hide();
+      // A layer marker is drawn by the map at its next draw, from this frame's place; this asks for that draw.
+      if (frame) this.hostLayer?.place(frame);
+      else this.hostLayer?.hide();
       this.extra.emit('frame', frame);
     });
     this.flyover = controller;
@@ -241,18 +260,34 @@ export class RouteViewer extends MapViewer {
 
   /**
    * Your own marker in place of the round one, or the round one back with `null`: a DOM element kart3d puts at the playhead on every
-   * frame, on the ground, flat on the map and turned to the route's course (`HostMarker`). Takes the one before off the map. Throws a
-   * `TypeError` for anything but `null` or an object with an `element`, and leaves things as they were then. A marker set while the
-   * flyover is paused or idle is placed at once (at the playhead, or with `showAtStart` at the start of the route). Does nothing
-   * without a map.
+   * frame, on the ground, flat on the map and turned to the route's course, or a 3D `layer` you draw in the map's own WebGL pass
+   * (`HostMarker`). Takes the one before off the map. Throws a `TypeError` for anything but `null` or an object with exactly one of an
+   * `element` and a `layer`, and leaves things as they were then. A marker set while the flyover is paused or idle is placed at once
+   * (at the playhead, or with `showAtStart` at the start of the route). Does nothing without a map.
    */
   setMarker(marker: HostMarker | null): void {
     assertHostMarker(marker);
-    const placer = this.hostMarker;
-    if (this.destroyed || !placer) return;
-    placer.set(marker ?? null);
-    this.layers?.setPositionMarkerShown(!placer.active);
+    if (this.destroyed || !this.hostMarker || !this.hostLayer) return;
+    this.applyMarker(marker ?? null);
     this.flyover?.refreshFrame();
+  }
+
+  /** A host marker of either kind is set and can be drawn: the round marker is left out. */
+  private get markerActive(): boolean {
+    return this.hostMarker?.active === true || this.hostLayer?.active === true;
+  }
+
+  /** Gives the marker (validated) to the placer of its kind and the other none, leaves the round marker out while one holds it, and puts a layer on the map. */
+  private applyMarker(marker: HostMarker | null): void {
+    this.hostMarker?.set(marker);
+    this.hostLayer?.set(marker);
+    this.layers?.setPositionMarkerShown(!this.markerActive);
+    this.syncMarkerLayer();
+  }
+
+  /** The host's layer on the map, if there is one and it is not there yet (after the route's own layers: it goes under the cursor's). */
+  private syncMarkerLayer(): void {
+    if (this.drawn && this.styleReady) this.hostLayer?.sync(ROUTE_LAYER_IDS.cursor);
   }
 
   /** The graphics context is lost: the flyover is paused and may not run (or move the camera) until the browser gives it back. */
@@ -373,6 +408,8 @@ export class RouteViewer extends MapViewer {
     // A style made again (a lost graphics context): its sources start empty, and the cursor may have been set or cleared meanwhile. The first
     // drawing has just put the cursor on the map (`RouteLayers.set`), so it is not written twice.
     if (drawnBefore) this.layers?.syncCursor();
+    // A custom layer is not brought back with the style (it was taken off when the context was lost): put the host's layer on again.
+    this.syncMarkerLayer();
   }
 
   /** The theme changed (or was asked for again): the route and the walked line take the colours the host's variables give now. */
@@ -421,6 +458,8 @@ export class RouteViewer extends MapViewer {
     this.flyover = null;
     this.hostMarker?.destroy(); // the host's element is taken off the map before the map is removed
     this.hostMarker = null;
+    this.hostLayer?.destroy(); // the host's layer is taken off the map (and its `remove` called) before the route's layers and the map go
+    this.hostLayer = null;
     this.cursor = null;
     this.cursorRoute = null;
     this.cursorIndex = undefined;
@@ -434,6 +473,7 @@ export class RouteViewer extends MapViewer {
     if (!this.styleReady || !this.layers || !this.features || this.drawn) return;
     this.layers.set(this.features);
     this.drawn = true;
+    this.syncMarkerLayer(); // the route's layers are there now: the host's layer goes in under the cursor's
     if (this.autoplay && this.features.bounds && !this.contextLost && !(this.viewerDeps.prefersReducedMotion ?? pageReducedMotion)()) this.flyover?.play();
   }
 
