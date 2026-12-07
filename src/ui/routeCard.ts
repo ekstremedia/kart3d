@@ -1,8 +1,10 @@
 /**
  * The route card, top left over the map: the route's title and the totals the host supplied (`stats.distance_m`, `ascent_m`,
- * `descent_m`, `max_alt_m`), each with an icon, a value with its unit and a word for screen readers. The viewer computes
- * none of them, with one exception: without `stats.distance_m` the distance is the length along the drawn route, the length
- * the profile's axis and the dock's readout use. A missing, negative or non-finite figure is left out. The duration
+ * `descent_m`, `max_alt_m`), each with an icon, a value with its unit and a word for screen readers. A figure the host gave is
+ * shown as given. For one it did not give, the viewer has its own: the distance is the length along the drawn route (the length
+ * the profile's axis and the dock's readout use), and the ascent, the descent and the highest point are those of the elevation
+ * profile once it is there, from whichever source (`profileHeightStats`, the rule of `computeStats`), each on its own. With no
+ * profile (the terrain could not be had, or is on its way) they are left out. A missing, negative or non-finite figure is left out. The duration
  * (`stats.duration_s`), the times and the start (`startedAt`) are never read: nothing in the interface shows a time.
  *
  * The title is the host's text and goes in as text, never as markup. A long one is cut by the stylesheet; the full text stays
@@ -10,8 +12,11 @@
  * there is no card.
  */
 
+import type { ProfileData } from '../core/profile.js';
 import type { RouteDocument } from '../core/route.js';
+import { profileHeightStats } from '../core/stats.js';
 import type { FlyoverState } from '../flyover/types.js';
+import type { ProfileInfo } from '../terrain/profileLoader.js';
 import { el } from './dom.js';
 import { formatHeight, formatKm } from './format.js';
 import { icon } from './icons.js';
@@ -23,6 +28,9 @@ export interface CardHost {
   getRoute(): RouteDocument | null;
   /** Only the length is read: the distance to show when the host gave none. Null where there is no map. */
   getFlyover(): Pick<FlyoverState, 'length_m'> | null;
+  /** Optional: a host without them (a test's stand-in) has no profile, so the card has only what the host supplied. The route viewer has both. */
+  getProfile?(): ProfileInfo;
+  on?(event: 'profile', listener: (info: ProfileInfo) => void): () => void;
 }
 
 export function hasRouteCard(viewer: object): viewer is CardHost {
@@ -51,9 +59,15 @@ const supplied = (value: unknown): value is number => typeof value === 'number' 
 /**
  * What the card says for `route`, or null for no card. `length_m` is the viewer's own length along the route (null or 0
  * where it has none), used for the distance only when the host gave no `stats.distance_m`. Reads the title and four numbers of
- * the route and nothing else.
+ * the route and nothing else. `profile` is the data of the viewer's elevation profile when it has one: the height figures the host
+ * did not supply are taken from it, each on its own; a figure the host supplied is never replaced.
  */
-export function describeCard(route: RouteDocument | null | undefined, length_m: number | null, strings: Strings): CardModel | null {
+export function describeCard(
+  route: RouteDocument | null | undefined,
+  length_m: number | null,
+  strings: Strings,
+  profile: ProfileData | null = null,
+): CardModel | null {
   if (!route) return null;
   const title = typeof route.title === 'string' && route.title.trim() !== '' ? route.title.trim() : null;
   const stats = route.stats && typeof route.stats === 'object' ? route.stats : {};
@@ -64,9 +78,14 @@ export function describeCard(route: RouteDocument | null | undefined, length_m: 
   const own = typeof length_m === 'number' && Number.isFinite(length_m) && length_m > 0 ? length_m : null;
   const distance = supplied(stats.distance_m) ? stats.distance_m : own;
   if (distance !== null) figures.push({ kind: 'distance', label: strings.statDistance, value: km(distance) });
-  if (supplied(stats.ascent_m)) figures.push({ kind: 'ascent', label: strings.statAscent, value: metres(stats.ascent_m) });
-  if (supplied(stats.descent_m)) figures.push({ kind: 'descent', label: strings.statDescent, value: metres(stats.descent_m) });
-  if (supplied(stats.max_alt_m)) figures.push({ kind: 'highest', label: strings.statHighest, value: metres(stats.max_alt_m) });
+  // Only worked out when the host left at least one of the three out.
+  const fromProfile = supplied(stats.ascent_m) && supplied(stats.descent_m) && supplied(stats.max_alt_m) ? null : profile ? profileHeightStats(profile) : null;
+  const ascent = supplied(stats.ascent_m) ? stats.ascent_m : fromProfile?.ascent_m;
+  const descent = supplied(stats.descent_m) ? stats.descent_m : fromProfile?.descent_m;
+  const highest = supplied(stats.max_alt_m) ? stats.max_alt_m : fromProfile?.max_alt_m;
+  if (supplied(ascent)) figures.push({ kind: 'ascent', label: strings.statAscent, value: metres(ascent) });
+  if (supplied(descent)) figures.push({ kind: 'descent', label: strings.statDescent, value: metres(descent) });
+  if (supplied(highest)) figures.push({ kind: 'highest', label: strings.statHighest, value: metres(highest) });
   return title === null && figures.length === 0 ? null : { title, figures };
 }
 
@@ -90,10 +109,12 @@ export function createRouteCard({ viewer, strings, onRouteChange }: RouteCardOpt
   card.setAttribute('role', 'group');
   card.setAttribute('aria-label', strings.routeCardLabel);
   let shown = '';
+  // The profile as the last `profile` event said it, not asked for again on each render: a render is often the event's own listener.
+  let profile: ProfileInfo | null = viewer.getProfile?.() ?? null;
 
   const render = (): void => {
     // The route may not exist yet (the interface is made while the viewer is still being constructed).
-    const model = describeCard(viewer.getRoute(), viewer.getFlyover()?.length_m ?? null, strings);
+    const model = describeCard(viewer.getRoute(), viewer.getFlyover()?.length_m ?? null, strings, profile?.status === 'ready' ? profile.data : null);
     const key = JSON.stringify(model);
     if (key === shown) return;
     shown = key;
@@ -124,10 +145,16 @@ export function createRouteCard({ viewer, strings, onRouteChange }: RouteCardOpt
 
   render();
   const off = onRouteChange(render);
+  // The profile arrives (or changes) after the route: the terrain answers late, and a new route starts a new one.
+  const offProfile = viewer.on?.('profile', (next) => {
+    profile = next;
+    render();
+  });
   return {
     element: card,
     dispose() {
       off();
+      offProfile?.();
       card.remove();
     },
   };

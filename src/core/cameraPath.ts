@@ -21,6 +21,7 @@
  */
 
 import { EARTH_RADIUS_M, resampleSegment, routeLength, segmentLength } from './geometry.js';
+import { hasConstantHeights } from './profile.js';
 import { presetScale } from './presets.js';
 import type { Preset } from './presets.js';
 import type { RouteDocument } from './route.js';
@@ -125,6 +126,9 @@ export interface RigOptions {
 export function buildRig(route: RouteDocument, options: RigOptions): Rig {
   const total = routeLength(route);
   const spacing = options.spacing_m ?? Math.max(MIN_RIG_SPACING_M, total / MAX_RIG_POINTS);
+  // One height on every point is no measurement (`hasConstantHeights`, the same test the profile's source uses): the rig then has no heights of
+  // its own, so the camera's fallback height is the profile's (the terrain), not the constant.
+  const ownHeights = !hasConstantHeights(route);
   const segments: RigSegment[] = [];
   let offset = 0;
   let pointCount = 0;
@@ -138,7 +142,7 @@ export function buildRig(route: RouteDocument, options: RigOptions): Rig {
     resampled.forEach((c, i) => {
       lon[i] = c[0];
       lat[i] = c[1];
-      ele[i] = typeof c[2] === 'number' && Number.isFinite(c[2]) ? c[2] : Number.NaN;
+      ele[i] = ownHeights && typeof c[2] === 'number' && Number.isFinite(c[2]) ? c[2] : Number.NaN;
     });
     segments.push({ start_m: offset, length_m: length, step_m: spacing, lon, lat, ele, heading: headings(lon, lat, spacing, options.headingWindow_m) });
     offset += length;

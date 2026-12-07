@@ -1,9 +1,11 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it } from 'vitest';
+import type { ProfileData } from '../../src/core/profile.js';
 import type { RouteDocument } from '../../src/core/route.js';
 import { createRouteCard, describeCard, hasRouteCard } from '../../src/ui/routeCard.js';
 import type { CardHost } from '../../src/ui/routeCard.js';
 import { en, nb } from '../../src/ui/strings.js';
+import type { ProfileInfo } from '../../src/terrain/profileLoader.js';
 
 const route = (extra: Partial<RouteDocument> = {}): RouteDocument => ({
   version: 1,
@@ -275,5 +277,158 @@ describe('what never reaches the page: a route with times, a duration and a star
     const { el } = mount(TIMED);
     const plain = mount({ ...TIMED, startedAt: undefined, stats: FULL, segments: [{ coords: TIMED.segments[0]!.coords }] });
     expect(el.innerHTML).toBe(plain.el.innerHTML);
+  });
+});
+
+// ---------------------------------------------------------------------------------------- figures from the profile
+
+/** A profile that climbs 100 m, drops 40 m and ends at 160 m: ascent 100, descent 40, highest 160 (the rule of computeStats). */
+const heightsProfile = (source: ProfileData['source'] = 'terrain', heights: Array<number | null> = [60, 100, 160, 120, 120]): ProfileData => ({
+  length_m: 4000,
+  source,
+  distances_m: heights.map((_, i) => i * 1000),
+  heights_m: heights,
+  min_m: 0,
+  max_m: 0,
+});
+
+const pairs = (card: ReturnType<typeof describeCard>) => card?.figures.map((f) => [f.kind, f.value]);
+
+describe('describeCard: height figures from the profile', () => {
+  const noHeights = route({ title: 'Flat' });
+
+  it('takes ascent, descent and the highest point from the profile when the host gave none (either source)', () => {
+    for (const source of ['terrain', 'route'] as const) {
+      expect(pairs(describeCard(noHeights, 4000, nb, heightsProfile(source)))).toEqual([
+        ['distance', '4,0 km'],
+        ['ascent', '100 m'],
+        ['descent', '40 m'],
+        ['highest', '160 m'],
+      ]);
+    }
+  });
+
+  it('takes only the figures the host left out, each on its own, and shows the host\'s as given', () => {
+    const card = describeCard(route({ stats: { ascent_m: 12.4, max_alt_m: 900 } }), 4000, nb, heightsProfile());
+    expect(pairs(card)).toEqual([
+      ['distance', '4,0 km'],
+      ['ascent', '12 m'],
+      ['descent', '40 m'],
+      ['highest', '900 m'],
+    ]);
+  });
+
+  it('never replaces a figure the host gave, a given 0 included, and does not touch a card the host filled in', () => {
+    const given = { distance_m: 5000, ascent_m: 0, descent_m: 0, max_alt_m: 0 };
+    expect(pairs(describeCard(route({ stats: given }), 4000, nb, heightsProfile()))).toEqual([
+      ['distance', '5,0 km'],
+      ['ascent', '0 m'],
+      ['descent', '0 m'],
+      ['highest', '0 m'],
+    ]);
+    expect(describeCard(route({ stats: FULL }), 4800, nb, heightsProfile())).toEqual(describeCard(route({ stats: FULL }), 4800, nb));
+  });
+
+  it('a negative or non-finite figure from the host counts as not given', () => {
+    const bad = { ascent_m: -1, descent_m: Number.NaN } as RouteDocument['stats'];
+    expect(pairs(describeCard(route({ stats: bad }), 0, nb, heightsProfile()))).toEqual([
+      ['ascent', '100 m'],
+      ['descent', '40 m'],
+      ['highest', '160 m'],
+    ]);
+  });
+
+  it('has none without a profile, and none for a profile without a height', () => {
+    expect(pairs(describeCard(noHeights, 4000, nb, null))).toEqual([['distance', '4,0 km']]);
+    expect(pairs(describeCard(noHeights, 4000, nb))).toEqual([['distance', '4,0 km']]);
+    expect(pairs(describeCard(noHeights, 4000, nb, heightsProfile('terrain', [null, null])))).toEqual([['distance', '4,0 km']]);
+  });
+
+  it('a profile that only has a title to go with it makes a card of its own', () => {
+    expect(describeCard(route(), 0, nb, heightsProfile())?.figures.map((f) => f.kind)).toEqual(['ascent', 'descent', 'highest']);
+  });
+});
+
+describe('the route card follows the profile', () => {
+  function profiledHost(initial: RouteDocument | null, info: ProfileInfo) {
+    let current = info;
+    let route = initial;
+    const routeListeners = new Set<() => void>();
+    const profileListeners = new Set<(info: ProfileInfo) => void>();
+    const host: CardHost = {
+      getRoute: () => route,
+      getFlyover: () => ({ length_m: 4000 }),
+      getProfile: () => current,
+      on: (_event, listener) => {
+        profileListeners.add(listener);
+        return () => profileListeners.delete(listener);
+      },
+    };
+    return {
+      host,
+      profileListeners,
+      onRouteChange: (listener: () => void) => {
+        routeListeners.add(listener);
+        return () => routeListeners.delete(listener);
+      },
+      setProfile(next: ProfileInfo) {
+        current = next;
+        for (const listener of [...profileListeners]) listener(next);
+      },
+      setRoute(next: RouteDocument | null, nextProfile: ProfileInfo) {
+        route = next;
+        current = nextProfile;
+        for (const listener of [...profileListeners]) listener(nextProfile);
+        for (const listener of [...routeListeners]) listener();
+      },
+    };
+  }
+  const ready = (data: ProfileData): ProfileInfo => ({ status: 'ready', data });
+  const loading: ProfileInfo = { status: 'loading', data: null };
+  const labels = (el: HTMLElement) => [...el.querySelectorAll('.kart3d-card-stat')].map((li) => `${li.querySelector('.kart3d-card-label')?.textContent} ${li.querySelector('.kart3d-card-value')?.textContent}`);
+
+  function mountProfiled(initial: RouteDocument | null, info: ProfileInfo) {
+    const fake = profiledHost(initial, info);
+    const card = createRouteCard({ viewer: fake.host, strings: nb, onRouteChange: fake.onRouteChange });
+    document.body.append(card.element);
+    cards.push(() => {
+      card.dispose();
+      card.element.remove();
+    });
+    return { ...fake, card, el: card.element };
+  }
+
+  it('shows the three figures as soon as the terrain answers, and not before', () => {
+    const m = mountProfiled(route({ title: 'Flat' }), loading);
+    expect(labels(m.el)).toEqual(['Distanse 4,0 km']);
+    m.setProfile(ready(heightsProfile()));
+    expect(labels(m.el)).toEqual(['Distanse 4,0 km', 'Stigning 100 m', 'Nedstigning 40 m', 'Høyeste punkt 160 m']);
+  });
+
+  it('shows them at once when the profile is already there (the route\'s own heights), and takes them off when it goes', () => {
+    const m = mountProfiled(route(), ready(heightsProfile('route')));
+    expect(labels(m.el)).toHaveLength(4);
+    m.setProfile({ status: 'unavailable', data: null });
+    expect(labels(m.el)).toEqual(['Distanse 4,0 km']);
+    m.setProfile({ status: 'none', data: null });
+    expect(labels(m.el)).toEqual(['Distanse 4,0 km']);
+  });
+
+  it('updates for a new route and its new profile, and keeps what the host gave', () => {
+    const m = mountProfiled(route({ title: 'Første' }), ready(heightsProfile()));
+    m.setRoute(route({ title: 'Andre', stats: { max_alt_m: 700 } }), ready(heightsProfile('terrain', [10, 30, 20])));
+    expect(m.el.querySelector('.kart3d-card-title')?.textContent).toBe('Andre');
+    expect(labels(m.el)).toEqual(['Distanse 4,0 km', 'Stigning 20 m', 'Nedstigning 10 m', 'Høyeste punkt 700 m']);
+    m.setRoute(null, { status: 'none', data: null });
+    expect(m.el.hidden).toBe(true);
+  });
+
+  it('a host without a profile (a stand-in) has only what the route gave; dispose lets go of the profile event', () => {
+    const plain = mount(route({ title: 'T', stats: { ascent_m: 5 } }));
+    expect(labels(plain.el)).toEqual(['Distanse 5,0 km', 'Stigning 5 m']);
+    const m = mountProfiled(route(), loading);
+    expect(m.profileListeners.size).toBe(1);
+    m.card.dispose();
+    expect(m.profileListeners.size).toBe(0);
   });
 });

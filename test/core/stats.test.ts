@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { routeLength } from '../../src/core/geometry.js';
 import type { Coord, RouteDocument } from '../../src/core/route.js';
-import { computeStats } from '../../src/core/stats.js';
+import type { ProfileData } from '../../src/core/profile.js';
+import { computeStats, profileHeightStats } from '../../src/core/stats.js';
 
 function route(...segments: RouteDocument['segments']): RouteDocument {
   return { version: 1, segments };
@@ -89,5 +90,36 @@ describe('computeStats', () => {
       ),
     );
     expect(stats.duration_s).toBe(70);
+  });
+});
+
+describe('profileHeightStats: the three height figures of an elevation profile', () => {
+  const profile = (heights: Array<number | null>): ProfileData => ({
+    length_m: heights.length * 10,
+    source: 'terrain',
+    distances_m: heights.map((_, i) => i * 10),
+    heights_m: heights,
+    min_m: 0,
+    max_m: 0,
+  });
+
+  it('follows the rule of computeStats: ascent, descent and the highest point, changes under the threshold ignored', () => {
+    const heights = [100, 101, 102, 150, 140, 120, 125, 119];
+    const fromProfile = profileHeightStats(profile(heights));
+    const fromRoute = computeStats(route({ coords: withHeights(heights) }));
+    expect(fromProfile).toEqual({ ascent_m: fromRoute.ascent_m, descent_m: fromRoute.descent_m, max_alt_m: fromRoute.max_alt_m });
+    expect(fromProfile?.max_alt_m).toBe(150);
+  });
+
+  it('starts again after a break: nothing is counted across a gap, and the highest point still is', () => {
+    const stats = profileHeightStats(profile([100, 150, null, 400, 380]));
+    expect(stats).toEqual({ ascent_m: 50, descent_m: 20, max_alt_m: 400 });
+  });
+
+  it('is null for a profile with no height at all, and takes the threshold as computeStats does', () => {
+    expect(profileHeightStats(profile([null, null]))).toBeNull();
+    expect(profileHeightStats(profile([]))).toBeNull();
+    expect(profileHeightStats(profile([0, 2, 0, 2]), { threshold: 1 })).toEqual({ ascent_m: 4, descent_m: 2, max_alt_m: 2 });
+    expect(() => profileHeightStats(profile([1, 2]), { threshold: -1 })).toThrow(RangeError);
   });
 });

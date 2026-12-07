@@ -9,6 +9,7 @@ import {
   walkedPath,
 } from '../../src/core/cameraPath.js';
 import { PRESETS } from '../../src/core/presets.js';
+import { chooseHeightSource } from '../../src/core/profile.js';
 import { haversine, routeLength } from '../../src/core/geometry.js';
 import type { Coord, RouteDocument } from '../../src/core/route.js';
 import { legs } from '../helpers/legs.js';
@@ -377,6 +378,49 @@ describe('walkedPath: the part of the route behind the playhead, one line per se
     const lines = walkedPath(long, 100_000, 800);
     expect((lines[0] as unknown[]).length).toBeLessThanOrEqual(802);
     expect((lines[0] as unknown[]).length).toBeGreaterThan(100);
+  });
+});
+
+describe('a route whose every height is the same number has no heights of its own', () => {
+  const along = (ele: (number | null)[]): RouteDocument =>
+    doc(ele.map((e, i): Coord => [10, 60 + (i * 100) / 111195.0802, e]));
+
+  it('the rig has none for three points or more with one height, so the camera falls back to the profile, not to the constant', () => {
+    const rig = buildRig(along([-30, -30, -30, -30]), { headingWindow_m: 40 });
+    for (const s of [0, 50, 150, 300]) expect(rig.at(s).ele).toBeNull();
+  });
+
+  it('the camera aims at the profile\'s height there, where it used to aim at the constant', () => {
+    const rig = buildRig(along([-30, -30, -30, -30]), { headingWindow_m: 40 });
+    const p = rig.at(150);
+    const aim = (ele: number | null, reference_m: number | null) =>
+      computePose(
+        { target: { lon: p.lon, lat: p.lat, ele }, heading: 0, preset: PRESETS.foot, speed_mps: 10, ground: () => null, reference_m, dt_s: 0 },
+        newPoseState(),
+      ).target.alt;
+    expect(aim(p.ele, 640)).toBe(640);
+    // With real heights the route's own value is still the first fallback, and the profile is not asked.
+    const real = buildRig(along([-30, -30, -30, -20]), { headingWindow_m: 40 });
+    expect(real.at(0).ele).toBe(-30);
+    expect(aim(real.at(0).ele, null)).toBe(-30);
+  });
+
+  it('two distinct values, no heights and some missing are as before; two points are left alone', () => {
+    expect(buildRig(along([5, 5, 5, 6]), { headingWindow_m: 40 }).at(0).ele).toBe(5);
+    expect(buildRig(along([null, null, null, null]), { headingWindow_m: 40 }).at(0).ele).toBeNull();
+    // Some missing: each point keeps its own height where it has one, as before (the profile's source is the terrain).
+    const partial = buildRig(along([4, 4, null, 4]), { headingWindow_m: 40 });
+    expect(partial.at(0).ele).toBe(4);
+    expect(partial.at(150).ele).toBeNull();
+    expect(buildRig(along([4, 4]), { headingWindow_m: 40 }).at(0).ele).toBe(4);
+  });
+
+  it('is the profile\'s test: the rig and the profile\'s source agree on every case', () => {
+    for (const heights of [[-30, -30, -30], [0, 0, 0, 0], [1, 2, 3], [9, 9], [2, null, 2], [null, null, null]]) {
+      const route = along(heights);
+      const ownInRig = buildRig(route, { headingWindow_m: 40 }).at(0).ele !== null;
+      expect(ownInRig).toBe(chooseHeightSource(route) === 'route');
+    }
   });
 });
 

@@ -3,7 +3,7 @@
  * wherever there is no height or the route has a gap. Pure data, no drawing.
  *
  * One profile has ONE height source, never a mix. If every point of the route has a height,
- * those heights are used; if even one is missing, every height comes from the terrain model.
+ * those heights are used; if even one is missing, or they are all the same number, every height comes from the terrain model.
  * The distance is always horizontal (haversine along the line); this file computes no ascent.
  */
 
@@ -53,14 +53,42 @@ export function defaultProfileStep(length_m: number): number {
   return Math.max(MIN_STEP_M, length_m / MAX_SAMPLES);
 }
 
-/** The route's own heights when every point of every segment has a finite one, else the terrain. */
+/** A route needs at least this many points before one height on all of them counts as "no heights" (a shorter one is left alone). */
+export const MIN_POINTS_FOR_CONSTANT_HEIGHTS = 3;
+
+/**
+ * True for a route of three points or more where every point has a finite height and all of them are the same number: a
+ * recorder that reports one fixed altitude, a file with `<ele>0</ele>` everywhere. That is not a measurement, so the route is treated as
+ * one without heights (the terrain gives the profile and is the camera's fallback height). THE one place that decides it: the profile's
+ * source (`chooseHeightSource`) and the camera's rig (`buildRig`) both ask. A route with real heights, with none, or with some missing is
+ * not constant (the last two never were usable); two distinct values are real heights.
+ */
+export function hasConstantHeights(route: RouteDocument): boolean {
+  let count = 0;
+  let first = Number.NaN;
+  for (const segment of route.segments) {
+    for (const coord of segment.coords) {
+      const h = coord[2];
+      if (typeof h !== 'number' || !Number.isFinite(h)) return false;
+      if (count === 0) first = h;
+      else if (h !== first) return false;
+      count += 1;
+    }
+  }
+  return count >= MIN_POINTS_FOR_CONSTANT_HEIGHTS;
+}
+
+/**
+ * The route's own heights when every point of every segment has a finite one and they are not all the same number
+ * (`hasConstantHeights`), else the terrain.
+ */
 export function chooseHeightSource(route: RouteDocument): HeightSourceKind {
   for (const segment of route.segments) {
     for (const coord of segment.coords) {
       if (typeof coord[2] !== 'number' || !Number.isFinite(coord[2])) return 'terrain';
     }
   }
-  return 'route';
+  return hasConstantHeights(route) ? 'terrain' : 'route';
 }
 
 /** Even samples along each segment, segment by segment: nothing is sampled inside a gap. */

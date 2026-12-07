@@ -12,7 +12,8 @@ const METRES_PER_DEG = 111195.0802;
 const line = (lon: number, lat0: number, metres: number, ele: number | null): Coord[] =>
   Array.from({ length: Math.round(metres / 10) + 1 }, (_, i): Coord => [lon, lat0 + (i * 10) / METRES_PER_DEG, ele]);
 const doc = (segments: Coord[][], extra: Partial<RouteDocument> = {}): RouteDocument => ({ version: 1, segments: segments.map((coords) => ({ coords })), ...extra });
-const WITH_ELE = doc([line(10, 60, 3000, 200)]);
+// Real heights: the first point is lower than the rest (a route whose every height is the same number counts as one with none).
+const WITH_ELE = doc([line(10, 60, 3000, 200).map((c, i): Coord => (i === 0 ? [c[0], c[1], 100] : c))]);
 const NO_ELE = doc([line(10, 60, 3000, null)]);
 
 const flatTile = (height: number): TileImage => {

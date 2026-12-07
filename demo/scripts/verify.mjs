@@ -60,7 +60,9 @@
 // In the case that has the API the browser's own path must run (or a NOTE says it was refused and was not exercised).
 // (21) a marker of the page's own (?marker=arrow); (22) a cursor the host moves (?cursor=1, `setCursor`): the second marker and the profile's
 // tick (and the scrub bar's) in both themes, a distance, a snapped coordinate, a far one, a clamped one, 2D and 3D, while the flyover plays and
-// with its camera let go (the camera exactly where it was), `stop()` and `setRoute()` clearing it, and with a host marker set.
+// with its camera let go (the camera exactly where it was), `stop()` and `setRoute()` clearing it, and with a host marker set; (23) a route
+// whose every `<ele>` is the same number (a file dropped in the picker): its profile is the terrain's (not a flat line at the constant), the
+// route card shows ascent, descent and highest point from it, and a route with real heights keeps its own profile.
 //
 // DEMO_STRICT=1 serves the demo of the first 17 runs with that policy and meta too (the runs then poll what they wait for, string or
 // function, from here, because a policy without 'unsafe-eval' stops Playwright polling in the page). Any other value is a policy to
@@ -1911,11 +1913,13 @@ for (const { name, size, mobile, dpr } of [
   await page.waitForFunction(`${V}.getRoute() !== null && ${V}.getFlyover() && ${V}.getFlyover().hasRoute`, null, { timeout: 30000 });
   await settle(page).catch(() => {});
 
+  await page.waitForFunction(`${V}.getProfile().status === 'ready'`, null, { timeout: 45000 }); // the card's height figures come from it
+  await page.waitForFunction(`document.querySelectorAll('.kart3d-card-stat').length === 4`, null, { timeout: 10000 });
   await page.evaluate(`window.__exampleRoute = ${V}.getRoute()`); // the base of the routes below, which survives setRoute(null)
-  // The example: a title and no totals, so the one figure is the distance along the route.
+  // The example: a title and no totals, so the distance is the one along the route, and the three height figures are the elevation profile's.
   const example = await page.evaluate(() => ({ title: document.querySelector('.kart3d-card-title')?.textContent, titleAttr: document.querySelector('.kart3d-card-title')?.title }));
   const exampleFigures = await cardFigures(page);
-  check(`${tag}: the example route (a title, no totals) shows its title and only its own distance, written with a comma`, (await cardOf(page).isVisible()) && example.title === 'Synthetic walk 5 km' && example.titleAttr === example.title && exampleFigures.length === 1 && exampleFigures[0][0] === 'Distanse' && /^\d,\d km$/.test(exampleFigures[0][1]), JSON.stringify({ ...example, exampleFigures }));
+  check(`${tag}: the example route (a title, no totals) shows its title, its own distance written with a comma, and ascent, descent and highest point from the profile`, (await cardOf(page).isVisible()) && example.title === 'Synthetic walk 5 km' && example.titleAttr === example.title && exampleFigures.map((f) => f[0]).join() === 'Distanse,Stigning,Nedstigning,Høyeste punkt' && /^\d,\d km$/.test(exampleFigures[0][1]) && exampleFigures.slice(1).every((f) => /^\d+ m$/.test(f[1])), JSON.stringify({ ...example, exampleFigures }));
   const opened = await layoutProbe(page);
   check(`${tag}: the card is beside the rail, and nothing overlaps (the rail, the card, the status line when it is shown, the dock, the credits)`, !!opened.rects.card && !!opened.rects.rail && opened.rects.card.r <= opened.rects.rail.x + 0.5 && opened.overlaps.length === 0 && opened.outside.length === 0, JSON.stringify({ rects: opened.rects, overlaps: opened.overlaps, outside: opened.outside }));
   check(`${tag}: the example's times and start (in its GPX) are nowhere in the interface`, (await timeShapedIn(page)).length === 0, JSON.stringify((await timeShapedIn(page)).slice(0, 3)));
@@ -1995,7 +1999,8 @@ for (const { name, size, mobile, dpr } of [
     const route = { ...window.kart3dDemo.viewer.getRoute(), title: 'Round trip', stats: { distance_m: 5000, ascent_m: 80 } };
     const strings = { decimalSeparator: '.', routeCardLabel: 'Route', statDistance: 'Distance', statAscent: 'Ascent', play: 'Play' };
     const v = window.kart3dDemo.createRouteViewer(host, { route, strings });
-    await new Promise((done) => setTimeout(done, 300));
+    const until = performance.now() + 45000; // the two figures the host left out come from the profile: wait for the terrain's
+    while (host.querySelectorAll('.kart3d-card-stat').length < 4 && performance.now() < until) await new Promise((done) => setTimeout(done, 100));
     const figures = [...host.querySelectorAll('.kart3d-card-stat')].map((li) => [li.querySelector('.kart3d-card-label').textContent, li.querySelector('.kart3d-card-value').textContent]);
     const group = host.querySelector('.kart3d-card')?.getAttribute('aria-label');
     const readout = host.querySelector('.kart3d-readout')?.textContent;
@@ -2003,7 +2008,7 @@ for (const { name, size, mobile, dpr } of [
     host.remove();
     return { figures, group, readout };
   });
-  check('route card in English: the words are the host\'s, and the numbers use a point («5.0 km», and «0.0 / 5.0 km» in the dock)', JSON.stringify(english.figures) === JSON.stringify([['Distance', '5.0 km'], ['Ascent', '80 m']]) && english.group === 'Route' && /^\d\.\d \/ \d\.\d km$/.test(english.readout ?? ''), JSON.stringify(english));
+  check('route card in English: the words are the host\'s, the figures it gave are shown as given (the profile\'s fill in only the two it left out), and the numbers use a point («5.0 km», and «0.0 / 5.0 km» in the dock)', JSON.stringify(english.figures.slice(0, 2)) === JSON.stringify([['Distance', '5.0 km'], ['Ascent', '80 m']]) && english.figures.length === 4 && english.figures.slice(2).every((f) => /^\d+ m$/.test(f[1])) && english.group === 'Route' && /^\d\.\d \/ \d\.\d km$/.test(english.readout ?? ''), JSON.stringify(english));
   await noErrors('route card in English: no page errors, no console errors', page, log, { requests: false });
   await browser.close();
 }
@@ -3800,6 +3805,40 @@ console.log('\n== 22. A cursor the host moves: a second marker on the route and 
     await noErrors('cursor (with a host marker): no page errors and no console errors', page, log);
     await browser.close();
   }
+}
+
+console.log('\n== 23. A route whose every <ele> is the same number: the terrain\'s profile, and the card\'s three height figures from it (real tiles) ==');
+{
+  const walk = readFileSync(join(here, '../../test/fixtures/synthetic-walk-5km.gpx'), 'utf8');
+  const withEle = (ele) => walk.replace(/(<trkpt [^>]*>)/g, (_m, open) => `${open}<ele>${ele(open)}</ele>`);
+  const flat = withEle(() => '-30');
+  let n = 0;
+  const climbing = withEle(() => String(100 + 2 * n++)); // 2 m higher at every point: real heights, a distinct value on each
+  const open = async (page, name, text) => {
+    await page.evaluate('window.__prevRoute = window.kart3dDemo.viewer.getRoute()');
+    await openRouteDialog(page);
+    await page.locator('#file').setInputFiles({ name, mimeType: 'application/gpx+xml', buffer: Buffer.from(text) });
+    await waitNewRoute(page);
+    await settle(page).catch(() => {});
+  };
+  const { browser, page, log } = await startPage({});
+  await readyWithRoute(page);
+  await open(page, 'flat.gpx', flat);
+  const route = await page.evaluate(`(() => { const r = ${V}.getRoute(); const c = r.segments.flatMap((s) => s.coords); return { points: c.length, heights: [...new Set(c.map((p) => p[2]))] }; })()`);
+  check('the file has one height on every point: -30', route.points > 3 && route.heights.length === 1 && route.heights[0] === -30, JSON.stringify(route));
+  await page.waitForFunction(`${V}.getProfile().status === 'ready'`, null, { timeout: 45000 });
+  const profile = await page.evaluate(`(() => { const d = ${V}.getProfile().data; return { source: d.source, min: d.min_m, max: d.max_m }; })()`);
+  check('its profile is the terrain\'s, not a flat line at -30', profile.source === 'terrain' && profile.max - profile.min > 5 && profile.min > -30, JSON.stringify(profile));
+  const figures = await cardFigures(page);
+  check('the card shows distance, ascent, descent and highest point, the last three from the profile', figures.map((f) => f[0]).join() === 'Distanse,Stigning,Nedstigning,Høyeste punkt' && figures.slice(1).every((f) => /^\d+ m$/.test(f[1])) && parseInt(figures[3][1], 10) === Math.round(profile.max), JSON.stringify({ figures, profile }));
+  await page.screenshot({ path: join(OUT, '23-constant-heights.png') });
+
+  await open(page, 'climbing.gpx', climbing);
+  const real = await page.evaluate(`(() => { const d = ${V}.getProfile().data; return { status: ${V}.getProfile().status, source: d?.source, min: d?.min_m, max: d?.max_m }; })()`);
+  const realFigures = await cardFigures(page);
+  check('a route with real heights keeps its own profile (the route\'s, at once), and the card follows it', real.status === 'ready' && real.source === 'route' && real.min === 100 && realFigures.length === 4 && parseInt(realFigures[3][1], 10) === Math.round(real.max), JSON.stringify({ real, realFigures }));
+  await noErrors('constant heights: no page errors and no console errors', page, log);
+  await browser.close();
 }
 
 await strictServer.close();
