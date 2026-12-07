@@ -55,7 +55,7 @@ export interface Kart3dViewerProps {
   profile?: boolean;
   /**
    * Your own marker in place of the round one: a DOM element kart3d puts at the playhead, on the ground, flat on the map and turned to
-   * the route's heading (`HostMarker`). A new object, a new `element`, `turn` or `showAtStart` calls `setMarker` (a change to the
+   * the route's course (`HostMarker`). A new object, a new `element`, `turn` or `showAtStart` calls `setMarker` (a change to the
    * fields of a reactive object is seen; a plain object that is mutated is not: give a new one); `null` brings the round marker
    * back. Give the element to kart3d (make it with `document.createElement` or from a template ref that Vue does not render): it
    * is moved into the map.

@@ -46,7 +46,7 @@ export interface RouteViewerOptions extends MapViewerOptions {
   profile?: boolean;
   /**
    * Your own marker, in place of kart3d's round one: a DOM element kart3d puts on the ground at the playhead, flat on the map and turned
-   * to the route's heading. See `HostMarker`. Change it later with `setMarker`. Default: none, the round marker.
+   * to the route's course. See `HostMarker`. Change it later with `setMarker`. Default: none, the round marker.
    */
   marker?: HostMarker | null;
   /**
@@ -241,7 +241,7 @@ export class RouteViewer extends MapViewer {
 
   /**
    * Your own marker in place of the round one, or the round one back with `null`: a DOM element kart3d puts at the playhead on every
-   * frame, on the ground, flat on the map and turned to the route's heading (`HostMarker`). Takes the one before off the map. Throws a
+   * frame, on the ground, flat on the map and turned to the route's course (`HostMarker`). Takes the one before off the map. Throws a
    * `TypeError` for anything but `null` or an object with an `element`, and leaves things as they were then. A marker set while the
    * flyover is paused or idle is placed at once (at the playhead, or with `showAtStart` at the start of the route). Does nothing
    * without a map.

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  COURSE_ARM_M,
   HEADING_TAU_S,
   buildRig,
   computePose,
@@ -10,6 +11,7 @@ import {
 import { PRESETS } from '../../src/core/presets.js';
 import { haversine, routeLength } from '../../src/core/geometry.js';
 import type { Coord, RouteDocument } from '../../src/core/route.js';
+import { legs } from '../helpers/legs.js';
 
 const angleDistance = (a: number, b: number): number => Math.abs(shortestAngleDelta(a, b));
 // 0.001 degree of latitude is 111.195 m.
@@ -178,6 +180,172 @@ describe('buildRig', () => {
     expect(held.lon).toBeCloseTo(10, 9);
     expect(held.segment).toBe(0);
     expect(rig.at(first).lon).toBeCloseTo(11, 9);
+  });
+});
+
+// The course is the direction of the line itself at a place: the chord from COURSE_ARM_M behind to COURSE_ARM_M ahead, on one segment.
+describe('the course at a place on the route', () => {
+  const rigOf = (...segments: Coord[][]) => buildRig(doc(...segments), { headingWindow_m: 200 });
+  const START: [number, number] = [10, 60];
+
+  it('the arm is 25 m', () => {
+    expect(COURSE_ARM_M).toBe(25);
+  });
+
+  it('on a straight line it is the line\'s direction wherever you ask: north 0, east 90, south 180, west 270, in [0, 360)', () => {
+    for (const bearing of [0, 90, 180, 270, 45, 315]) {
+      const rig = rigOf(legs(START, [[bearing, 600]]));
+      for (const s of [0, 7, 100, 333, 590, 600]) expect(angleDistance(rig.courseAt(s), bearing)).toBeLessThan(0.1);
+      const c = rig.courseAt(300);
+      expect(c).toBeGreaterThanOrEqual(0);
+      expect(c).toBeLessThan(360);
+    }
+  });
+
+  it('a non-finite place (NaN, an infinity) is read as the start: the course is a number in [0, 360), never NaN', () => {
+    const rig = rigOf(legs(START, [[90, 600]]));
+    for (const s of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      const c = rig.courseAt(s);
+      expect(Number.isNaN(c)).toBe(false);
+      expect(c).toBe(rig.courseAt(0));
+      expect(c).toBeGreaterThanOrEqual(0);
+      expect(c).toBeLessThan(360);
+    }
+    expect(angleDistance(rig.courseAt(Number.NaN), 90)).toBeLessThan(0.1);
+  });
+
+  it('at a right-angle corner it is the leg\'s own direction before it and the next leg\'s after it, while the heading is still the mean of both', () => {
+    // North 500 m, then east 500 m. 100 m before the corner the camera's heading (a 200 m look-ahead) is 45 degrees: half north, half east.
+    const rig = rigOf(legs(START, [[0, 500], [90, 500]]));
+    expect(angleDistance(rig.at(400).heading, 45)).toBeLessThan(3);
+    expect(angleDistance(rig.courseAt(400), 0)).toBeLessThan(0.1);
+    // A chord's arm before the corner (30 m) and after it: exactly the legs.
+    expect(angleDistance(rig.courseAt(470), 0)).toBeLessThan(0.1);
+    expect(angleDistance(rig.courseAt(530), 90)).toBeLessThan(0.1);
+    expect(angleDistance(rig.courseAt(700), 90)).toBeLessThan(0.1);
+  });
+
+  it('turns through the corner over the two arms, from one leg to the other without a jump, and is 45 degrees at the corner itself', () => {
+    const rig = rigOf(legs(START, [[0, 500], [90, 500]]));
+    expect(angleDistance(rig.courseAt(500), 45)).toBeLessThan(0.5);
+    let previous = rig.courseAt(470);
+    for (let s = 471; s <= 530; s++) {
+      const c = rig.courseAt(s);
+      expect(c).toBeGreaterThanOrEqual(previous - 1e-9); // north towards east: only clockwise
+      expect(c - previous).toBeLessThan(5); // no jump: under 5 degrees a metre
+      previous = c;
+    }
+    // A few metres before the corner it has begun to turn, but is nearer the leg it is on than the mean.
+    expect(rig.courseAt(495)).toBeGreaterThan(20);
+    expect(rig.courseAt(495)).toBeLessThan(40);
+    expect(rig.courseAt(505)).toBeGreaterThan(50);
+    expect(rig.courseAt(505)).toBeLessThan(70);
+  });
+
+  it('a left turn goes the short way round north: west of north is 350, not -10', () => {
+    const rig = rigOf(legs(START, [[0, 300], [270, 300]]));
+    expect(angleDistance(rig.courseAt(100), 0)).toBeLessThan(0.1);
+    expect(angleDistance(rig.courseAt(300), 315)).toBeLessThan(0.5);
+    expect(angleDistance(rig.courseAt(500), 270)).toBeLessThan(0.1);
+  });
+
+  it('at the start it is the direction of the first stretch (the chord ahead) and at the end the direction of the last (the chord behind), whatever the heading mean says', () => {
+    // East 100 m, north 1000 m, east 100 m: the 200 m heading mean at both ends is 45 degrees, the line itself is east.
+    const rig = rigOf(legs(START, [[90, 100], [0, 1000], [90, 100]]));
+    expect(angleDistance(rig.at(0).heading, 45)).toBeLessThan(3);
+    expect(angleDistance(rig.at(rig.length_m).heading, 45)).toBeLessThan(3);
+    expect(angleDistance(rig.courseAt(0), 90)).toBeLessThan(0.1);
+    expect(angleDistance(rig.courseAt(rig.length_m), 90)).toBeLessThan(0.1);
+    expect(angleDistance(rig.courseAt(rig.length_m + 50), 90)).toBeLessThan(0.1); // past the end is the end
+    expect(angleDistance(rig.courseAt(-20), 90)).toBeLessThan(0.1); // before the start is the start
+    expect(angleDistance(rig.courseAt(600), 0)).toBeLessThan(0.1);
+  });
+
+  it('on a drive the heading is a 1 km mean, and the course is still the line under the playhead', () => {
+    const drive = buildRig(doc(legs(START, [[0, 1500], [90, 1500]])), { headingWindow_m: 1000 });
+    expect(angleDistance(drive.at(1000).heading, 45)).toBeLessThan(5);
+    expect(angleDistance(drive.courseAt(1000), 0)).toBeLessThan(0.1);
+  });
+
+  it('never reaches across a gap: the end of the earlier segment is the chord behind, the start of the later one the chord ahead', () => {
+    // North 300 m, a gap (the next segment starts far away), then east 300 m.
+    const rig = rigOf(legs(START, [[0, 300]]), legs([10.5, 60.5], [[90, 300]]));
+    expect(rig.segments).toHaveLength(2);
+    const b = rig.segments[1]?.start_m as number; // about 300
+    expect(angleDistance(rig.courseAt(b, 0), 0)).toBeLessThan(0.1); // the end of the first
+    expect(angleDistance(rig.courseAt(b), 90)).toBeLessThan(0.1); // the boundary belongs to the later one: its start
+    expect(angleDistance(rig.courseAt(b, 1), 90)).toBeLessThan(0.1);
+    expect(angleDistance(rig.courseAt(b - 10), 0)).toBeLessThan(0.1);
+    expect(angleDistance(rig.courseAt(b + 10), 90)).toBeLessThan(0.1);
+    // Nothing of the gap's direction (north-east, 45) in any metre around it.
+    for (let s = b - 30; s <= b + 30; s++) {
+      const c = rig.courseAt(s);
+      expect(Math.min(angleDistance(c, 0), angleDistance(c, 90))).toBeLessThan(0.1);
+    }
+  });
+
+  it('on a segment shorter than the arm it is the direction of the whole segment, and defined everywhere on it', () => {
+    const rig = rigOf(legs(START, [[0, 200]]), legs([10.2, 60.2], [[90, 20]]), legs([10.4, 60.4], [[180, 200]]));
+    const start = rig.segments[1]?.start_m as number;
+    for (const s of [start, start + 5, start + 10, start + 20]) expect(angleDistance(rig.courseAt(s), 90)).toBeLessThan(0.1);
+    expect(angleDistance(rig.courseAt(start + 20, 1), 90)).toBeLessThan(0.1);
+    // A segment of 3 m, a single step.
+    const tiny = rigOf(legs(START, [[0, 100]]), [[10.3, 60.3, 0], [10.3, 60.3 + 3 / 111195.0802, 0]], legs([10.5, 60.5], [[90, 100]]));
+    const at3 = tiny.segments[1]?.start_m as number;
+    expect(tiny.segments[1]?.length_m).toBeCloseTo(3, 1);
+    for (const s of [at3, at3 + 1.5, at3 + 3]) expect(angleDistance(tiny.courseAt(s, 1), 0)).toBeLessThan(0.1);
+  });
+
+  it('holds through a knot of points with no length: duplicate points in a line change nothing', () => {
+    const a = legs(START, [[0, 100], [90, 100]]);
+    const knot: Coord[] = [...a.slice(0, 11), a[10] as Coord, a[10] as Coord, a[10] as Coord, ...a.slice(11)];
+    const plain = rigOf(a);
+    const withKnot = rigOf(knot);
+    expect(withKnot.length_m).toBeCloseTo(plain.length_m, 6);
+    for (const s of [0, 50, 95, 100, 105, 150, 200]) expect(angleDistance(withKnot.courseAt(s), plain.courseAt(s))).toBeLessThan(0.01);
+  });
+
+  it('a knot at the start or at the end of a segment does not take the direction away', () => {
+    const a = legs(START, [[90, 200]]);
+    const rig = rigOf([a[0] as Coord, a[0] as Coord, a[0] as Coord, ...a, a.at(-1) as Coord, a.at(-1) as Coord]);
+    expect(angleDistance(rig.courseAt(0), 90)).toBeLessThan(0.1);
+    expect(angleDistance(rig.courseAt(rig.length_m), 90)).toBeLessThan(0.1);
+  });
+
+  it('a segment that is one place has no direction of its own: it takes the nearest real one, the earlier segment\'s end first', () => {
+    const lonely: Coord[] = [[10.3, 60.3, 0], [10.3, 60.3, 0], [10.3, 60.3, 0]];
+    const rig = rigOf(legs(START, [[0, 100]]), lonely, legs([10.5, 60.5], [[90, 100]]));
+    expect(rig.segments[1]?.length_m).toBe(0);
+    expect(angleDistance(rig.courseAt(100, 1), 0)).toBeLessThan(0.1);
+    // With nothing before it, the next one's start.
+    const first = rigOf(lonely, legs([10.5, 60.5], [[90, 100]]));
+    expect(angleDistance(first.courseAt(0, 0), 90)).toBeLessThan(0.1);
+    // Nothing real anywhere: 0, a number.
+    expect(rigOf(lonely).courseAt(0)).toBe(0);
+  });
+
+  it('where the line goes out and comes back the chord has no length: it is the direction of the nearest real step, a number in [0, 360)', () => {
+    const rig = rigOf(legs(START, [[0, 100], [180, 100]]));
+    const c = rig.courseAt(100);
+    expect(Number.isFinite(c)).toBe(true);
+    expect(Math.min(angleDistance(c, 0), angleDistance(c, 180))).toBeLessThan(0.1);
+    expect(angleDistance(rig.courseAt(50), 0)).toBeLessThan(0.1);
+    expect(angleDistance(rig.courseAt(150), 180)).toBeLessThan(0.1);
+  });
+
+  it('is a function of the place alone: the same metre gives the same course in any order of asking (a seek back is the same lookup)', () => {
+    const rig = rigOf(legs(START, [[0, 300], [90, 300], [180, 300]]));
+    const forward = [0, 150, 299, 300, 301, 450, 600, 750, 900].map((s) => rig.courseAt(s));
+    const backward = [900, 750, 600, 450, 301, 300, 299, 150, 0].map((s) => rig.courseAt(s)).reverse();
+    expect(backward).toEqual(forward);
+    expect(rig.courseAt(450)).toBe(rig.courseAt(450));
+  });
+
+  it('does not change the heading at any point (the camera is not part of it)', () => {
+    const rig = rigOf(legs(START, [[0, 500], [90, 500]]));
+    rig.courseAt(500);
+    const fresh = rigOf(legs(START, [[0, 500], [90, 500]]));
+    for (const s of [0, 100, 400, 500, 800]) expect(rig.at(s).heading).toBe(fresh.at(s).heading);
   });
 });
 

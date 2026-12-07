@@ -6,7 +6,8 @@ import type { FlyoverFrame } from '../../src/flyover/types.js';
 import { FakeMap } from '../helpers/fakeMap.js';
 import { fakeMarkerFactory } from '../helpers/fakeMarker.js';
 
-const frame = (lon: number, heading: number): FlyoverFrame => ({ progress_m: 100, fraction: 0.1, position: [lon, 60], heading, speed_mps: 50, playing: true });
+/** A frame whose camera heading is never the course: a marker turned to the wrong one shows. */
+const frame = (lon: number, course: number): FlyoverFrame => ({ progress_m: 100, fraction: 0.1, position: [lon, 60], heading: (course + 37) % 360, course, speed_mps: 50, playing: true });
 const arrow = (): HTMLElement => {
   const el = document.createElement('div');
   el.className = 'arrow';
@@ -30,7 +31,7 @@ describe('HostMarkerPlacer', () => {
     expect(HOST_MARKER_ALIGNMENT).toBe('map');
   });
 
-  it('puts the position before the marker on the map, and turns it to the heading', () => {
+  it('puts the position before the marker on the map, and turns it to the course, not to the camera\'s heading', () => {
     const { placer, markers } = setup();
     placer.set({ element: arrow() });
     expect(placer.active).toBe(true);
@@ -39,6 +40,7 @@ describe('HostMarkerPlacer', () => {
     expect(markers[0]?.lngLat).toEqual([10, 60]);
     expect(markers[0]?.rotation).toBe(90);
     expect(markers[0]?.onMap).toBe(true);
+    expect(markers[0]?.calls.filter(([n]) => n === 'setRotation')).toEqual([['setRotation', 90]]);
   });
 
   it('puts it on the map once, and does not ask for the same turn twice', () => {

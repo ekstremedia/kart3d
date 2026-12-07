@@ -8,6 +8,8 @@ import type { RouteViewerOptions } from '../../src/route/routeViewer.js';
 import type { ViewerDeps } from '../../src/map/viewer.js';
 import type { Coord, RouteDocument } from '../../src/core/route.js';
 import type { FlyoverFrame } from '../../src/flyover/types.js';
+import { legs } from '../helpers/legs.js';
+import { buildRig } from '../../src/core/cameraPath.js';
 
 const METRES_PER_DEG = 111195.0802;
 const line = (lon: number, lat0: number, metres: number): Coord[] => Array.from({ length: Math.round(metres / 10) + 1 }, (_, i): Coord => [lon, lat0 + (i * 10) / METRES_PER_DEG, 200]);
@@ -16,6 +18,11 @@ const east = (lon0: number, lat: number, metres: number): Coord[] =>
   Array.from({ length: Math.round(metres / 10) + 1 }, (_, i): Coord => [lon0 + (i * 10) / (METRES_PER_DEG * Math.cos((lat * Math.PI) / 180)), lat, 200]);
 const doc = (segments: Coord[][]): RouteDocument => ({ version: 1, segments: segments.map((coords) => ({ coords })) });
 const NORTH = doc([line(10, 60, 3000)]);
+/** North 500 m, then east 500 m: a right-angle bend at 500 m. */
+const BEND = doc([legs([10, 60], [[0, 500], [90, 500]])]);
+/** East 100 m, north 1000 m, west 100 m: the start points east, the end west, and the 200 m mean the camera looks ahead is 45 degrees at the start. */
+const EAST_THEN_WEST = doc([legs([10, 60], [[90, 100], [0, 1000], [270, 100]])]);
+const turnDistance = (a: number, b: number): number => Math.abs((((a - b) % 360) + 540) % 360 - 180);
 const EAST = doc([east(10, 60, 3000)]);
 
 const ROUND = 'kart3d-route-position-marker';
@@ -118,7 +125,7 @@ describe('the round marker and the host\'s own', () => {
 });
 
 describe('the host marker follows the flyover', () => {
-  it('gets the position and the heading on every frame, flat on the map', () => {
+  it('gets the position and the course on every frame, flat on the map', () => {
     const { viewer, frames, markers } = setup({ route: EAST, marker: { element: arrow() } });
     expect(markers[0]?.init).toMatchObject({ rotationAlignment: 'map', pitchAlignment: 'map', subpixelPositioning: true });
     expect(markers[0]?.onMap).toBe(false); // not before the first frame
@@ -143,13 +150,14 @@ describe('the host marker follows the flyover', () => {
     expect(markers[0]?.onMap).toBe(true);
   });
 
-  it('with turn: false it gets the position and no rotation, and the frames still carry the heading', () => {
+  it('with turn: false it gets the position and no rotation, and the frames still carry the course and the heading', () => {
     const frames: Array<FlyoverFrame | null> = [];
     const s = setup({ route: EAST, marker: { element: arrow(), turn: false }, onFrame: (f) => frames.push(f) });
     s.viewer.play();
     s.frames.run(500);
     expect(s.markers[0]?.names()).not.toContain('setRotation');
     expect(frames.at(-1)?.heading).toBeCloseTo(90, 0);
+    expect(frames.at(-1)?.course).toBeCloseTo(90, 0);
   });
 
   it('follows the playhead while the camera is let go, and the marker is not tied to the camera', () => {
@@ -167,7 +175,7 @@ describe('the host marker follows the flyover', () => {
     expect((markers[0]?.lngLat as [number, number])[1]).toBeGreaterThan(lat0);
   });
 
-  it('in 2D with north up the marker turns to the route\'s heading, and the map to north: the difference is the map\'s to take', () => {
+  it('in 2D with north up the marker turns to the route\'s course, and the map to north: the difference is the map\'s to take', () => {
     const { viewer, frames, map, markers } = setup({ route: EAST, marker: { element: arrow() }, mode: '2d' });
     viewer.setNorthUp(true);
     viewer.play();
@@ -210,8 +218,78 @@ describe('the host marker follows the flyover', () => {
   });
 });
 
+describe('the host marker lies along the line, not along the camera', () => {
+  it('in a bend it is turned to the line while the map\'s bearing is the camera\'s smoother heading: it turns against the screen', () => {
+    for (const mode of ['2d', '3d'] as const) {
+      const { viewer, map, markers } = setup({ route: BEND, marker: { element: arrow() }, mode });
+      viewer.seek(400); // 100 m before the bend: the camera looks 200 m ahead, half north and half east
+      expect(markers[0]?.rotation).toBeCloseTo(0, 0); // the line here runs north
+      if (mode === '2d') {
+        const bearing = map.getBearing();
+        expect(turnDistance(bearing, 45)).toBeLessThan(3); // the map's bearing is the camera's heading
+        // On screen the marker is turned by (rotation - bearing): 45 degrees to the left of up.
+        expect(turnDistance(markers[0]?.rotation ?? 0, bearing)).toBeGreaterThan(40);
+      }
+      viewer.seek(700);
+      expect(markers[0]?.rotation).toBeCloseTo(90, 0);
+    }
+  });
+
+  it('on a straight stretch it points up the screen: its rotation is the map\'s bearing', () => {
+    const { viewer, frames, map, markers } = setup({ route: EAST, marker: { element: arrow() }, mode: '2d' });
+    viewer.play();
+    frames.run(1500);
+    expect(turnDistance(markers[0]?.rotation ?? 0, map.getBearing())).toBeLessThan(0.5);
+  });
+
+  it('while playing through the bend it follows the line, in order, and with the camera let go too', () => {
+    const { viewer, frames, map, markers } = setup({ route: BEND, marker: { element: arrow() }, mode: '2d' });
+    viewer.seek(450);
+    viewer.play();
+    frames.run(500);
+    map.fireUserMove();
+    expect(viewer.getState().flyover?.following).toBe(false);
+    frames.run(8000); // 16.7 m/s: past the bend
+    expect(markers[0]?.rotation).toBeCloseTo(90, 0);
+    const rotations = (markers[0]?.calls ?? []).filter(([n]) => n === 'setRotation').map(([, d]) => d as number);
+    expect(rotations.length).toBeGreaterThan(5);
+    for (let i = 1; i < rotations.length; i++) expect(turnDistance(rotations[i - 1] as number, rotations[i] as number)).toBeLessThan(5);
+  });
+
+  it('after a seek back it is turned to the line at the new place', () => {
+    const { viewer, markers } = setup({ route: BEND, marker: { element: arrow() } });
+    viewer.seek(900);
+    expect(markers[0]?.rotation).toBeCloseTo(90, 0);
+    viewer.seek(100);
+    expect(markers[0]?.rotation).toBeCloseTo(0, 0);
+  });
+
+  it('parked: at the start it lies along the first stretch, and at the end along the last, not along the 45 degrees the camera looks', () => {
+    const rig = buildRig(EAST_THEN_WEST, { headingWindow_m: 200 });
+    const { viewer, frames, markers } = setup({ route: EAST_THEN_WEST, marker: { element: arrow(), showAtStart: true } });
+    expect(markers[0]?.onMap).toBe(true);
+    expect(markers[0]?.rotation).toBeCloseTo(90, 0);
+    viewer.setSpeed(8);
+    viewer.play();
+    frames.run(60_000);
+    expect(viewer.getFlyover()?.ended).toBe(true);
+    expect(markers[0]?.rotation).toBeCloseTo(270, 0);
+    expect(markers[0]?.rotation).toBeCloseTo(rig.courseAt(rig.length_m), 6);
+    viewer.stop();
+    expect(markers[0]?.rotation).toBeCloseTo(90, 0);
+  });
+
+  it('with turn: false it is never turned, and the frames tell the course to turn it by', () => {
+    const told: Array<FlyoverFrame | null> = [];
+    const { viewer, markers } = setup({ route: BEND, marker: { element: arrow(), turn: false }, onFrame: (f) => told.push(f) });
+    viewer.seek(700);
+    expect(markers[0]?.names()).not.toContain('setRotation');
+    expect(told.at(-1)?.course).toBeCloseTo(90, 0);
+  });
+});
+
 describe('the host marker at the start (showAtStart)', () => {
-  it('is at the first point, turned to the first heading, before the first play, and the host is told it does not play', () => {
+  it('is at the first point, turned to the first stretch of line, before the first play, and the host is told it does not play', () => {
     const frames: Array<FlyoverFrame | null> = [];
     const { markers } = setup({ route: EAST, marker: { element: arrow(), showAtStart: true }, onFrame: (f) => frames.push(f) });
     expect(markers[0]?.onMap).toBe(true);

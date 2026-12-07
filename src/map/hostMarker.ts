@@ -1,7 +1,7 @@
 /**
  * A host's own marker: a DOM element the host made, which kart3d puts at the playhead in place of its round marker.
  *
- * kart3d only places it. It sits on the ground (on the terrain in 3D), lies flat on the map, is turned to the route's heading
+ * kart3d only places it. It sits on the ground (on the terrain in 3D), lies flat on the map, is turned to the route's course
  * (unless the host asked to do the turning itself), moves smoothly (no rounding to whole pixels) and is dimmed where the terrain
  * hides it, all by MapLibre's own `Marker`, which this file reaches through `MarkerFactory`: the real one is made in `maplibre.ts`,
  * and tests pass a fake, so nothing here needs MapLibre.
@@ -23,15 +23,16 @@ export interface HostMarker {
    */
   element: HTMLElement;
   /**
-   * Turn the element to the route's heading (default true): it is rotated clockwise by the heading, relative to the map, so a map that
-   * turns with the route (a flyover in 3D, or in 2D) keeps it pointing up the screen and north up keeps it pointing where the route goes.
-   * `false` leaves the turning to the host, who reads `heading` in the frames: the element is still flat on the map and north up,
-   * and a rotation of `heading` degrees on something inside it is the same turn.
+   * Turn the element to the route's course (default true): it is rotated clockwise by `course`, the direction the line runs at the
+   * playhead (the chord from 25 m behind to 25 m ahead), relative to the map. The map's bearing follows the camera's own, smoother
+   * heading, so in a bend the element turns against the screen, on a straight stretch it points up the screen, and it lies along the
+   * line at the start and at the end of the route. `false` leaves the turning to the host, who reads `course` in the frames: the
+   * element is still flat on the map and north up, and a rotation of `course` degrees on something inside it is the same turn.
    */
   turn?: boolean;
   /**
    * Show the marker at the start of the route while nothing plays (default false): before the first play, after `stop()` and after
-   * `setRoute()`, at the route's first point, turned to its first heading, and the host's frames say `playing: false`. At the end of a
+   * `setRoute()`, at the route's first point, turned to the direction of the first stretch of line, and the host's frames say `playing: false`. At the end of a
    * flyover it stays at the end, as it does for a pause. Without it the marker is hidden then, like the round marker.
    */
   showAtStart?: boolean;
@@ -81,8 +82,8 @@ interface Placed {
   marker: MarkerLike;
   untouched: Untouched;
   onMap: boolean;
-  /** The heading the marker was last turned to, so a frame that does not change it does not ask for a second update. */
-  heading: number | null;
+  /** The course the marker was last turned to, so a frame that does not change it does not ask for a second update. */
+  course: number | null;
 }
 
 /** Whether `value` looks like a DOM element (nodeType 1), which is all `marker.element` is checked for. */
@@ -188,18 +189,18 @@ export class HostMarkerPlacer {
       console.warn('kart3d: the host marker could not be made; the round marker stays.', error);
       return;
     }
-    this.placed = { host, turn: host.turn !== false, marker, untouched, onMap: false, heading: null };
+    this.placed = { host, turn: host.turn !== false, marker, untouched, onMap: false, course: null };
   }
 
-  /** Puts the element at the frame's position, turned to its heading (unless the host turns it), and on the map if it was off. */
+  /** Puts the element at the frame's position, turned to its course (unless the host turns it), and on the map if it was off. */
   place(frame: FlyoverFrame): void {
     const placed = this.placed;
     if (!placed) return;
     this.guarded(() => {
       placed.marker.setLngLat(frame.position);
-      if (placed.turn && placed.heading !== frame.heading) {
-        placed.marker.setRotation(frame.heading);
-        placed.heading = frame.heading;
+      if (placed.turn && placed.course !== frame.course) {
+        placed.marker.setRotation(frame.course);
+        placed.course = frame.course;
       }
       // After the position: a marker with no position cannot be put on the map.
       if (!placed.onMap) {
