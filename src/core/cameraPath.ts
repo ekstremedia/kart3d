@@ -8,6 +8,8 @@
  *   AHEAD of the point (so a zigzag does not swing the camera, and 359 and 1 average to 0, not
  *   180). The window stops at the end of its segment: it never reaches across a gap. Progress is
  *   metres along the route, and a gap between segments has no length.
+ * - The COURSE, the direction the route runs at a place, for something that stands on the line (a host's marker): the chord from
+ *   `COURSE_ARM_M` behind the place to `COURSE_ARM_M` ahead of it, along the same segment. A pure function of the place: no memory.
  * - The POSE, computed every frame from the rig and a terrain function: the camera sits behind the
  *   position along the smoothed heading, above the terrain, lifted if the ground under it is
  *   higher and until no ridge on the line of sight hides the route. Heights and heading are low-
@@ -19,6 +21,7 @@
  */
 
 import { EARTH_RADIUS_M, resampleSegment, routeLength, segmentLength } from './geometry.js';
+import { hasConstantHeights } from './profile.js';
 import { presetScale } from './presets.js';
 import type { Preset } from './presets.js';
 import type { RouteDocument } from './route.js';
@@ -42,6 +45,13 @@ export const ALT_DOWN_TAU_S = 1.0;
 export const HEADING_TAU_S = 0.35;
 /** The growth of the drive preset with the speed. */
 export const SCALE_TAU_S = 1.0;
+
+/**
+ * The course is the direction of the chord from this many metres behind the playhead to this many ahead of it, along the same segment.
+ * About a car's length and a half each way: short enough that a bend shows as a bend (the camera's heading, a mean over a kilometre in a
+ * drive, does not), long enough that the noise of a recorded line does not turn it.
+ */
+export const COURSE_ARM_M = 25;
 
 /** The line of sight must clear the terrain by this many metres, at these shares of the way from the camera to the route. */
 export const LINE_OF_SIGHT_MARGIN_M = 10;
@@ -97,6 +107,14 @@ export interface Rig {
   segmentIndexAt(s: number): number;
   /** The point `s` metres along the route (clamped), on `segment` if given. */
   at(s: number, segment?: number): RigPoint;
+  /**
+   * The direction of the route at `s` metres (on `segment` if given), degrees [0, 360), 0 = north: the chord from `COURSE_ARM_M`
+   * behind to `COURSE_ARM_M` ahead, along the same segment, so it never reaches across a gap. At the start of a segment it is the chord
+   * ahead, at its end the chord behind, on a segment shorter than the arm the direction of the whole segment. Where the chord has no
+   * length (a line that goes out and comes back, a segment of one place) it is the nearest real direction: the nearest step with a
+   * length on the same segment, else the nearest segment's end or start, else 0. The same place always gives the same course.
+   */
+  courseAt(s: number, segment?: number): number;
 }
 
 export interface RigOptions {
@@ -108,6 +126,9 @@ export interface RigOptions {
 export function buildRig(route: RouteDocument, options: RigOptions): Rig {
   const total = routeLength(route);
   const spacing = options.spacing_m ?? Math.max(MIN_RIG_SPACING_M, total / MAX_RIG_POINTS);
+  // One height on every point is no measurement (`hasConstantHeights`, the same test the profile's source uses): the rig then has no heights of
+  // its own, so the camera's fallback height is the profile's (the terrain), not the constant.
+  const ownHeights = !hasConstantHeights(route);
   const segments: RigSegment[] = [];
   let offset = 0;
   let pointCount = 0;
@@ -121,7 +142,7 @@ export function buildRig(route: RouteDocument, options: RigOptions): Rig {
     resampled.forEach((c, i) => {
       lon[i] = c[0];
       lat[i] = c[1];
-      ele[i] = typeof c[2] === 'number' && Number.isFinite(c[2]) ? c[2] : Number.NaN;
+      ele[i] = ownHeights && typeof c[2] === 'number' && Number.isFinite(c[2]) ? c[2] : Number.NaN;
     });
     segments.push({ start_m: offset, length_m: length, step_m: spacing, lon, lat, ele, heading: headings(lon, lat, spacing, options.headingWindow_m) });
     offset += length;
@@ -161,7 +182,67 @@ export function buildRig(route: RouteDocument, options: RigOptions): Rig {
     };
   };
 
-  return { length_m: offset, segments, pointCount, segmentIndexAt, at };
+  const courseAt = (s0: number, segment?: number): number => {
+    // A non-finite place (NaN, an infinity) is read as the start, so the course is never NaN.
+    const s = Number.isFinite(s0) ? s0 : 0;
+    const index = segment ?? segmentIndexAt(s);
+    const seg = segments[index];
+    if (!seg) return 0;
+    const local = Math.min(seg.length_m, Math.max(0, s - seg.start_m));
+    if (seg.length_m > 0) {
+      const a = at(seg.start_m + Math.max(0, local - COURSE_ARM_M), index);
+      const b = at(seg.start_m + Math.min(seg.length_m, local + COURSE_ARM_M), index);
+      const chord = directionDeg(a.lon, a.lat, b.lon, b.lat);
+      if (chord !== null) return chord;
+      const step = nearestStepDirection(seg, local);
+      if (step !== null) return step;
+    }
+    // A segment with no direction of its own: the nearest one that has one, the earlier ones first (its end), then the later ones (its start).
+    for (let k = index - 1; k >= 0; k--) {
+      const d = segmentEdgeDirection(k, 'end');
+      if (d !== null) return d;
+    }
+    for (let k = index + 1; k < segments.length; k++) {
+      const d = segmentEdgeDirection(k, 'start');
+      if (d !== null) return d;
+    }
+    return 0;
+  };
+
+  const segmentEdgeDirection = (index: number, edge: 'start' | 'end'): number | null => {
+    const seg = segments[index] as RigSegment;
+    if (seg.length_m <= 0) return null;
+    const arm = Math.min(COURSE_ARM_M, seg.length_m);
+    const from = edge === 'start' ? 0 : seg.length_m - arm;
+    const a = at(seg.start_m + from, index);
+    const b = at(seg.start_m + from + arm, index);
+    return directionDeg(a.lon, a.lat, b.lon, b.lat) ?? nearestStepDirection(seg, edge === 'start' ? 0 : seg.length_m);
+  };
+
+  return { length_m: offset, segments, pointCount, segmentIndexAt, at, courseAt };
+}
+
+/** The direction from one place to another in degrees [0, 360), 0 = north, or null where they are the same place (to a micrometre or so). */
+function directionDeg(lon0: number, lat0: number, lon1: number, lat1: number): number | null {
+  const midLat = ((lat0 + lat1) / 2) * RAD;
+  const dx = (lon1 - lon0) * Math.cos(midLat);
+  const dy = lat1 - lat0;
+  if (Math.hypot(dx, dy) <= 1e-12) return null;
+  return normalizeDeg(Math.atan2(dx, dy) * DEG);
+}
+
+/** The direction of the step with a length nearest `local` metres into the segment (ahead of it first when two are as near), or null when there is none. */
+function nearestStepDirection(seg: RigSegment, local: number): number | null {
+  const n = seg.lon.length;
+  const here = Math.min(n - 2, Math.max(0, Math.floor(local / seg.step_m)));
+  for (let d = 0; d < n; d++) {
+    for (const i of [here + d, here - 1 - d]) {
+      if (i < 0 || i > n - 2) continue;
+      const dir = directionDeg(seg.lon[i] as number, seg.lat[i] as number, seg.lon[i + 1] as number, seg.lat[i + 1] as number);
+      if (dir !== null) return dir;
+    }
+  }
+  return null;
 }
 
 /** The heading at every point: the circular mean of the step directions in a window ahead, never past the segment's end. */

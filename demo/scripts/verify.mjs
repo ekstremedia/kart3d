@@ -60,7 +60,9 @@
 // In the case that has the API the browser's own path must run (or a NOTE says it was refused and was not exercised).
 // (21) a marker of the page's own (?marker=arrow); (22) a cursor the host moves (?cursor=1, `setCursor`): the second marker and the profile's
 // tick (and the scrub bar's) in both themes, a distance, a snapped coordinate, a far one, a clamped one, 2D and 3D, while the flyover plays and
-// with its camera let go (the camera exactly where it was), `stop()` and `setRoute()` clearing it, and with a host marker set.
+// with its camera let go (the camera exactly where it was), `stop()` and `setRoute()` clearing it, and with a host marker set; (23) a route
+// whose every `<ele>` is the same number (a file dropped in the picker): its profile is the terrain's (not a flat line at the constant), the
+// route card shows ascent, descent and highest point from it, and a route with real heights keeps its own profile.
 //
 // DEMO_STRICT=1 serves the demo of the first 17 runs with that policy and meta too (the runs then poll what they wait for, string or
 // function, from here, because a policy without 'unsafe-eval' stops Playwright polling in the page). Any other value is a policy to
@@ -1911,11 +1913,13 @@ for (const { name, size, mobile, dpr } of [
   await page.waitForFunction(`${V}.getRoute() !== null && ${V}.getFlyover() && ${V}.getFlyover().hasRoute`, null, { timeout: 30000 });
   await settle(page).catch(() => {});
 
+  await page.waitForFunction(`${V}.getProfile().status === 'ready'`, null, { timeout: 45000 }); // the card's height figures come from it
+  await page.waitForFunction(`document.querySelectorAll('.kart3d-card-stat').length === 4`, null, { timeout: 10000 });
   await page.evaluate(`window.__exampleRoute = ${V}.getRoute()`); // the base of the routes below, which survives setRoute(null)
-  // The example: a title and no totals, so the one figure is the distance along the route.
+  // The example: a title and no totals, so the distance is the one along the route, and the three height figures are the elevation profile's.
   const example = await page.evaluate(() => ({ title: document.querySelector('.kart3d-card-title')?.textContent, titleAttr: document.querySelector('.kart3d-card-title')?.title }));
   const exampleFigures = await cardFigures(page);
-  check(`${tag}: the example route (a title, no totals) shows its title and only its own distance, written with a comma`, (await cardOf(page).isVisible()) && example.title === 'Synthetic walk 5 km' && example.titleAttr === example.title && exampleFigures.length === 1 && exampleFigures[0][0] === 'Distanse' && /^\d,\d km$/.test(exampleFigures[0][1]), JSON.stringify({ ...example, exampleFigures }));
+  check(`${tag}: the example route (a title, no totals) shows its title, its own distance written with a comma, and ascent, descent and highest point from the profile`, (await cardOf(page).isVisible()) && example.title === 'Synthetic walk 5 km' && example.titleAttr === example.title && exampleFigures.map((f) => f[0]).join() === 'Distanse,Stigning,Nedstigning,Høyeste punkt' && /^\d,\d km$/.test(exampleFigures[0][1]) && exampleFigures.slice(1).every((f) => /^\d+ m$/.test(f[1])), JSON.stringify({ ...example, exampleFigures }));
   const opened = await layoutProbe(page);
   check(`${tag}: the card is beside the rail, and nothing overlaps (the rail, the card, the status line when it is shown, the dock, the credits)`, !!opened.rects.card && !!opened.rects.rail && opened.rects.card.r <= opened.rects.rail.x + 0.5 && opened.overlaps.length === 0 && opened.outside.length === 0, JSON.stringify({ rects: opened.rects, overlaps: opened.overlaps, outside: opened.outside }));
   check(`${tag}: the example's times and start (in its GPX) are nowhere in the interface`, (await timeShapedIn(page)).length === 0, JSON.stringify((await timeShapedIn(page)).slice(0, 3)));
@@ -1995,7 +1999,8 @@ for (const { name, size, mobile, dpr } of [
     const route = { ...window.kart3dDemo.viewer.getRoute(), title: 'Round trip', stats: { distance_m: 5000, ascent_m: 80 } };
     const strings = { decimalSeparator: '.', routeCardLabel: 'Route', statDistance: 'Distance', statAscent: 'Ascent', play: 'Play' };
     const v = window.kart3dDemo.createRouteViewer(host, { route, strings });
-    await new Promise((done) => setTimeout(done, 300));
+    const until = performance.now() + 45000; // the two figures the host left out come from the profile: wait for the terrain's
+    while (host.querySelectorAll('.kart3d-card-stat').length < 4 && performance.now() < until) await new Promise((done) => setTimeout(done, 100));
     const figures = [...host.querySelectorAll('.kart3d-card-stat')].map((li) => [li.querySelector('.kart3d-card-label').textContent, li.querySelector('.kart3d-card-value').textContent]);
     const group = host.querySelector('.kart3d-card')?.getAttribute('aria-label');
     const readout = host.querySelector('.kart3d-readout')?.textContent;
@@ -2003,7 +2008,7 @@ for (const { name, size, mobile, dpr } of [
     host.remove();
     return { figures, group, readout };
   });
-  check('route card in English: the words are the host\'s, and the numbers use a point («5.0 km», and «0.0 / 5.0 km» in the dock)', JSON.stringify(english.figures) === JSON.stringify([['Distance', '5.0 km'], ['Ascent', '80 m']]) && english.group === 'Route' && /^\d\.\d \/ \d\.\d km$/.test(english.readout ?? ''), JSON.stringify(english));
+  check('route card in English: the words are the host\'s, the figures it gave are shown as given (the profile\'s fill in only the two it left out), and the numbers use a point («5.0 km», and «0.0 / 5.0 km» in the dock)', JSON.stringify(english.figures.slice(0, 2)) === JSON.stringify([['Distance', '5.0 km'], ['Ascent', '80 m']]) && english.figures.length === 4 && english.figures.slice(2).every((f) => /^\d+ m$/.test(f[1])) && english.group === 'Route' && /^\d\.\d \/ \d\.\d km$/.test(english.readout ?? ''), JSON.stringify(english));
   await noErrors('route card in English: no page errors, no console errors', page, log, { requests: false });
   await browser.close();
 }
@@ -3215,10 +3220,14 @@ console.log('\n== 21. A marker of the page\'s own: an arrow element on the groun
         bearing: v.map.getBearing(), pitch: v.map.getPitch(), mode: v.getState().mode,
         round: v.map.getLayoutProperty('kart3d-route-position-marker', 'visibility'),
         children: a.children.length,
+        // The last frame the host was told, read in the same breath as the arrow, so the two belong together whatever the playhead is doing.
+        frame: (window.__frames ?? []).filter((f) => f !== null).at(-1) ?? null,
       };
     });
-  /** How far, in degrees, an arrow rotated by `rotateZ` is from where it should be: the route's `heading` less the map's `bearing`. */
-  const turnError = (rotateZ, heading, bearing) => Math.abs((((rotateZ - (heading - bearing)) % 360) + 540) % 360 - 180);
+  /** How far, in degrees, an arrow rotated by `rotateZ` is from where it should be: a direction (the route's `course`, say) less the map's `bearing`. */
+  const turnError = (rotateZ, direction, bearing) => Math.abs((((rotateZ - (direction - bearing)) % 360) + 540) % 360 - 180);
+  /** The smallest angle between two directions in degrees. */
+  const angleBetween = (a, b) => Math.abs((((a - b) % 360) + 540) % 360 - 180);
   const startMarker = async (query) => {
     const r = await startPage({}, `${URL_}?theme=light&${query}`);
     await readyWithRoute(r.page);
@@ -3256,7 +3265,7 @@ console.log('\n== 21. A marker of the page\'s own: an arrow element on the groun
     const firstFrames = await page.evaluate(() => window.kart3dDemo.firstFrames);
     check('host marker: the page\'s arrow is on the map before anything plays (showAtStart), inside the map\'s canvas container, and the round marker is not drawn', !!start && start.connected && start.inCanvasContainer && start.round === 'none', JSON.stringify(start));
     check('host marker: the host is told, by the route in the options, that the flyover is not playing, with the marker at the route\'s first point', firstFrames.length >= 1 && firstFrames.every((f) => f !== null && f.playing === false && f.progress_m === 0 && f.fraction === 0 && Math.abs(f.position[0] - first[0]) < 1e-6 && Math.abs(f.position[1] - first[1]) < 1e-6), JSON.stringify({ firstFrames, first }));
-    check('host marker: turned to the route\'s first heading before the first play', !!start && start.rotateZ !== null && turnError(start.rotateZ, firstFrames[0].heading, start.bearing) < 2, JSON.stringify({ rotateZ: start?.rotateZ, heading: firstFrames[0]?.heading, bearing: start?.bearing }));
+    check('host marker: turned to the direction of the route\'s first stretch (the frame\'s course) before the first play', !!start && start.rotateZ !== null && turnError(start.rotateZ, firstFrames[0].course, start.bearing) < 2, JSON.stringify({ rotateZ: start?.rotateZ, course: firstFrames[0]?.course, heading: firstFrames[0]?.heading, bearing: start?.bearing }));
     check('host marker: flat on the map, tilted with it (rotateX is the map\'s pitch)', !!start && start.rotateX !== null && Math.abs(start.rotateX - start.pitch) < 1.5, JSON.stringify({ rotateX: start?.rotateX, pitch: start?.pitch }));
     await page.screenshot({ path: join(OUT, '21-marker-start.png') });
 
@@ -3272,7 +3281,7 @@ console.log('\n== 21. A marker of the page\'s own: an arrow element on the groun
     const last = drawn.at(-1);
     const fly = await flyoverOf(page);
     const basePace = fly.length_m / fly.duration_s;
-    check('host marker: every frame carries the metres, fraction, position, heading, the speed over the ground (2x the base pace) and that it plays', drawn.length > 0 && drawn.every((f) => typeof f.progress_m === 'number' && f.fraction >= 0 && f.fraction <= 1 && Array.isArray(f.position) && typeof f.heading === 'number' && f.speed_mps > 0 && f.playing === true) && Math.abs(last.speed_mps - 2 * basePace) < 0.01, JSON.stringify({ last, basePace }));
+    check('host marker: every frame carries the metres, fraction, position, heading, course, the speed over the ground (2x the base pace) and that it plays', drawn.length > 0 && drawn.every((f) => typeof f.progress_m === 'number' && f.fraction >= 0 && f.fraction <= 1 && Array.isArray(f.position) && typeof f.heading === 'number' && typeof f.course === 'number' && f.course >= 0 && f.course < 360 && f.speed_mps > 0 && f.playing === true) && Math.abs(last.speed_mps - 2 * basePace) < 0.01, JSON.stringify({ last, basePace }));
     const during = await arrowState(page);
     check('host marker: while it plays the arrow is on the map and the round marker is not; the arrow keeps its own class and its one child', !!during && during.connected && during.round === 'none' && during.className.startsWith('demo-arrow') && during.children === 1, JSON.stringify(during));
     const centre = await page.evaluate(() => { const r = document.querySelector('.maplibregl-canvas').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; });
@@ -3283,7 +3292,29 @@ console.log('\n== 21. A marker of the page\'s own: an arrow element on the groun
     const agree = run.spots.filter(([tx, ty, px, py]) => Math.hypot(tx - px, ty - py) <= 0.05).length;
     const jumps = run.spots.slice(1).filter(([tx, ty], i) => Math.hypot(tx - run.spots[i][0], ty - run.spots[i][1]) < 1).length;
     check('host marker: following, at every draw the arrow is where the map puts the playhead (within 0.05 px, in 95 % of the draws or more) and moves under 1 px between draws (off-whole-pixel placing is the detached twin below)', run.spots.length > 50 && agree >= run.spots.length * 0.95 && jumps >= (run.spots.length - 1) * 0.95, `${agree} of ${run.spots.length} agree, ${jumps} of ${run.spots.length - 1} steps under 1 px, first ${JSON.stringify(run.spots[0])}`);
-    check('host marker: in 3D the arrow\'s rotation is the route\'s heading less the map\'s bearing (it points up the screen while the map turns with the route)', turnError(during.rotateZ, last.heading, during.bearing) < 3, JSON.stringify({ rotateZ: during.rotateZ, heading: last.heading, bearing: during.bearing }));
+    check('host marker: in 3D the arrow\'s rotation is the route\'s course less the map\'s bearing', turnError(during.rotateZ, during.frame.course, during.bearing) < 3, JSON.stringify({ rotateZ: during.rotateZ, course: during.frame.course, heading: during.frame.heading, bearing: during.bearing }));
+    // On a straight stretch the course and the camera's heading are the same line, so the arrow points up the screen while the map turns with the route.
+    // The demo route is a real walk: look for a stretch where they agree to within 2 degrees (a bend is checked on a route made for it, below).
+    await page.evaluate(() => window.kart3dDemo.viewer.pause());
+    const straight = await page.evaluate(async () => {
+      const v = window.kart3dDemo.viewer;
+      const length = v.getFlyover().length_m;
+      let best = null;
+      for (let m = 120; m < length - 120; m += 30) {
+        v.seek(m);
+        const f = window.__frames.filter((x) => x !== null).at(-1);
+        const d = Math.abs((((f.course - f.heading) % 360) + 540) % 360 - 180);
+        if (best === null || d < best.d) best = { m, d, course: f.course, heading: f.heading };
+        if (d < 0.5) break;
+      }
+      v.seek(best.m);
+      return best;
+    });
+    const upScreen = await arrowState(page);
+    check('host marker: on a straight stretch it points up the screen while the map turns with the route (the arrow\'s rotation is the map\'s bearing, so on screen it is 0)', straight.d < 2 && angleBetween(upScreen.rotateZ, 0) < 3 && angleBetween(upScreen.bearing, straight.heading) < 1, JSON.stringify({ straight, rotateZ: upScreen.rotateZ, bearing: upScreen.bearing }));
+    // Back to playing (from where the search left it) for what follows: the camera let go, a hill, stop().
+    await page.evaluate(() => { window.kart3dDemo.viewer.setSpeed(2); window.kart3dDemo.viewer.play(); });
+    await sleep(page, 3000);
     // The element and the canvas reach the screen together: in each animation frame the map draws once, after the flyover has placed the arrow
     // (so with the same camera). A map that draws first shows the frame before, and the arrow is a frame ahead of the line (about 12 px at 8x).
     const perFrame = new Map();
@@ -3363,6 +3394,84 @@ console.log('\n== 21. A marker of the page\'s own: an arrow element on the groun
     const afterRoute = await page.evaluate(() => window.__frames.slice());
     const routed = await arrowState(page);
     check('host marker: after setRoute() it is at the start too, and the host is told it does not play', !!routed && routed.connected && afterRoute.at(-1) !== null && afterRoute.at(-1)?.playing === false && afterRoute.at(-1)?.progress_m === 0, JSON.stringify(afterRoute.slice(-1)));
+
+    // ---- The arrow lies along the LINE, not along the camera: on routes made up for it (the flyover looks 200 m ahead, so at the ends of a
+    // route and in a bend its heading is the mean of two directions, and the map's bearing is that heading while the camera follows).
+    // The expected directions below come from how the routes are built here, not from kart3d.
+    const setLegs = (legs) =>
+      page.evaluate((legs) => {
+        const c = [[10.15, 59.28, 100]];
+        let [lon, lat] = [10.15, 59.28];
+        for (const [b, m] of legs) {
+          for (let i = 0; i < m / 10; i++) {
+            lat += (10 * Math.cos((b * Math.PI) / 180)) / 111195;
+            lon += (10 * Math.sin((b * Math.PI) / 180)) / (111195 * Math.cos((lat * Math.PI) / 180));
+            c.push([lon, lat, 100]);
+          }
+        }
+        window.kart3dDemo.viewer.setRoute({ version: 1, title: 'Made-up route', segments: [{ coords: c }] });
+      }, legs);
+    /** The arrow's rotation with the map's bearing added back: the direction on the ground it lies along. */
+    const alongOf = (a) => (a.rotateZ + a.bearing + 720) % 360;
+    const exampleRoute = await page.evaluate(() => window.kart3dDemo.viewer.getRoute());
+    for (const mode of ['3d', '2d']) {
+      await page.evaluate((m) => window.kart3dDemo.viewer.setMode(m), mode);
+      // Both ends point east, and the 200 m mean there is 45 degrees.
+      await setLegs([[90, 100], [0, 600], [90, 100]]);
+      await sleep(page, 1200);
+      const atStart = await arrowState(page);
+      check(`host marker (${mode}): parked at the start it lies along the first stretch of line (east, 90 degrees), where the camera's heading is the 45 degree mean`, !!atStart && atStart.connected && angleBetween(alongOf(atStart), 90) < 3 && angleBetween(atStart.frame.course, 90) < 1 && angleBetween(atStart.frame.heading, 45) < 5, JSON.stringify({ along: alongOf(atStart), course: atStart?.frame?.course, heading: atStart?.frame?.heading, rotateZ: atStart?.rotateZ, bearing: atStart?.bearing }));
+      await page.screenshot({ path: join(OUT, `21-course-${mode}-start.png`) });
+      await page.evaluate(() => { const v = window.kart3dDemo.viewer; v.seek(v.getFlyover().length_m); });
+      await sleep(page, 800);
+      const atEnd = await arrowState(page);
+      check(`host marker (${mode}): parked at the end it lies along the last stretch of line (east, 90 degrees)`, !!atEnd && atEnd.connected && angleBetween(alongOf(atEnd), 90) < 3 && angleBetween(atEnd.frame.course, 90) < 1, JSON.stringify({ along: alongOf(atEnd), course: atEnd?.frame?.course, rotateZ: atEnd?.rotateZ, bearing: atEnd?.bearing }));
+      await page.screenshot({ path: join(OUT, `21-course-${mode}-end.png`) });
+
+      // A right-angle bend at 600 m: north, then east. Straight first (the arrow points up the screen), then in the bend.
+      await setLegs([[0, 600], [90, 600]]);
+      await sleep(page, 1200);
+      await page.evaluate(() => window.kart3dDemo.viewer.seek(200));
+      await sleep(page, 600);
+      const before = await arrowState(page);
+      check(`host marker (${mode}): on the straight stretch before the bend it points up the screen (rotation less bearing is 0) and lies along the line (north)`, !!before && angleBetween(alongOf(before), 0) < 3 && angleBetween(before.rotateZ, 0) < 3 && angleBetween(before.bearing, 0) < 3 && angleBetween(before.frame.heading, before.frame.course) < 1, JSON.stringify({ along: alongOf(before), rotateZ: before?.rotateZ, bearing: before?.bearing, frame: before?.frame }));
+      await page.evaluate(() => window.kart3dDemo.viewer.seek(500));
+      await sleep(page, 600);
+      const inBend = await arrowState(page);
+      // 100 m before the corner the camera looks half north, half east (a bearing of about 45 degrees), the line still runs north: on screen the
+      // arrow is turned about 45 degrees to the left of up.
+      const onScreen = inBend ? ((inBend.rotateZ + 540) % 360) - 180 : null;
+      check(`host marker (${mode}): in the bend, 100 m before the corner, it lies along the line (north) while the map's bearing is the camera's heading (about 45): on screen it is turned against the map`, !!inBend && angleBetween(alongOf(inBend), 0) < 3 && angleBetween(inBend.bearing, inBend.frame.heading) < 1 && angleBetween(inBend.frame.heading, 45) < 6 && onScreen < -30 && onScreen > -60, JSON.stringify({ along: alongOf(inBend), onScreen, bearing: inBend?.bearing, frame: inBend?.frame }));
+      await page.screenshot({ path: join(OUT, `21-course-${mode}-bend.png`) });
+      if (mode === '2d') {
+        // On a flat map the arrow's turn on the screen can be checked against the line itself: the way two points of the line, 30 m apart, lie
+        // on the screen (taken from where the playhead is at 470 and 498 m, both on the north leg).
+        const screen = await page.evaluate(() => {
+          const v = window.kart3dDemo.viewer;
+          v.seek(470);
+          const a = window.__frames.filter((f) => f !== null).at(-1).position;
+          v.seek(498);
+          const b = window.__frames.filter((f) => f !== null).at(-1).position;
+          v.seek(500);
+          const pa = v.map.project(a);
+          const pb = v.map.project(b);
+          return { angle: (Math.atan2(pb.x - pa.x, -(pb.y - pa.y)) * 180) / Math.PI, bearing: v.map.getBearing() };
+        });
+        const arrowNow = await arrowState(page);
+        check('host marker (2D): the arrow lies along the line on the screen: the line\'s direction on the screen (from two of its points) and the arrow\'s rotation are the same to within 3 degrees', !!arrowNow && angleBetween(arrowNow.rotateZ, screen.angle) < 3, JSON.stringify({ lineOnScreen: screen.angle, rotateZ: arrowNow?.rotateZ, bearing: screen.bearing }));
+      }
+      await page.evaluate(() => window.kart3dDemo.viewer.seek(750));
+      await sleep(page, 600);
+      const after = await arrowState(page);
+      check(`host marker (${mode}): after the bend it lies along the east leg and points up the screen again`, !!after && angleBetween(alongOf(after), 90) < 3 && angleBetween(after.bearing, 90) < 3 && angleBetween(after.rotateZ, 0) < 3, JSON.stringify({ along: alongOf(after), rotateZ: after?.rotateZ, bearing: after?.bearing }));
+      await page.evaluate(() => window.kart3dDemo.viewer.seek(100));
+      await sleep(page, 600);
+      const back = await arrowState(page);
+      check(`host marker (${mode}): after a seek back it lies along the north leg again`, !!back && angleBetween(alongOf(back), 0) < 3, JSON.stringify({ along: alongOf(back), rotateZ: back?.rotateZ, bearing: back?.bearing }));
+    }
+    // The example route and the 3D view back for what follows.
+    await page.evaluate((route) => { const v = window.kart3dDemo.viewer; v.setMode('3d'); v.setRoute(route); }, exampleRoute);
+    await sleep(page, 1200);
 
     // ---- The end of a flyover: it stays at the end.
     await page.evaluate(() => { const v = window.kart3dDemo.viewer; v.seek(v.getFlyover().length_m - 30); v.setSpeed(8); v.play(); });
@@ -3466,7 +3575,7 @@ console.log('\n== 21. A marker of the page\'s own: an arrow element on the groun
     await browser.close();
   }
 
-  // ---- Without showAtStart: hidden before the first play and after stop(); in 2D, and with north up, the rotation is the heading less the bearing.
+  // ---- Without showAtStart: hidden before the first play and after stop(); in 2D, and with north up, the rotation is the course less the bearing.
   {
     const { browser, page, log } = await startMarker('marker=arrow');
     const pre = await arrowState(page);
@@ -3475,14 +3584,12 @@ console.log('\n== 21. A marker of the page\'s own: an arrow element on the groun
     await page.evaluate(() => { const v = window.kart3dDemo.viewer; v.setMode('2d'); v.seek(1200); v.setSpeed(2); v.play(); });
     await sleep(page, 4500);
     const flat = await arrowState(page);
-    const head2d = await page.evaluate(() => window.__frames.filter((f) => f !== null).at(-1));
-    check('host marker: in 2D it is on the map, flat (no tilt) and turned to the heading less the bearing', !!flat && flat.connected && flat.mode === '2d' && Math.abs(flat.rotateX ?? 0) < 0.5 && turnError(flat.rotateZ, head2d.heading, flat.bearing) < 3, JSON.stringify({ rotateX: flat?.rotateX, rotateZ: flat?.rotateZ, heading: head2d?.heading, bearing: flat?.bearing }));
+    check('host marker: in 2D it is on the map, flat (no tilt) and turned to the course less the bearing', !!flat && flat.connected && flat.mode === '2d' && Math.abs(flat.rotateX ?? 0) < 0.5 && turnError(flat.rotateZ, flat.frame.course, flat.bearing) < 3, JSON.stringify({ rotateX: flat?.rotateX, rotateZ: flat?.rotateZ, course: flat?.frame?.course, heading: flat?.frame?.heading, bearing: flat?.bearing }));
     await page.screenshot({ path: join(OUT, '21-marker-2d.png') });
     await page.evaluate(() => window.kart3dDemo.viewer.setNorthUp(true));
     await sleep(page, 3000);
     const nu = await arrowState(page);
-    const headNu = await page.evaluate(() => window.__frames.filter((f) => f !== null).at(-1));
-    check('host marker: in 2D with north up the map stays north and the arrow turns to the route\'s heading (rotation = heading, bearing 0)', !!nu && Math.abs(nu.bearing) < 0.5 && turnError(nu.rotateZ, headNu.heading, 0) < 3, JSON.stringify({ rotateZ: nu?.rotateZ, heading: headNu?.heading, bearing: nu?.bearing }));
+    check('host marker: in 2D with north up the map stays north and the arrow turns to the route\'s course (rotation = course, bearing 0)', !!nu && Math.abs(nu.bearing) < 0.5 && turnError(nu.rotateZ, nu.frame.course, 0) < 3, JSON.stringify({ rotateZ: nu?.rotateZ, course: nu?.frame?.course, bearing: nu?.bearing }));
     await page.screenshot({ path: join(OUT, '21-marker-2d-north-up.png') });
     await page.evaluate(() => window.kart3dDemo.viewer.stop());
     await sleep(page, 1500);
@@ -3499,7 +3606,7 @@ console.log('\n== 21. A marker of the page\'s own: an arrow element on the groun
     await sleep(page, 4000);
     const s = await arrowState(page);
     const f = await page.evaluate(() => window.__frames.filter((x) => x !== null).at(-1));
-    check('host marker (turn: false): the viewer does not turn it (its rotation is the map\'s alone: minus the bearing), and the frames still carry the heading', !!s && s.connected && turnError(s.rotateZ, 0, s.bearing) < 1.5 && typeof f.heading === 'number', JSON.stringify({ rotateZ: s?.rotateZ, bearing: s?.bearing, heading: f?.heading }));
+    check('host marker (turn: false): the viewer does not turn it (its rotation is the map\'s alone: minus the bearing), and the frames still carry the course and the heading', !!s && s.connected && turnError(s.rotateZ, 0, s.bearing) < 1.5 && typeof f.heading === 'number' && typeof f.course === 'number', JSON.stringify({ rotateZ: s?.rotateZ, bearing: s?.bearing, heading: f?.heading }));
     await noErrors('host marker (turn: false): no page errors and no console errors', page, log);
     await browser.close();
   }
@@ -3698,6 +3805,40 @@ console.log('\n== 22. A cursor the host moves: a second marker on the route and 
     await noErrors('cursor (with a host marker): no page errors and no console errors', page, log);
     await browser.close();
   }
+}
+
+console.log('\n== 23. A route whose every <ele> is the same number: the terrain\'s profile, and the card\'s three height figures from it (real tiles) ==');
+{
+  const walk = readFileSync(join(here, '../../test/fixtures/synthetic-walk-5km.gpx'), 'utf8');
+  const withEle = (ele) => walk.replace(/(<trkpt [^>]*>)/g, (_m, open) => `${open}<ele>${ele(open)}</ele>`);
+  const flat = withEle(() => '-30');
+  let n = 0;
+  const climbing = withEle(() => String(100 + 2 * n++)); // 2 m higher at every point: real heights, a distinct value on each
+  const open = async (page, name, text) => {
+    await page.evaluate('window.__prevRoute = window.kart3dDemo.viewer.getRoute()');
+    await openRouteDialog(page);
+    await page.locator('#file').setInputFiles({ name, mimeType: 'application/gpx+xml', buffer: Buffer.from(text) });
+    await waitNewRoute(page);
+    await settle(page).catch(() => {});
+  };
+  const { browser, page, log } = await startPage({});
+  await readyWithRoute(page);
+  await open(page, 'flat.gpx', flat);
+  const route = await page.evaluate(`(() => { const r = ${V}.getRoute(); const c = r.segments.flatMap((s) => s.coords); return { points: c.length, heights: [...new Set(c.map((p) => p[2]))] }; })()`);
+  check('the file has one height on every point: -30', route.points > 3 && route.heights.length === 1 && route.heights[0] === -30, JSON.stringify(route));
+  await page.waitForFunction(`${V}.getProfile().status === 'ready'`, null, { timeout: 45000 });
+  const profile = await page.evaluate(`(() => { const d = ${V}.getProfile().data; return { source: d.source, min: d.min_m, max: d.max_m }; })()`);
+  check('its profile is the terrain\'s, not a flat line at -30', profile.source === 'terrain' && profile.max - profile.min > 5 && profile.min > -30, JSON.stringify(profile));
+  const figures = await cardFigures(page);
+  check('the card shows distance, ascent, descent and highest point, the last three from the profile', figures.map((f) => f[0]).join() === 'Distanse,Stigning,Nedstigning,Høyeste punkt' && figures.slice(1).every((f) => /^\d+ m$/.test(f[1])) && parseInt(figures[3][1], 10) === Math.round(profile.max), JSON.stringify({ figures, profile }));
+  await page.screenshot({ path: join(OUT, '23-constant-heights.png') });
+
+  await open(page, 'climbing.gpx', climbing);
+  const real = await page.evaluate(`(() => { const d = ${V}.getProfile().data; return { status: ${V}.getProfile().status, source: d?.source, min: d?.min_m, max: d?.max_m }; })()`);
+  const realFigures = await cardFigures(page);
+  check('a route with real heights keeps its own profile (the route\'s, at once), and the card follows it', real.status === 'ready' && real.source === 'route' && real.min === 100 && realFigures.length === 4 && parseInt(realFigures[3][1], 10) === Math.round(real.max), JSON.stringify({ real, realFigures }));
+  await noErrors('constant heights: no page errors and no console errors', page, log);
+  await browser.close();
 }
 
 await strictServer.close();

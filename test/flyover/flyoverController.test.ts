@@ -999,7 +999,8 @@ describe('the camera: presets, terrain, ridges', () => {
   });
 
   it('a null terrain height (tile not loaded) does not throw: the route\'s own height is used, then the last known', () => {
-    const route = doc([Array.from({ length: 301 }, (_, i): Coord => [10, 60 + (i * 10) / METRES_PER_DEG, 250])]);
+    // The last point is 1 m higher: a route whose every height is the same number counts as one with no heights of its own.
+    const route = doc([Array.from({ length: 301 }, (_, i): Coord => [10, 60 + (i * 10) / METRES_PER_DEG, i === 300 ? 251 : 250])]);
     const { controller, frames, map, cameraCalls } = setup({ route });
     map.terrainHeight = () => null;
     expect(() => {
@@ -1047,7 +1048,8 @@ describe('the camera: presets, terrain, ridges', () => {
   });
 
   describe('MapLibre answers 0, not null, for a tile that has not loaded', () => {
-    const hilly = (ele: number) => doc([Array.from({ length: 301 }, (_, i): Coord => [10, 60 + (i * 10) / METRES_PER_DEG, ele])]);
+    // The last point is 1 m higher: a route whose every height is the same number counts as one with no heights of its own.
+    const hilly = (ele: number) => doc([Array.from({ length: 301 }, (_, i): Coord => [10, 60 + (i * 10) / METRES_PER_DEG, i === 300 ? ele + 1 : ele])]);
     const last = (s: ReturnType<typeof setup>) => s.cameraCalls().at(-1) as [string, [number, number], number, [number, number], number];
 
     it('with no tile loaded the camera is 180 m above the route\'s own height, not above sea level inside the hill', () => {
@@ -1106,6 +1108,17 @@ describe('the camera: presets, terrain, ridges', () => {
       expect(toAlt).toBeGreaterThan(300);
       expect(toAlt).toBeLessThan(330);
       expect(Math.abs(fromAlt - toAlt - 180)).toBeLessThan(5); // the filtered target height lags the rising profile by a little
+    });
+
+    it('a route whose every height is the same number has no heights of its own: the profile\'s height is the fallback, not the constant', () => {
+      const constant = doc([Array.from({ length: 301 }, (_, i): Coord => [10, 60 + (i * 10) / METRES_PER_DEG, -30])]);
+      const s = setup({ route: constant, referenceHeight: () => 640 });
+      s.map.terrainLoaded = () => false;
+      s.controller.play();
+      s.frames.run(1000);
+      const [, , fromAlt, , toAlt] = last(s);
+      expect(toAlt).toBeCloseTo(640, 3);
+      expect(fromAlt).toBeCloseTo(820, 3);
     });
 
     it('at sea level (the route says 2 m) a 0 is believed: the camera sits 180 m above 0', () => {

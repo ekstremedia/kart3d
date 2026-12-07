@@ -4,6 +4,8 @@ import type { FlyoverFrame } from '../../src/flyover/types.js';
 import { FakeMap } from '../helpers/fakeMap.js';
 import { FakeFrames, FakeVisibility } from '../helpers/fakeFrames.js';
 import type { Coord, RouteDocument } from '../../src/core/route.js';
+import { buildRig, shortestAngleDelta } from '../../src/core/cameraPath.js';
+import { legs } from '../helpers/legs.js';
 
 const METRES_PER_DEG = 111195.0802;
 /** A line going north from (lon, lat0), `metres` long, a point every 10 m. */
@@ -175,6 +177,172 @@ describe('the frame event', () => {
     expect(later.length).toBeGreaterThanOrEqual(55);
     expect(error).toHaveBeenCalled();
     error.mockRestore();
+  });
+});
+
+const angleDistance = (a: number, b: number): number => Math.abs(shortestAngleDelta(a, b));
+
+// The course is the direction of the line under the playhead (the chord 25 m behind to 25 m ahead); the heading stays the camera's look-ahead.
+describe('the course in the frame and in the progress', () => {
+  /** North 500 m, east 500 m: a right-angle corner at 500 m. On foot the camera looks 200 m ahead. */
+  const CORNER = doc([legs([10, 60], [[0, 500], [90, 500]])]);
+  const BENT_THEN_STRAIGHT = doc([legs([10, 60], [[90, 100], [0, 1000], [270, 100]])]);
+
+  it('carries the course next to the heading, in the frame and in the progress', () => {
+    const { controller, frames, drawn } = setup();
+    expect(controller.getProgress().course).toBeNull(); // like the position: no frame yet
+    controller.play();
+    frames.run(2000);
+    const last = drawn().at(-1) as FlyoverFrame;
+    expect(last.course).toBeCloseTo(0, 0); // due north
+    expect(controller.getProgress().course).toBe(last.course);
+    expect(controller.getProgress().heading).toBe(last.heading);
+  });
+
+  it('is the line\'s direction in a bend where the heading is the mean ahead, in 3D and in 2D', () => {
+    for (const mode of ['3d', '2d'] as const) {
+      const { controller, drawn } = setup({ route: CORNER, mode });
+      controller.seek(400); // 100 m before the corner: 100 m of north and 100 m of east ahead
+      const f = drawn().at(-1) as FlyoverFrame;
+      expect(angleDistance(f.heading, 45)).toBeLessThan(3);
+      expect(angleDistance(f.course, 0)).toBeLessThan(0.1);
+      controller.seek(560); // past the corner
+      const g = drawn().at(-1) as FlyoverFrame;
+      expect(angleDistance(g.heading, 90)).toBeLessThan(0.1);
+      expect(angleDistance(g.course, 90)).toBeLessThan(0.1);
+    }
+  });
+
+  it('is exactly what the rig says of the metre the frame is at, on every frame of a whole play through the corner', () => {
+    const rig = buildRig(CORNER, { headingWindow_m: 200 });
+    const { controller, frames, drawn } = setup({ route: CORNER });
+    controller.setSpeed(8);
+    controller.play();
+    frames.run(20_000);
+    expect(controller.getState().ended).toBe(true);
+    expect(drawn().length).toBeGreaterThan(100);
+    for (const f of drawn()) expect(f.course).toBeCloseTo(rig.courseAt(f.progress_m), 9);
+    expect(angleDistance(drawn().at(-1)?.course ?? -1, 90)).toBeLessThan(0.1);
+  });
+
+  it('turns smoothly through the corner while playing: no frame at 1x turns it by more than a few degrees', () => {
+    const { controller, frames, drawn } = setup({ route: CORNER });
+    controller.seek(440);
+    controller.play();
+    frames.run(8000); // a 1 km route takes 60 s: 16.7 m/s, so 133 m, well past the corner at 500 m
+    const courses = drawn().map((f) => f.course);
+    let widest = 0;
+    for (let i = 1; i < courses.length; i++) widest = Math.max(widest, angleDistance(courses[i - 1] as number, courses[i] as number));
+    expect(widest).toBeLessThan(3);
+    expect(angleDistance(courses.at(-1) as number, 90)).toBeLessThan(0.5);
+  });
+
+  it('the camera is the same as before: the heading and the map\'s bearing do not know the course', () => {
+    const { controller, frames, map, drawn } = setup({ route: CORNER, mode: '2d' });
+    controller.seek(400);
+    controller.play();
+    frames.run(100);
+    const f = drawn().at(-1) as FlyoverFrame;
+    expect(map.getBearing()).toBeCloseTo(controller.getProgress().heading as number, 6);
+    expect(angleDistance(f.heading, f.course)).toBeGreaterThan(20); // in the bend they are apart, and the bearing is the heading's
+  });
+
+  it('is the same paused, after a seek forward, after a seek back, and with the camera let go', () => {
+    const { controller, frames, map, drawn } = setup({ route: CORNER });
+    controller.play();
+    frames.run(500);
+    controller.pause();
+    controller.seek(900);
+    expect(angleDistance(drawn().at(-1)?.course ?? -1, 90)).toBeLessThan(0.1);
+    controller.seek(100);
+    expect(angleDistance(drawn().at(-1)?.course ?? -1, 0)).toBeLessThan(0.1);
+    controller.seek(900);
+    controller.seek(100);
+    const again = drawn().at(-1) as FlyoverFrame;
+    controller.seek(900);
+    controller.seek(100);
+    expect(drawn().at(-1)?.course).toBe(again.course);
+    // Playing, then the camera let go, then a seek back while it plays: the course is the line's at the new place.
+    controller.seek(450);
+    controller.play();
+    frames.run(300);
+    map.fireUserMove();
+    expect(controller.getState().following).toBe(false);
+    controller.seek(1);
+    expect(angleDistance(drawn().at(-1)?.course ?? -1, 0)).toBeLessThan(0.1);
+    frames.run(2000);
+    expect(angleDistance(drawn().at(-1)?.course ?? -1, 0)).toBeLessThan(0.1);
+    controller.seek(800);
+    expect(angleDistance(drawn().at(-1)?.course ?? -1, 90)).toBeLessThan(0.1);
+  });
+
+  it('the same in 2D with north up: the bearing is 0, the course is still the line\'s direction', () => {
+    const { controller, frames, map, drawn } = setup({ route: CORNER, mode: '2d' });
+    controller.setNorthUp(true);
+    controller.seek(300);
+    controller.play();
+    frames.run(1500);
+    expect(map.getBearing()).toBeCloseTo(0, 3);
+    expect(angleDistance(drawn().at(-1)?.course ?? -1, 0)).toBeLessThan(0.1);
+    controller.seek(700);
+    frames.run(200);
+    expect(angleDistance(drawn().at(-1)?.course ?? -1, 90)).toBeLessThan(0.1);
+  });
+
+  it('parked at the start: the first stretch of line, and not the heading\'s mean (45) over 200 m', () => {
+    const { seen } = setup({ showAtStart: true, route: BENT_THEN_STRAIGHT });
+    const first = seen[0] as FlyoverFrame;
+    expect(first.playing).toBe(false);
+    expect(angleDistance(first.heading, 45)).toBeLessThan(3);
+    expect(angleDistance(first.course, 90)).toBeLessThan(0.1);
+  });
+
+  it('parked after stop() and after a new route, at the start', () => {
+    const { controller, frames, seen } = setup({ showAtStart: true, route: BENT_THEN_STRAIGHT });
+    controller.seek(600);
+    controller.play();
+    frames.run(300);
+    seen.length = 0;
+    controller.stop();
+    expect(angleDistance((seen[0] as FlyoverFrame).course, 90)).toBeLessThan(0.1);
+    seen.length = 0;
+    controller.setRoute(doc([legs([11, 61], [[180, 300]])]));
+    expect(angleDistance((seen[0] as FlyoverFrame).course, 180)).toBeLessThan(0.1);
+  });
+
+  it('parked at the end of a flyover: the last stretch of line, west, not the east of the first', () => {
+    const rig = buildRig(BENT_THEN_STRAIGHT, { headingWindow_m: 200 });
+    const { controller, frames, drawn } = setup({ route: BENT_THEN_STRAIGHT });
+    controller.setSpeed(8);
+    controller.play();
+    frames.run(60_000);
+    expect(controller.getState().ended).toBe(true);
+    const last = drawn().at(-1) as FlyoverFrame;
+    expect(last.playing).toBe(false);
+    expect(angleDistance(last.course, 270)).toBeLessThan(0.1); // the camera's heading, a mean with the stretches before, is not
+    expect(angleDistance(last.course, 90)).toBeGreaterThan(90);
+    expect(last.course).toBeCloseTo(rig.courseAt(rig.length_m), 6);
+    expect(controller.getProgress().course).toBe(last.course);
+  });
+
+  it('refreshFrame() on a paused flyover tells the same course', () => {
+    const { controller, seen } = setup({ route: CORNER });
+    controller.seek(700);
+    seen.length = 0;
+    controller.refreshFrame();
+    expect(angleDistance((seen[0] as FlyoverFrame).course, 90)).toBeLessThan(0.1);
+  });
+
+  it('across a gap it is each segment\'s own direction: the end of the first at the cut, the start of the second after it', () => {
+    const route = doc([legs([10, 60], [[0, 300]]), legs([10.5, 60.5], [[90, 300]])]);
+    const { controller, frames, drawn } = setup({ route });
+    controller.setSpeed(8);
+    controller.play();
+    frames.run(20_000);
+    expect(controller.getState().ended).toBe(true);
+    for (const f of drawn()) expect(Math.min(angleDistance(f.course, 0), angleDistance(f.course, 90))).toBeLessThan(0.1);
+    expect(drawn().some((f) => angleDistance(f.course, 0) < 0.1)).toBe(true);
+    expect(angleDistance(drawn().at(-1)?.course ?? -1, 90)).toBeLessThan(0.1);
   });
 });
 

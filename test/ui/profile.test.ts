@@ -69,7 +69,7 @@ function fakeHost(initial: ProfileInfo = { status: 'ready', data: DATA }, flyove
     },
     progress(progress_m: number) {
       state = { ...state, progress_m };
-      for (const l of [...progressListeners]) l({ progress_m, fraction: progress_m / 10_000, position: null, altitude: null, heading: null });
+      for (const l of [...progressListeners]) l({ progress_m, fraction: progress_m / 10_000, position: null, altitude: null, heading: null, course: null });
     },
     setPlaying(playing: boolean) {
       state = { ...state, playing };

@@ -83,8 +83,18 @@ export interface FlyoverProgress {
   position: [number, number] | null;
   /** The camera's height in metres above sea level, or null in a flat map. */
   altitude: number | null;
-  /** Degrees, 0 = north. */
+  /**
+   * The flyover CAMERA's heading in degrees, 0 = north: a smoothed look-ahead (a mean over 200 m, 1000 m on a drive or a transit trip, low-passed over
+   * a third of a second), which is what the map's bearing follows while the camera follows. It is not the direction of the line under
+   * the playhead: for that read `course`. Only in this event, not in `getFlyover()`.
+   */
   heading: number | null;
+  /**
+   * The direction the route runs at the playhead in degrees, 0 = north: the chord from 25 m behind to 25 m ahead along the same
+   * segment (never across a gap), the same whether the flyover plays, is paused or was seeked, and whatever the map's bearing is. It
+   * is what a marker of your own points along. Null before the first frame and after stop, like `position`.
+   */
+  course: number | null;
 }
 
 /**
@@ -101,8 +111,19 @@ export interface FlyoverFrame {
   fraction: number;
   /** [lon, lat] of the playhead. */
   position: [number, number];
-  /** The route's heading at the playhead in degrees, 0 = north, whatever the map's bearing is. */
+  /**
+   * The flyover camera's heading in degrees, 0 = north, whatever the map's bearing is: a smoothed look-ahead (a mean over 200 m, over
+   * 1000 m on a drive or a transit trip, low-passed over a third of a second). The map's bearing follows it while the camera follows, and it is not the
+   * direction of the line under the playhead in a bend or at the ends of the route: for that read `course`.
+   */
   heading: number;
+  /**
+   * The direction the route runs at the playhead in degrees, 0 = north, whatever the map's bearing is: the chord from 25 m behind to
+   * 25 m ahead along the same segment (never across a gap; at a segment's start the chord ahead, at its end the chord behind). A
+   * marker of your own points along it, and kart3d turns a marker with `turn` to it. It does not wait for the camera: the same in a
+   * pause, after a seek in either direction, with the camera let go, in 2D with north up, and at the start and the end of the route.
+   */
+  course: number;
   /** How fast the playhead moves along the route while it runs, in metres per second: the base pace times the playback speed. Also set in a frame drawn while paused; use `playing`. */
   speed_mps: number;
   /** The flyover is playing (including a cut). `false` in a frame drawn while it is not: the start of the route, a seek while paused, the pause and the end. */

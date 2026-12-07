@@ -141,6 +141,8 @@ export class FlyoverController {
   private position: [number, number] | null = null;
   private altitude: number | null = null;
   private heading: number | null = null;
+  /** The direction of the route at the playhead (see `Rig.courseAt`), from the last render; not the camera's. */
+  private course: number | null = null;
   /** True when the camera is where the rig put it (and in the mode it was put there in). */
   private cameraOnRig = false;
   private cameraMode: '2d' | '3d' = '3d';
@@ -207,6 +209,7 @@ export class FlyoverController {
       position: this.position ? [this.position[0], this.position[1]] : null,
       altitude: this.altitude,
       heading: this.heading,
+      course: this.course,
     };
   }
 
@@ -437,6 +440,7 @@ export class FlyoverController {
       this.position = null;
       this.altitude = null;
       this.heading = null;
+      this.course = null;
     }
   }
 
@@ -771,6 +775,7 @@ export class FlyoverController {
     this.position = [p.lon, p.lat];
     this.altitude = mode === '3d' ? pose.camera.alt : null;
     this.heading = pose.heading;
+    this.course = this.parts().rig.courseAt(position, p.segment);
     this.deps.sink.setPosition(this.position);
     this.emitFrame(position);
     this.flushDrawing(now, force);
@@ -780,12 +785,13 @@ export class FlyoverController {
   /** A `frame` for the playhead at `position` metres, from what the last render left: where it is, its heading, whether it plays. */
   private emitFrame(position: number): void {
     const { rig, clock } = this;
-    if (!rig || !clock || !this.position || this.heading === null) return;
+    if (!rig || !clock || !this.position || this.heading === null || this.course === null) return;
     this.emitter.emit('frame', {
       progress_m: position,
       fraction: rig.length_m > 0 ? position / rig.length_m : 0,
       position: [this.position[0], this.position[1]],
       heading: this.heading,
+      course: this.course,
       speed_mps: clock.rate * clock.speed,
       playing: this.isActive(),
     });
@@ -808,6 +814,7 @@ export class FlyoverController {
       fraction: 0,
       position: [start.lon, start.lat],
       heading: start.heading,
+      course: rig.courseAt(0, 0),
       speed_mps: clock.rate * clock.speed,
       playing: false,
     });

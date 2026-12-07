@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { chooseHeightSource, defaultProfileStep, profileData, profileHeightAt, profileSamplePoints } from '../../src/core/profile.js';
+import { chooseHeightSource, defaultProfileStep, hasConstantHeights, profileData, profileHeightAt, profileSamplePoints } from '../../src/core/profile.js';
 import { routeLength } from '../../src/core/geometry.js';
 import type { Coord, RouteDocument } from '../../src/core/route.js';
 
@@ -27,6 +27,43 @@ describe('chooseHeightSource: one profile, one height source', () => {
 
   it('treats a non-finite height as missing', () => {
     expect(chooseHeightSource(doc(line(60, 60.01, 10, [1, Number.NaN])))).toBe('terrain');
+  });
+});
+
+describe('chooseHeightSource: heights that are all the same number are no heights', () => {
+  it('uses the terrain for a route of three points or more with one height on every point, across segments too', () => {
+    expect(chooseHeightSource(doc(line(60, 60.01, 10, [-30, -30, -30])))).toBe('terrain');
+    expect(chooseHeightSource(doc(line(60, 60.01, 10, [0, 0, 0, 0, 0])))).toBe('terrain');
+    expect(chooseHeightSource(doc(line(60, 60.01, 10, [0, 0]), line(61, 61.01, 10, [0, 0])))).toBe('terrain');
+    expect(hasConstantHeights(doc(line(60, 60.01, 10, [7, 7, 7])))).toBe(true);
+  });
+
+  it('keeps the route for two distinct values, however close', () => {
+    expect(chooseHeightSource(doc(line(60, 60.01, 10, [-30, -30, -29.9])))).toBe('route');
+    expect(chooseHeightSource(doc(line(60, 60.01, 10, [5, 5, 5, 5, 6])))).toBe('route');
+    expect(hasConstantHeights(doc(line(60, 60.01, 10, [5, 5, 6])))).toBe(false);
+  });
+
+  it('leaves a route of two points alone, and so one of one point', () => {
+    expect(chooseHeightSource(doc(line(60, 60.01, 10, [12, 12])))).toBe('route');
+    expect(chooseHeightSource(doc(line(60, 60.01, 10, [12])))).toBe('route');
+    expect(hasConstantHeights(doc(line(60, 60.01, 10, [12, 12])))).toBe(false);
+  });
+
+  it('is no change for a route with no heights or some missing (the terrain, as before)', () => {
+    expect(chooseHeightSource(doc(line(60, 60.01, 10, [null, null, null])))).toBe('terrain');
+    expect(chooseHeightSource(doc(line(60, 60.01, 10, [3, 3, null])))).toBe('terrain');
+    expect(hasConstantHeights(doc(line(60, 60.01, 10, [3, 3, null])))).toBe(false);
+    expect(hasConstantHeights(doc(line(60, 60.01, 10, [3, 3, Number.NaN])))).toBe(false);
+  });
+
+  it('counts the points of every segment together: two segments of two points are four', () => {
+    expect(hasConstantHeights(doc(line(60, 60.01, 10, [1, 1]), line(61, 61.01, 10, [1, 1])))).toBe(true);
+    expect(hasConstantHeights(doc(line(60, 60.01, 10, [1, 1]), line(61, 61.01, 10, [1, 2])))).toBe(false);
+  });
+
+  it('a route with no segments is not constant', () => {
+    expect(hasConstantHeights({ version: 1, segments: [] })).toBe(false);
   });
 });
 
