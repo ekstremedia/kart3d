@@ -27,8 +27,8 @@ import { ROUTE_LAYER_IDS, RouteLayers } from '../map/routeLayers.js';
 import { DEFAULT_DRAW_BUDGET, buildRouteFeatures } from '../map/routeFeatures.js';
 import type { RouteFeatures } from '../map/routeFeatures.js';
 
-/** The options of `createRouteViewer`: the map viewer's options and the route. */
-export interface RouteViewerOptions extends MapViewerOptions {
+/** The options of `createRouteViewer`: the map viewer's options (all but `hostCamera`: the flyover is the route viewer's camera) and the route. */
+export interface RouteViewerOptions extends Omit<MapViewerOptions, 'hostCamera'> {
   /** A route to open on. The viewer opens still, fitted on the whole route. */
   route?: RouteDocument | null;
   /** The most vertices drawn over the whole route (the document itself is kept whole). Default 20 000. */
@@ -116,7 +116,8 @@ export class RouteViewer extends MapViewer {
     const drawBudget = options.drawBudget ?? DEFAULT_DRAW_BUDGET;
     const initial = prepare(options.route ?? null, drawBudget);
     assertHostMarker(options.marker);
-    super(element, options, deps);
+    // The flyover is this viewer's camera: `hostCamera` is a map viewer's option and is ignored here, also from plain JavaScript.
+    super(element, { ...options, hostCamera: false }, deps);
     this.drawBudget = drawBudget;
     this.autoplay = options.autoplay ?? false;
     this.viewerDeps = deps;

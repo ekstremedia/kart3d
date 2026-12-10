@@ -10,6 +10,7 @@ import { createLayerArrow } from './layerArrow';
 import { watchDrops } from './dropFiles';
 import { createErrorReporter } from './errors';
 import { EXAMPLE_ROUTE_URL } from './example';
+import { startHostMap } from './hostMap';
 import { startHud } from './hud';
 import { setupRouteDialog } from './routeDialog';
 import { parseQuery, readTheme } from './settings';
@@ -27,7 +28,8 @@ const FIRST_FRAMES_KEPT = 5;
 // mode; ?hud=1 shows rolling frame times (for reading the numbers off a phone, docs/performance.md); ?theme=light|dark|auto
 // forces a theme for this visit (for checks and screenshots; it is not remembered); ?marker=arrow puts the page's own arrow on the
 // route (?markerStart=1 shows it at the start, ?markerTurn=0 does not let the viewer turn it); ?marker=layer puts a plain shaded 3D arrow,
-// drawn by the page in the map's own WebGL pass, on the route instead (?markerStart=1 works too); ?antialias=1 smooths its edges.
+// drawn by the page in the map's own WebGL pass, on the route instead (?markerStart=1 works too); ?antialias=1 smooths its edges;
+// ?hostMap=1 shows a map viewer the page draws its own live layers on (no route).
 const query = parseQuery(location.search);
 const storage = browserStorage();
 // The page's chrome gets its theme at once; the viewer gets the same one when it is made, and each later choice.
@@ -35,6 +37,13 @@ const themeSwitch = startThemeSwitch({ button: $('demo-theme'), word: $('demo-th
 if (query.hud) startHud(document.querySelector('.demo-bar') as Element);
 
 async function main(): Promise<void> {
+  // ?hostMap=1: a map viewer with the page's own line, 3D arrow and camera on it, and no route (see hostMap.ts). The route dialog does nothing here.
+  if (query.hostMap) {
+    const hostMap = await startHostMap($('map'), themeSwitch.choice);
+    themeSwitch.onChange((choice) => hostMap.viewer.setTheme(choice));
+    (window as unknown as { kart3dDemo: unknown }).kart3dDemo = { viewer: hostMap.viewer, hostMap };
+    return;
+  }
   const { createRouteViewer, parseGpxInWorker, MAX_GPX_SIZE, GpxError, RouteError } = await import('kart3d/route');
   // ?marker=arrow: the page's own arrow in place of the round marker (see arrow.ts, and docs/api.md, "A marker of your own").
   // ?marker=layer: the page's own 3D arrow, drawn in the map's WebGL pass (see layerArrow.ts, and docs/api.md, "A 3D marker of your own").

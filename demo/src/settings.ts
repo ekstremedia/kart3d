@@ -1,5 +1,5 @@
 // What the demo reads from its address and from its own storage: the options of the address (?controls=0, ?hud=1,
-// ?theme=..., ?marker=arrow, ?marker=layer, ?antialias=1, ?cursor=1) and the visitor's theme choice. Plain data in, plain data out, so it runs and is tested in Node (test/demo/).
+// ?theme=..., ?marker=arrow, ?marker=layer, ?antialias=1, ?cursor=1, ?hostMap=1) and the visitor's theme choice. Plain data in, plain data out, so it runs and is tested in Node (test/demo/).
 // The library never reads or writes storage; the demo may, for its own choice only.
 
 /** The demo's theme choice. `auto` follows the visitor's system setting (the viewer's `theme: 'auto'`). */
@@ -30,6 +30,8 @@ export interface DemoQuery {
   markerTurn: boolean;
   /** `?cursor=1` adds a strip under the map with a slider that moves the viewer's cursor along the route (`setCursor`), as a host's own graph would. */
   cursor: boolean;
+  /** `?hostMap=1` shows a map viewer the page draws its own live layers on (`createMapViewer` with `hostCamera`, `getMap`, `onStyleLoad`, `poseAt`) instead of a route; see hostMap.ts. */
+  hostMap: boolean;
 }
 
 export function isThemeChoice(value: unknown): value is ThemeChoice {
@@ -49,6 +51,7 @@ export function parseQuery(search: string): DemoQuery {
     markerStart: query.get('markerStart') === '1',
     markerTurn: query.get('markerTurn') !== '0',
     cursor: query.get('cursor') === '1',
+    hostMap: query.get('hostMap') === '1',
   };
 }
 

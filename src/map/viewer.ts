@@ -46,11 +46,15 @@ import { pageSystemTheme } from '../flyover/env.js';
 import { resolveStrings } from '../ui/strings.js';
 import type { Strings } from '../ui/strings.js';
 import type { Bounds } from '../core/route.js';
-import type { StyleSpecification } from 'maplibre-gl';
+import type { Map as MapLibreMap, StyleSpecification } from 'maplibre-gl';
 import type { FlyoverSnapshot } from '../flyover/types.js';
 import type { TileId, TileImage } from '../core/terrain.js';
+import type { MarkerPose } from './hostMarker.js';
+import { frameFor, makePose } from './poseAt.js';
+import type { PoseTarget } from './poseAt.js';
 
 export type { ViewMode } from './style.js';
+export type { PoseTarget } from './poseAt.js';
 export type { Insets } from './fitPadding.js';
 
 /** Tilt of the 3D mode, in degrees. */
@@ -132,6 +136,37 @@ export interface MapViewerOptions {
    * setter, and a Vue component needs a new `:key` to change it. It costs memory and fill rate, most on a phone.
    */
   antialias?: boolean;
+  /**
+   * The host drives the camera itself (for example through `getMap().setTransformCameraUpdate()` or its own `jumpTo` every frame), and
+   * the viewer must not move it. Default false. With it true, after the map is made the viewer never calls `easeTo`, `jumpTo` or
+   * `fitBounds`, never changes the map's pitch limit and installs no `transformCameraUpdate`: `fit()` does nothing, and `setMode` (and the
+   * automatic fall to 2D when the terrain does not come) switches the terrain, the hillshade and `getState().mode` and leaves the tilt
+   * where the host has it. The map is made once with `center`, `zoom`, `bearing`, a pitch of 60 in 3D and 0 in 2D, and a pitch limit of 85
+   * in both modes, so the host's tilt is never clamped in 2D. What is the user's own still works: the built-in zoom and compass buttons
+   * and MapLibre's gestures move the camera as they do on any map, so a host that wants none of them passes `controls: false` and
+   * decides what each gesture does. It does not apply to a route viewer, whose flyover is a camera: `createRouteViewer` ignores it.
+   */
+  hostCamera?: boolean;
+}
+
+/** What `MapViewer.onStyleLoad` calls its listener with: the map has a style that can take layers and sources. */
+export interface StyleLoadEvent {
+  /** The viewer's MapLibre map (see `MapViewer.getMap`). */
+  map: MapLibreMap;
+  /**
+   * False for the first style the map has had. True for every later one: a style made again after a lost graphics context or a restart
+   * of MapLibre's workers. MapLibre brings back the sources and ordinary layers that were on the map but not a host's custom layer: add
+   * it again, guarding each source and layer with `getSource` and `getLayer`.
+   */
+  reloaded: boolean;
+}
+
+/** What `MapViewer.onContextChange` calls its listener with. */
+export interface ContextEvent {
+  /** 'lost': the browser took the graphics context away (the map is blank; `getState().error.code` is 'webgl_lost'). 'restored': it is back; a style load follows within a few milliseconds. */
+  status: 'lost' | 'restored';
+  /** The viewer's MapLibre map. */
+  map: MapLibreMap;
 }
 
 export interface MapInit {
@@ -245,6 +280,8 @@ export interface FitOptions {
 }
 
 type Events = { state: ViewerState };
+/** The hooks a host has on the map itself (`onStyleLoad`, `onContextChange`); kept apart from `Events` so a subclass's `on` is not widened. */
+type MapHooks = { style: StyleLoadEvent; context: ContextEvent };
 
 const FAILURE_THRESHOLD = 3;
 const EASE_MS = 600;
@@ -300,6 +337,11 @@ export class MapViewer {
   private unsubscribeSystem: (() => void) | null = null;
   private readonly themeRefreshListeners = new Set<() => void>();
   private readonly routeChangeListeners = new Set<() => void>();
+  private readonly mapHooks: Emitter<MapHooks> = createEmitter<MapHooks>();
+  /** How many `style.load` the map has had: the first is the style it was made with, the rest are `reloaded`. */
+  private styleLoads = 0;
+  private readonly hostCamera: boolean;
+  private readonly mercator: ViewerDeps['mercator'];
   /** The map has a style that can be changed right now: false until the first `style.load`, and from a lost graphics context until the style is back. MapLibre throws before the first; during the second `setPaintProperty` does nothing but `setSky` makes a new empty style (and fires `style.load` for it), so neither is called then. */
   private styleLive = false;
   /** How much of the map the interface covers, as the interface last said (`MountOptions.coverage`); null with no interface. */
@@ -312,6 +354,8 @@ export class MapViewer {
     this.timers = deps.timers ?? globalTimers;
     this.element = element;
     this.readMapColors = deps.readMapColors ?? null;
+    this.hostCamera = options.hostCamera === true;
+    this.mercator = deps.mercator;
     this.systemTheme = deps.systemTheme ?? pageSystemTheme();
     this.themeSetting = normaliseThemeSetting(options.theme);
     const basemap = options.basemap ?? DEFAULT_BASEMAP;
@@ -332,7 +376,7 @@ export class MapViewer {
           zoom: options.zoom ?? DEFAULT_ZOOM,
           pitch: mode === '3d' ? DEFAULT_PITCH : 0,
           bearing: options.bearing ?? 0,
-          maxPitch: mode === '3d' ? MAX_PITCH_3D : 0,
+          maxPitch: mode === '3d' || this.hostCamera ? MAX_PITCH_3D : 0,
           centerClampedToGround: true,
           antialias: options.antialias === true,
         });
@@ -395,6 +439,74 @@ export class MapViewer {
     return this.strings;
   }
 
+  /**
+   * The viewer's MapLibre map, for a host that draws its own layers, sources and camera on it, or null before the map's style has
+   * loaded for the first time (use `onStyleLoad` to be called then), with no WebGL, and after `destroy()`. It is an escape hatch: what
+   * you can do with it, and for how long it keeps working, is MapLibre's (the type is the one of the `maplibre-gl` your page has,
+   * `^6.21.0`), not kart3d's. kart3d owns the layers and sources whose ids start with `kart3d-`, the terrain, the sky and the basemap
+   * layers' paint and visibility: leave those to it (use `setBasemap`, `setMode` and `setTheme`). Your own layers and sources are yours,
+   * under ids of your own; a custom layer is not brought back by a style made again (`onStyleLoad`). Do not replace the style with
+   * `setStyle` (kart3d's layers would go with it). The map is the same object for the viewer's life; do not call `remove()` on it
+   * (`destroy()` does).
+   */
+  getMap(): MapLibreMap | null {
+    if (this.destroyed || !this.map || !this.styleReady) return null;
+    return this.map as unknown as MapLibreMap;
+  }
+
+  /**
+   * Calls `listener` whenever the map has a style that can take layers and sources: at once if it has one now, and again after every
+   * style that is made later (a lost graphics context that is restored, or a restart of MapLibre's workers), which brings back the
+   * sources and ordinary layers you added but not a custom layer. Put your layers on in the listener, each guarded with `getSource` or
+   * `getLayer`, and they are there each time. It runs after
+   * kart3d's own layers, the theme and, on a route viewer, the route are in place. With no WebGL, or after `destroy()`, it is never
+   * called. A listener that throws is logged and never stops the others. Returns the function that removes it.
+   */
+  onStyleLoad(listener: (event: StyleLoadEvent) => void): () => void {
+    if (this.destroyed || !this.map) return () => {};
+    const off = this.mapHooks.on('style', listener);
+    if (this.styleLive) {
+      try {
+        listener({ map: this.map as unknown as MapLibreMap, reloaded: this.styleLoads > 1 });
+      } catch (error) {
+        console.error('kart3d: a listener threw', error);
+      }
+    }
+    return off;
+  }
+
+  /**
+   * Calls `listener` when the browser takes the map's graphics context away (`status: 'lost'`) and when it gives it back
+   * (`'restored'`, also when MapLibre restarts its workers); the same moments that `getState().error` is and stops being
+   * `{ code: 'webgl_lost' }`. A restored context is followed within milliseconds by a style load (`onStyleLoad`). A context that does not
+   * come back is `'lost'` with no `'restored'`: a host that wants a limit on it keeps its own timer. Returns the function that removes it.
+   */
+  onContextChange(listener: (event: ContextEvent) => void): () => void {
+    if (this.destroyed || !this.map) return () => {};
+    return this.mapHooks.on('context', listener);
+  }
+
+  /**
+   * A `MarkerPose` for a place of the host's own, on the terrain as it is now: what a host's own custom layer needs to draw a model
+   * (the same pose `HostMarkerLayer.render` is given for a flyover). Call it from the custom layer's `render`, once per draw, with the
+   * matrix MapLibre gives it: `args.defaultProjectionData.mainMatrix`, the 16 numbers from the map's own (mercator) space to clip space.
+   * The pose is made for that draw: do not keep it.
+   *
+   * In 3D the origin stands on the terrain and the result is null while the terrain under it is not known (a marker is never put under the
+   * ground; see `PoseTarget.reference`); in 2D the origin is at height 0 and `groundAt` is null. Also null for a place the camera cannot
+   * see, a position that is not two finite numbers, and before the style has loaded, with no WebGL and after `destroy()`. Throws a
+   * TypeError for a matrix that is not 16 numbers long. It never changes the map.
+   */
+  poseAt(matrix: ArrayLike<number>, target: PoseTarget): MarkerPose | null {
+    if (!matrix || matrix.length !== 16) throw new TypeError('kart3d: poseAt needs the map\'s matrix: 16 numbers.');
+    const map = this.map;
+    const mercator = this.mercator;
+    if (this.destroyed || !map || !mercator || !this.styleLive) return null;
+    const { position, course } = target;
+    if (!Array.isArray(position) || !Number.isFinite(position[0]) || !Number.isFinite(position[1]) || !Number.isFinite(course)) return null;
+    return makePose({ map, mercator, mode: this.state.mode }, matrix, frameFor(target), target.reference ?? null);
+  }
+
   /** Shows another basemap. Throws a RangeError for an id that is not in the sources; a no-op for the one on show. */
   setBasemap(id: BasemapId): void {
     assertKnownBasemap(this.sources, id);
@@ -428,9 +540,9 @@ export class MapViewer {
     this.refreshTheme();
   }
 
-  /** Fits the camera on [minLon, minLat, maxLon, maxLat], keeping the current mode's tilt and turning north up. */
+  /** Fits the camera on [minLon, minLat, maxLon, maxLat], keeping the current mode's tilt and turning north up. Does nothing with `hostCamera`. */
   fit(bounds: Bounds, options: FitOptions = {}): void {
-    if (this.destroyed || !this.map) return;
+    if (this.destroyed || !this.map || this.hostCamera) return;
     const cam = {
       pitch: this.state.mode === '3d' ? DEFAULT_PITCH : 0,
       bearing: 0,
@@ -461,6 +573,7 @@ export class MapViewer {
     this.unsubscribeSystem = null;
     this.themeRefreshListeners.clear();
     this.routeChangeListeners.clear();
+    this.mapHooks.clear();
     this.map?.remove();
     this.emitter.clear();
   }
@@ -565,6 +678,7 @@ export class MapViewer {
       // The first style was built in the theme, but the host may have changed it since, and a style MapLibre makes again after a lost context starts from what it had.
       this.paintMap();
       this.onStyleReady();
+      this.mapHooks.emit('style', { map: map as unknown as MapLibreMap, reloaded: this.styleLoads++ > 0 });
     });
     on('load', () => this.setState({ ready: true }));
     // The view changed: terrain tiles for it are on their way, so the stall count starts again.
@@ -578,9 +692,11 @@ export class MapViewer {
       this.styleLive = false;
       this.setState({ error: { code: 'webgl_lost', message: this.strings.webglLost } });
       this.onContextLost();
+      this.mapHooks.emit('context', { status: 'lost', map: map as unknown as MapLibreMap });
     });
     on('webglcontextrestored', () => {
       if (this.state.error?.code === 'webgl_lost') this.setState({ error: undefined });
+      this.mapHooks.emit('context', { status: 'restored', map: map as unknown as MapLibreMap });
     });
     on('sourcedata', (e: { sourceId?: string; tile?: unknown }) => {
       if (e.tile) this.onTile(e.sourceId, e.tile as { state?: string });
@@ -678,23 +794,26 @@ export class MapViewer {
         this.terrainHealth.clearFailures();
         terrain = this.terrainHealth.seenSuccess ? 'ok' : 'loading';
       }
-      map.setMaxPitch(MAX_PITCH_3D);
+      // With `hostCamera` the tilt and its limit are the host's: only the terrain and the hillshade change here.
+      if (!this.hostCamera) map.setMaxPitch(MAX_PITCH_3D);
       map.setTerrain({ source: TERRAIN_SOURCE, exaggeration: TERRAIN_EXAGGERATION });
       map.setLayoutProperty(HILLSHADE_LAYER, 'visibility', 'visible');
-      map.easeTo({ pitch: DEFAULT_PITCH, duration: EASE_MS });
+      if (!this.hostCamera) map.easeTo({ pitch: DEFAULT_PITCH, duration: EASE_MS });
       this.setState({ mode, terrain });
     } else {
       map.setTerrain(null);
       map.setLayoutProperty(HILLSHADE_LAYER, 'visibility', 'none');
-      map.easeTo({ pitch: 0, duration: EASE_MS });
-      // Flat means flat: once the camera has levelled, the user cannot tilt it again. The bearing is kept.
-      const handler = (): void => {
-        map.off('moveend', handler);
-        this.flattenHandler = null;
-        map.setMaxPitch(0);
-      };
-      this.flattenHandler = handler;
-      map.on('moveend', handler);
+      if (!this.hostCamera) {
+        map.easeTo({ pitch: 0, duration: EASE_MS });
+        // Flat means flat: once the camera has levelled, the user cannot tilt it again. The bearing is kept.
+        const handler = (): void => {
+          map.off('moveend', handler);
+          this.flattenHandler = null;
+          map.setMaxPitch(0);
+        };
+        this.flattenHandler = handler;
+        map.on('moveend', handler);
+      }
       this.setState({ mode, terrain: terrainOverride ?? (this.state.terrain === 'unavailable' ? 'unavailable' : 'off') });
     }
   }

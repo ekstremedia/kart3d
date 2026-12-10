@@ -10,6 +10,7 @@ Everything here is a browser API except the route model, the GPX parser and the 
 - [Methods](#methods)
 - [A marker of your own](#a-marker-of-your-own)
 - [A 3D marker of your own](#a-3d-marker-of-your-own)
+- [The map for a host that draws its own layers](#the-map-for-a-host-that-draws-its-own-layers)
 - [A cursor you move](#a-cursor-you-move)
 - [Events](#events)
 - [State](#state)
@@ -26,8 +27,8 @@ Everything here is a browser API except the route model, the GPX parser and the 
 
 | Import | Exports |
 |---|---|
-| `kart3d` | `createMapViewer`, `BASEMAPS`, `DEFAULT_SOURCES`, `TERRAIN`, `nb`, `en`; types `MapViewer`, `MapViewerOptions`, `ViewerState`, `ViewerError`, `ViewMode`, `TerrainStatus`, `FitOptions`, `BasemapId`, `BasemapSource`, `TerrainSource`, `SourcesConfig`, `Strings` |
-| `kart3d/route` | `createRouteViewer`, `parseGpx`, `parseGpxInWorker`, `MAX_GPX_SIZE`, `GpxError`, `RouteError`, `validateRoute`, `routeBounds`, `routeLength`, `nb`, `en`; types `RouteViewer`, `RouteViewerOptions`, `SetRouteOptions`, `MapViewerOptions`, `ViewerState`, `RouteViewerState`, `ViewerError`, `ViewMode`, `TerrainStatus`, `FitOptions`, `FlyoverState`, `FlyoverSnapshot`, `FlyoverProgress`, `FlyoverFrame`, `HostMarker`, `HostMarkerLayer`, `MarkerPose`, `CursorTarget`, `RouteCursor`, `FlyoverSpeed`, `CutEvent`, `PresetName`, `ProfileInfo`, `ProfileStatus`, `ProfileData`, `HeightSourceKind`, `BasemapId`, `BasemapSource`, `TerrainSource`, `SourcesConfig`, `Strings`, `RouteDocument`, `RouteSegment`, `RouteStats`, `RoutePoint`, `RoutePointKind`, `Coord`, `Bounds`, `Activity`, `EleSource`, `GpxErrorCode`, `RouteErrorCode` |
+| `kart3d` | `createMapViewer`, `BASEMAPS`, `DEFAULT_SOURCES`, `TERRAIN`, `nb`, `en`; types `MapViewer`, `MapViewerOptions`, `ViewerState`, `ViewerError`, `ViewMode`, `TerrainStatus`, `FitOptions`, `StyleLoadEvent`, `ContextEvent`, `PoseTarget`, `MarkerPose`, `BasemapId`, `BasemapSource`, `TerrainSource`, `SourcesConfig`, `Strings` |
+| `kart3d/route` | `createRouteViewer`, `parseGpx`, `parseGpxInWorker`, `MAX_GPX_SIZE`, `GpxError`, `RouteError`, `validateRoute`, `routeBounds`, `routeLength`, `nb`, `en`; types `RouteViewer`, `RouteViewerOptions`, `SetRouteOptions`, `MapViewerOptions`, `ViewerState`, `RouteViewerState`, `ViewerError`, `ViewMode`, `TerrainStatus`, `FitOptions`, `StyleLoadEvent`, `ContextEvent`, `PoseTarget`, `FlyoverState`, `FlyoverSnapshot`, `FlyoverProgress`, `FlyoverFrame`, `HostMarker`, `HostMarkerLayer`, `MarkerPose`, `CursorTarget`, `RouteCursor`, `FlyoverSpeed`, `CutEvent`, `PresetName`, `ProfileInfo`, `ProfileStatus`, `ProfileData`, `HeightSourceKind`, `BasemapId`, `BasemapSource`, `TerrainSource`, `SourcesConfig`, `Strings`, `RouteDocument`, `RouteSegment`, `RouteStats`, `RoutePoint`, `RoutePointKind`, `Coord`, `Bounds`, `Activity`, `EleSource`, `GpxErrorCode`, `RouteErrorCode` |
 | `kart3d/vue` | `Kart3dViewer`; types `Kart3dViewerProps`, `Kart3dViewerInstance` |
 | `kart3d/style.css` | The interface styling (the only file with a side effect) |
 | `kart3d` (command) | `kart3d prepare`, see [the command](#the-command-kart3d-prepare) |
@@ -65,8 +66,9 @@ The element needs a size (for example `height: 100vh`); MapLibre does not size i
 | `zoom` | `number` | `9` | The zoom of the first view. |
 | `bearing` | `number` | `0` | The compass bearing of the first view in degrees, 0 = north up. |
 | `antialias` | `boolean` | `false` | Makes the map's WebGL context with `antialias`, which smooths the edges of what a [3D marker of your own](#a-3d-marker-of-your-own) draws (the map's own layers are not smoothed by it). Read once, when the viewer is made, and fixed for its life: a WebGL context cannot change it. Off is MapLibre's own default and costs nothing; on costs fill rate, most on a phone. A value that is not `true` counts as `false`. |
+| `hostCamera` | `boolean` | `false` | For a host that drives the camera itself: after the map is made the viewer never moves it, never changes its pitch limit and installs no `transformCameraUpdate`. A map viewer only: `createRouteViewer` has no such option, and ignores it from plain JavaScript (the flyover is its camera). See [The map for a host that draws its own layers](#the-map-for-a-host-that-draws-its-own-layers). A value that is not `true` counts as `false`. |
 
-`RouteViewerOptions` (`createRouteViewer` only) adds:
+`RouteViewerOptions` (`createRouteViewer` only) adds, and has every option above except `hostCamera`:
 
 | Option | Type | Default | What it does |
 |---|---|---|---|
@@ -89,9 +91,13 @@ The element needs a size (for example `height: 100vh`); MapLibre does not size i
 | `setBasemap(id): void` | Shows another basemap. Throws a `RangeError` for an id that is not in the sources. A no-op for the one on show. |
 | `setMode('2d' \| '3d'): void` | Switches 2D/3D. Asking for `'3d'` after the terrain failed tries it again. A no-op for the mode on show. |
 | `setTheme('auto' \| 'light' \| 'dark'): void` | Sets the theme: the interface, the elevation profile and the map follow, `getState().theme` says what is on screen, and the `state` event fires once if that changed. The map's style is not rebuilt and no tile is asked for again. Called again with the value already set, it reads your `--kart3d-*` variables again (for a page whose palette has changed). `'auto'` follows the system setting until you set another; `destroy()` stops listening. Works without WebGL too. |
-| `fit(bounds, options?): void` | Fits the camera on `[minLon, minLat, maxLon, maxLat]`, keeping the mode's tilt and turning north up. `options.animate` (default `true`), `options.padding` (pixels around the bounds). The default, with the built-in controls: on each side the part of the map the rail, the dock and the credits cover there, plus 24 px, so the route lies in the uncovered part (each pair of opposite sides takes at most 60 % of the map). With `controls: false`: `60`. A number you give is at most a quarter of the map's shorter side. |
+| `fit(bounds, options?): void` | Fits the camera on `[minLon, minLat, maxLon, maxLat]`, keeping the mode's tilt and turning north up. `options.animate` (default `true`), `options.padding` (pixels around the bounds). The default, with the built-in controls: on each side the part of the map the rail, the dock and the credits cover there, plus 24 px, so the route lies in the uncovered part (each pair of opposite sides takes at most 60 % of the map). With `controls: false`: `60`. A number you give is at most a quarter of the map's shorter side. Does nothing with `hostCamera`. |
 | `getSources(): SourcesConfig` | The sources this viewer was made with. Do not change it. |
 | `getStrings(): Strings` | The words the interface shows: the defaults with your `strings` on top. |
+| `getMap(): Map \| null` | The viewer's MapLibre map, from its first style load on; `null` before that, with no WebGL and after `destroy()`. An escape hatch whose stability is MapLibre's, not kart3d's. See [The map for a host that draws its own layers](#the-map-for-a-host-that-draws-its-own-layers). |
+| `onStyleLoad(listener): () => void` | Calls `listener({ map, reloaded })` whenever the map has a style that takes layers: at once if it has one now, and again after every style made later (a restored graphics context, a restart of MapLibre's workers). Where a host puts its own layers on. Returns the unsubscribe function. |
+| `onContextChange(listener): () => void` | Calls `listener({ status, map })` with `status` `'lost'` or `'restored'` when the browser takes the graphics context away and gives it back. Returns the unsubscribe function. |
+| `poseAt(matrix, target): MarkerPose \| null` | A [`MarkerPose`](#a-3d-marker-of-your-own) for a place and course of the host's own on the terrain as it is now, for a host's own custom layer to draw a model with. Call it from the layer's `render`, with the matrix MapLibre gives it. |
 | `destroy(): void` | Removes the interface, every listener, the route layers and the map. Safe to call twice; every method does nothing after it. |
 
 `RouteViewer` adds:
@@ -272,6 +278,75 @@ const viewer = createRouteViewer(el, { route, marker: { layer: triangle, showAtS
 **Not in this version.** A car or any other model, a 3D engine (kart3d imports none; a host may drive its own from the pose), draping onto the terrain's tiles (`renderToTerrainTile`) and the globe.
 
 **`antialias`.** The map's context has no antialiasing by default (MapLibre's default), so the edges of a 3D marker are jagged. `antialias: true` in the options (the Vue prop `antialias`) makes the context with it. It is read once, when the viewer is made, and cannot change later. See [Options](#options).
+
+## The map for a host that draws its own layers
+
+A host that has its own live data (a moving position, a trail, its own pins, a 3D model) and wants it on kart3d's map, its terrain, its basemaps, its theme and its credits, makes a **map viewer** and draws on the MapLibre map itself. kart3d hands out the map, tells the host when to draw again, and makes the pose a 3D model needs; the data, the layers and the camera are the host's. None of this needs a route, and all of it is also on a route viewer, except `hostCamera`.
+
+```ts
+import { createMapViewer } from 'kart3d';
+
+const viewer = createMapViewer(element, { controls: false, hostCamera: true, antialias: true, theme: 'dark' });
+
+// Called now if the style is there, and again after every style made later: put your sources and layers on here, every time.
+viewer.onStyleLoad(({ map }) => {
+  if (!map.getSource('trail')) map.addSource('trail', { type: 'geojson', data: trail });
+  if (!map.getLayer('trail-line')) map.addLayer({ id: 'trail-line', type: 'line', source: 'trail' });
+  if (!map.getLayer('car')) {
+    map.addLayer({
+      id: 'car',
+      type: 'custom',
+      renderingMode: '3d',
+      onAdd: (_map, gl) => myModel.make(gl),
+      onRemove: (_map, gl) => myModel.free(gl),
+      render: (gl, args) => {
+        const pose = viewer.poseAt(args.defaultProjectionData.mainMatrix, { position: here.lonLat, course: here.course });
+        if (pose) myModel.draw(gl, pose); // null: the terrain under it is not known yet, or it is not on the screen
+      },
+    });
+  }
+});
+```
+
+### `getMap(): Map | null`
+
+The viewer's MapLibre map (`import type { Map } from 'maplibre-gl'`: the type is the one of the `maplibre-gl` your page has, kart3d's peer range is `^6.21.0`). It is `null` before the map's style has loaded for the first time, with no WebGL, and after `destroy()`; the same object every time otherwise.
+
+**It is an escape hatch, and its stability is MapLibre's**: what a method of the map does, and whether it still exists in the next MapLibre, is for MapLibre's own documentation and changelog to say, not kart3d's. kart3d owns and changes, on its own, the layers and sources whose ids start with `kart3d-`, the terrain, the sky, and the basemap layers' paint and visibility (switch those with `setBasemap`, `setMode` and `setTheme`); do not remove or restyle them. Your own sources and layers are yours, under ids of your own. Do not call `remove()` on the map: `destroy()` does. kart3d never installs a `transformCameraUpdate` and never calls `setProjection` or `setPixelRatio`, and on a viewer with `hostCamera` never `setMaxPitch` either, so a host may use them: the pixel ratio, for one, is MapLibre's own (`map.setPixelRatio(1.5)` on a phone that is short of fill rate). Do not replace the style with `setStyle`: kart3d's layers and sources would go with it.
+
+### `onStyleLoad(listener): () => void`
+
+`listener({ map, reloaded })` is called as soon as the map has a style that takes layers and sources (at once, from inside `onStyleLoad`, if it has one now), and again after every style made later: MapLibre makes the style again when a lost graphics context is restored or its worker pool restarts, and it brings back the sources and ordinary layers that were on the map (seen on 6.21), but **not a custom layer** (it says so in the console: "cannot be restored after WebGL context loss. You will need to re-add it manually"). So put your sources and layers on in the listener and guard each with `getSource` or `getLayer`, and your custom layer is there each time, with a new `onAdd` and the new context. `reloaded` is `false` for the first style the map has had and `true` for the later ones. It is called after kart3d's own layers, the theme and (on a route viewer) the route are in place, and never with no WebGL or after `destroy()`. A listener that throws is logged with `console.error` and never stops the others. It returns the function that removes it; `destroy()` removes them all.
+
+### `poseAt(matrix, target): MarkerPose | null`
+
+The pose of [a 3D marker of your own](#a-3d-marker-of-your-own), for a place of your own and not the flyover's: model metres to clip space, the size of a pixel, the ground around the origin, the camera. Call it from your custom layer's `render`, once per draw, with `args.defaultProjectionData.mainMatrix`, the 16 numbers MapLibre gives a custom layer for the map's own (mercator) space to clip space. A pose is made for that draw: do not keep it. It reads the map and never changes it.
+
+```ts
+interface PoseTarget {
+  position: [number, number];  // [lon, lat] of the model's origin
+  course: number;              // the way it points, degrees clockwise from north
+  reference?: number | null;   // the ground's height here, if you know it (see below)
+  frame?: Partial<Omit<FlyoverFrame, 'position' | 'course'>>; // what your layer reads of pose.frame
+}
+```
+
+- **In 3D** the origin stands on the terrain as it is now (read at the draw, not kept: it changes as finer tiles arrive), the model is level and at life size, and `groundAt(forward_m, right_m)` gives the ground around it, so a model can tilt to the slope. **In 2D** the origin is at height 0 and `groundAt` is `null`. `pose.mode` says which.
+- **`null`** is returned where nothing should be drawn: in 3D while the terrain under the position is not known (a model is never drawn under the ground), when the position is behind the camera or the matrix is not one, when `position` is not two finite numbers or `course` is not a finite number, before the style has loaded, while the graphics context is lost, with no WebGL and after `destroy()`. A matrix that is not 16 numbers long is a `TypeError`.
+- **`reference`.** The map answers 0 for a tile that has not loaded, so a reading of 0 is believed only where `reference` says the ground is within 5 m of sea level. A host with a position at the coast gives its GPS altitude, or the height of its route there; without it, a position at sea level gives `null` until the map answers with something else.
+- **`frame`.** `pose.frame` is what a layer written for the flyover's marker reads (`progress_m`, `speed_mps`, `playing`). Fields you leave out are `progress_m` 0, `fraction` 0, `heading` the course, `speed_mps` 0 and `playing` false; `position` and `course` are always the two above. kart3d reads nothing else of it.
+
+### `hostCamera`
+
+With `hostCamera: true` the host moves the camera (for example with `map.setTransformCameraUpdate(...)`, or a `jumpTo` every frame), and kart3d leaves it alone after the map is made: it never calls `easeTo`, `jumpTo` or `fitBounds`, never changes the map's pitch limit and sets no `transformCameraUpdate`. Concretely, `fit()` does nothing, and `setMode` (and the automatic fall to 2D when the terrain does not come) switches the terrain, the hillshade and `getState().mode`, and leaves the tilt where the host has it. The map is made once with `center`, `zoom`, `bearing`, a pitch of 60 in 3D (0 in 2D) and a pitch limit of 85 in both modes, so a host's tilt is never held down in 2D. What belongs to the visitor still works: MapLibre's gestures and, with `controls: true`, the rail's zoom and compass buttons move the camera as on any map, so a host that decides what each gesture does passes `controls: false` and draws its own buttons. A route viewer has no `hostCamera`: its flyover is a camera.
+
+### `onContextChange(listener): () => void`
+
+`listener({ status, map })` with `status` `'lost'` when the browser takes the map's graphics context away (the map is blank) and `'restored'` when it is given back, also when MapLibre restarts its workers (it then says lost and restored with a live context). A restored context is followed within milliseconds by a style load, which is where the layers go back (`onStyleLoad`). A context that never comes back is a `'lost'` with no `'restored'`: a host that wants to give up after a while keeps its own timer.
+
+The same moments are in the state, as **data**: `getState().error` is `{ code: 'webgl_lost', message }` while the context is lost and gone after, and the `state` event says so. `code` is the stable part; `message` is the text of `strings.webglLost` (Norwegian by default, whatever words you pass in your `strings`), which the viewer also draws over the box. A host that words it itself passes its own `webglLost`.
+
+`antialias` (the context's, read once), `controls: false`, `sources`, `theme` and `strings` are options of the map viewer as before and work with all of the above. See the demo's `?hostMap=1` (`demo/src/hostMap.ts`): a ring line, a 3D arrow circling on it and a chase camera, all the page's own.
 
 ## A cursor you move
 
