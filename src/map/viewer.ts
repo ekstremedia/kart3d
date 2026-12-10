@@ -223,6 +223,7 @@ export interface ViewerDeps {
 /**
  * What the interface's zoom and compass buttons use. Each move asks the map as the user's own (`by` is the event that asked,
  * which becomes the move's `originalEvent`), so a flyover under way lets go of the camera (it goes on playing, «Følg» shows), as it does for a drag.
+ * The zoom buttons are the exception while the flyover's camera follows: a press changes the follow distance instead (`setFollowZoom`).
  * Everything does nothing without a map and after `destroy()`. While the graphics context is lost the calls still reach the
  * map, which starts the move and finishes it when the context is back (see `MapLike`).
  */
@@ -596,12 +597,23 @@ export class MapViewer {
   /** For subclasses: the map has been given its theme (on a theme change, after every `style.load`): read `mapColors()` again. */
   protected onThemeApplied(): void {}
 
+  /** For subclasses: a zoom button was pressed (`levels` is 1 or -1). True if the subclass took it, and the map is not zoomed. */
+  protected interceptZoom(_levels: number): boolean {
+    return false;
+  }
+
   /** The zoom and compass the interface asks for. Its moves carry the asking event, so the map sees them as the user's own. */
   private cameraControls(): CameraControls {
     const live = (): MapLike | null => (this.destroyed ? null : this.map);
     return {
-      zoomIn: (by) => void live()?.zoomIn({}, { originalEvent: by }),
-      zoomOut: (by) => void live()?.zoomOut({}, { originalEvent: by }),
+      zoomIn: (by) => {
+        if (!this.destroyed && this.interceptZoom(1)) return;
+        void live()?.zoomIn({}, { originalEvent: by });
+      },
+      zoomOut: (by) => {
+        if (!this.destroyed && this.interceptZoom(-1)) return;
+        void live()?.zoomOut({}, { originalEvent: by });
+      },
       resetNorth: (by) => void live()?.resetNorth({}, { originalEvent: by }),
       bearing: () => live()?.getBearing() ?? 0,
       onBearing: (listener) => {

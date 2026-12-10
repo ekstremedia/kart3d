@@ -260,6 +260,25 @@ export class RouteViewer extends MapViewer {
   }
 
   /**
+   * How far behind the marker the flyover's camera rides, in zoom levels from the preset's own distance (0, the default; positive is
+   * closer, negative further out, within -3 and 3, `FOLLOW_ZOOM_MIN` and `FOLLOW_ZOOM_MAX`): in 3D the distance behind and above the
+   * marker is divided by 2^n (the drive preset's growth with speed and `clearance_m` hold, on top of it), in 2D `zoom2d` plus n. It is
+   * what a zoom the user makes does while the camera follows (the flyover plays, or is paused part way with the camera on the rig); the
+   * built-in reset button and `setFollowZoom(0)` put it back. The choice lasts for the viewer's life (pause, stop, seek, `setRoute` and
+   * `setMode` keep it) and «Følg» and `play()` come back at it. `getState().flyover.zoomOffset` says what it is. Throws a `TypeError`
+   * for a value that is not a finite number; does nothing after `destroy()`.
+   */
+  setFollowZoom(offset: number): void {
+    if (typeof offset !== 'number' || !Number.isFinite(offset)) throw new TypeError(`kart3d: the follow zoom must be a finite number, got ${String(offset)}.`);
+    this.flyover?.setFollowZoom(offset);
+  }
+
+  /** The rail's zoom buttons: while the camera follows, a press is a step of the follow distance and not a map zoom. */
+  protected override interceptZoom(levels: number): boolean {
+    return this.flyover?.zoomStep(levels) ?? false;
+  }
+
+  /**
    * Your own marker in place of the round one, or the round one back with `null`: a DOM element kart3d puts at the playhead on every
    * frame, on the ground, flat on the map and turned to the route's course, or a 3D `layer` you draw in the map's own WebGL pass
    * (`HostMarker`). Takes the one before off the map. Throws a `TypeError` for anything but `null` or an object with exactly one of an

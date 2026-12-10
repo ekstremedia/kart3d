@@ -1068,15 +1068,30 @@ console.log('\n== 6. The flyover and the elevation profile (real tiles) ==');
   check(`no frame of the way back jumps: the largest step is ${Math.max(...steps).toFixed(1)} m, under ${stepLimit.toFixed(0)} m`, Math.max(...steps) < stepLimit, `frames ${steps.length}`);
   check('the flyover went on all through it', (await flyoverOf(page)).progress_m > fp.progress_m + 60);
 
-  // Wheel zoom is a manual move too: it lets go of the camera, and «Følg» brings it back.
+  // A wheel zoom while the camera follows is the follow distance: the camera is not let go, there is no «Følg», the rail has a reset.
+  const resetBtn = page.getByRole('button', { name: 'Tilbakestill kameraavstand', exact: true });
+  check('before any zoom the reset of the camera distance is not shown', (await flyoverOf(page)).zoomOffset === 0 && !(await resetBtn.isVisible()));
   await page.mouse.move(640, 330);
-  await page.mouse.wheel(0, -200);
-  await sleep(page, 400);
+  await page.mouse.wheel(0, -300);
+  await sleep(page, 1500);
   const wheeled = await flyoverOf(page);
-  check('a mouse wheel zoom on the map lets go of the camera too, and the flyover plays on', wheeled.playing && wheeled.following === false && (await followBtn.isVisible()));
+  check('a mouse wheel zoom on the map keeps the camera on the flyover: it plays on, follows, shows no «Følg», and the distance is closer', wheeled.playing && wheeled.following === true && wheeled.zoomOffset > 0.2 && !(await followBtn.isVisible()), JSON.stringify({ playing: wheeled.playing, following: wheeled.following, zoomOffset: wheeled.zoomOffset }));
+  check('the rail shows the reset while the distance is not the preset\'s', await resetBtn.isVisible());
+  // A drag lets go as ever, and «Følg» comes back at the distance that was chosen.
+  await page.mouse.move(640, 330);
+  await page.mouse.down();
+  await page.mouse.move(700, 360, { steps: 6 });
+  await page.mouse.up();
+  await sleep(page, 400);
+  const dragged = await flyoverOf(page);
+  check('a drag after a zoom lets go of the camera, and the chosen distance is kept', dragged.following === false && dragged.zoomOffset === wheeled.zoomOffset && (await followBtn.isVisible()), JSON.stringify({ following: dragged.following, zoomOffset: dragged.zoomOffset }));
   await followBtn.click();
+  await sleep(page, 2500);
+  const refollowed = await flyoverOf(page);
+  check('«Følg» again: following at the chosen distance, and the pill is gone', refollowed.following === true && refollowed.zoomOffset === wheeled.zoomOffset && !(await followBtn.isVisible()), JSON.stringify({ zoomOffset: refollowed.zoomOffset }));
+  await resetBtn.click();
   await sleep(page, 1200);
-  check('«Følg» again: following, and the pill is gone', (await flyoverOf(page)).following === true && !(await followBtn.isVisible()));
+  check('the reset puts the distance back to the preset\'s own, and goes away', (await flyoverOf(page)).zoomOffset === 0 && (await flyoverOf(page)).following === true && !(await resetBtn.isVisible()));
 
   // Pause, move the map, play: nothing plays on the move, and the next play eases back to the rig (the playhead held for the ease) and follows.
   await page.getByRole('button', { name: 'Pause', exact: true }).click();
@@ -1871,13 +1886,15 @@ for (const { name, size, mobile, dpr, box } of SHELL_SIZES) {
   await settle(page).catch(() => {});
   const z2 = await page.evaluate(`${MAP}.getZoom()`);
   check('zoom with a mouse: «Zoom inn» is one step in, «Zoom ut» one step out', z1 - z0 > 0.5 && Math.abs(z2 - z0) < 0.05, `${z0.toFixed(2)} -> ${z1.toFixed(2)} -> ${z2.toFixed(2)}`);
-  for (const name of ['Zoom inn', 'Zoom ut']) {
+  for (const [name, levels] of [['Zoom inn', 1], ['Zoom ut', -1]]) {
     await page.evaluate(`${V}.setSpeed(1); ${V}.seek(800); ${V}.play()`);
-    await sleep(page, 800);
+    await sleep(page, 1500);
     await page.getByRole('button', { name, exact: true }).click();
     await sleep(page, 400);
     const f = await flyoverOf(page);
-    check(`«${name}» during playback lets go of the camera, the flyover plays on, and «Følg» appears`, f.playing && f.following === false && (await page.getByRole('button', { name: 'Følg', exact: true }).count()) === 1, JSON.stringify({ playing: f.playing, following: f.following }));
+    check(`«${name}» during playback changes the camera distance by a level: the flyover plays on, follows, and there is no «Følg»`, f.playing && f.following === true && f.zoomOffset === levels && (await page.getByRole('button', { name: 'Følg', exact: true }).count()) === 0, JSON.stringify({ playing: f.playing, following: f.following, zoomOffset: f.zoomOffset }));
+    await page.getByRole('button', { name: 'Tilbakestill kameraavstand', exact: true }).click();
+    check(`the reset after «${name}» puts the distance back`, (await flyoverOf(page)).zoomOffset === 0);
     await page.evaluate(`${V}.stop()`);
     await settle(page).catch(() => {});
   }

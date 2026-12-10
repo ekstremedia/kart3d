@@ -388,9 +388,29 @@ export class FakeMap implements MapLike {
     this.fire('movestart');
     this.fire('moveend');
   }
-  /** A move the user started (drag, wheel, touch): the event carries an `originalEvent`. */
+  /** A move the user started with a mouse drag: `movestart` and then `dragstart`, as MapLibre fires them, each carrying an `originalEvent`. */
   fireUserMove(): void {
-    this.fire('movestart', { originalEvent: { type: 'mousedown' } });
+    const data = { originalEvent: { type: 'mousedown' } };
+    this.fire('movestart', data);
+    this.fire('dragstart', data);
+  }
+
+  /**
+   * A zoom the user makes with the wheel, a pinch, a double click or the keys, as MapLibre fires it: `movestart`, `zoomstart`, then `zoom` events
+   * as the zoom moves (`steps`, each `byLevels / steps` further), `zoomend` and `moveend`. `originalEvent` is the browser's event.
+   * Returns nothing; the zoom is left where it ended.
+   */
+  fireUserZoom(byLevels: number, originalEvent: unknown = { type: 'wheel' }, steps = 3): void {
+    const data = { originalEvent };
+    this.fire('movestart', data);
+    this.fire('zoomstart', data);
+    for (let i = 1; i <= steps; i++) {
+      this.zoom += byLevels / steps;
+      this.fire('move', data);
+      this.fire('zoom', data);
+    }
+    this.fire('zoomend', data);
+    this.fire('moveend', data);
   }
 
   center: unknown = null;

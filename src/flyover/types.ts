@@ -14,6 +14,15 @@ export const DEFAULT_SPEED: FlyoverSpeed = 1;
 
 /** The easing back to the rig, in ms: at play after a manual move, a stop or a change of mode, and the blend «Følg» makes. */
 export const EASE_MS = 800;
+/**
+ * The follow distance's limits, in zoom levels from the preset's own distance (`FlyoverState.zoomOffset`): at most this many levels
+ * further out (3D: 2^3 = 8 times as far behind and above; 2D: `zoom2d` less 3) and this many closer in. A zoom level is a factor of
+ * two in distance in 3D, as it is for the map.
+ */
+export const FOLLOW_ZOOM_MIN = -3;
+export const FOLLOW_ZOOM_MAX = 3;
+/** The time constant of the camera's move to a new follow distance while the flyover plays, in seconds. */
+export const FOLLOW_ZOOM_TAU_S = 0.3;
 /** A cut: the view fades out and in over this long, and jumps half way. */
 export const CUT_MS = 500;
 /** The walked line is redrawn at most this often (about 4 times a second). */
@@ -34,7 +43,8 @@ export interface FlyoverState {
   playing: boolean;
   /**
    * The camera rides the rig (the flyover's own camera). True from the start. It becomes false when the user moves the map (a
-   * drag, the wheel, a pinch, the zoom buttons, «Vis hele ruta», the compass), in any state, and when the flyover is paused part
+   * drag, a rotate, a tilt, «Vis hele ruta», the compass; and a zoom too, unless the camera follows: see `zoomOffset`), in any
+   * state, and when the flyover is paused part
    * way through the return of `follow()` (the camera is then on neither). It becomes true again on `follow()`, on `play()`, on a
    * `seek()` made in a state other than playing-and-detached (the camera jumps to the rig), on `stop()` and on `setRoute()`.
    * While it is false and the flyover plays, the playhead, the marker and the walked line go on and the camera is left alone:
@@ -47,6 +57,15 @@ export interface FlyoverState {
    * stop, seek, a new route and a change of mode. In 3D it has no effect on the camera.
    */
   northUp: boolean;
+  /**
+   * The follow distance the viewer chose, in zoom levels from the preset's own distance: 0 is the preset's, a positive number is
+   * closer (3D: the camera's distance behind and above the marker is divided by 2^n; 2D: `zoom2d` plus n), a negative one further
+   * out, between `FOLLOW_ZOOM_MIN` and `FOLLOW_ZOOM_MAX`. A zoom the user makes while the camera follows (the flyover plays, or is
+   * paused part way with the camera on the rig) changes it instead of letting go of the camera; `setFollowZoom` sets it. It lasts for
+   * the viewer's life (pause, seek, stop, a new route, 2D and 3D) until it is set back to 0, like `northUp`. A change from a gesture
+   * emits `state` when the gesture has ended, not for each wheel notch.
+   */
+  zoomOffset: number;
   /** The playhead reached the end. */
   ended: boolean;
   speed: FlyoverSpeed;

@@ -227,7 +227,7 @@ describe('mountUi: the rail', () => {
 
   describe('the compass during a flyover (north up in 2D)', () => {
     const flyover = (over: Partial<FlyoverSnapshot> = {}): FlyoverSnapshot => ({
-      hasRoute: true, playing: true, following: true, northUp: false, ended: false, speed: 1, length_m: 5000, duration_s: 40, preset: 'foot', failed: false, ...over,
+      hasRoute: true, playing: true, following: true, northUp: false, zoomOffset: 0, ended: false, speed: 1, length_m: 5000, duration_s: 40, preset: 'foot', failed: false, ...over,
     });
     const compassOf = (m: ReturnType<typeof mount>) => m.q<HTMLButtonElement>('.kart3d-compass');
     const withFlyover = (over: Partial<FlyoverSnapshot> = {}, mode: '2d' | '3d' = '2d') => {

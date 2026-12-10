@@ -23,6 +23,8 @@ export interface Strings {
   /** The zoom buttons, shown where there is a mouse (on a touch screen, pinch does it). */
   zoomIn: string;
   zoomOut: string;
+  /** The rail's last button, shown while the flyover's camera rides at a distance the user chose (a zoom made while it followed): a press brings it back to the preset's own. Shown on a touch screen too. */
+  zoomReset: string;
   /** The compass: a press turns the map north up and keeps the tilt. */
   compassLabel: string;
   /** The compass while a 2D flyover plays with north up (the button is pressed): a press lets the map turn with the route again. */
@@ -145,6 +147,7 @@ export const nb: Readonly<Strings> = Object.freeze<Strings>({
   mapControlsLabel: 'Kartkontroller',
   zoomIn: 'Zoom inn',
   zoomOut: 'Zoom ut',
+  zoomReset: 'Tilbakestill kameraavstand',
   compassLabel: 'Nord opp',
   compassTurnLabel: 'Snu kartet med ruta',
   fullscreenEnter: 'Fullskjerm',
@@ -236,6 +239,7 @@ export const en: Readonly<Strings> = Object.freeze<Strings>({
   mapControlsLabel: 'Map controls',
   zoomIn: 'Zoom in',
   zoomOut: 'Zoom out',
+  zoomReset: 'Reset camera distance',
   compassLabel: 'North up',
   compassTurnLabel: 'Turn the map with the route',
   fullscreenEnter: 'Full screen',
