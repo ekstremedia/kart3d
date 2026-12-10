@@ -336,6 +336,12 @@ export interface PoseInput {
   ground: GroundFn;
   /** The height at the route position from another source (the elevation profile), when the route has none of its own and the map does not know. */
   reference_m?: number | null;
+  /**
+   * The follow distance the viewer chose: a factor on the preset's `back_m` and `above_m`, on top of the drive preset's growth with
+   * the speed (1, the default, is the preset's own distance; 0.5 is half as far, 2 twice). `clearance_m` is not scaled. The caller
+   * smooths a change of it, so it is not low-passed here.
+   */
+  distance_factor?: number;
   /** Seconds since the previous pose, for the low-passes. 0 holds every filtered value. */
   dt_s: number;
 }
@@ -393,8 +399,9 @@ export function computePose(input: PoseInput, state: PoseState): Pose {
   const rawScale = presetScale(preset, input.speed_mps);
   const scale = state.scale === null ? rawScale : state.scale + (rawScale - state.scale) * alpha(dt, SCALE_TAU_S);
   state.scale = scale;
-  const back = preset.back_m * scale;
-  const above = preset.above_m * scale;
+  const factor = input.distance_factor !== undefined && Number.isFinite(input.distance_factor) && input.distance_factor > 0 ? input.distance_factor : 1;
+  const back = preset.back_m * scale * factor;
+  const above = preset.above_m * scale * factor;
 
   // The camera's place on the ground: behind the target, along the heading.
   const h = heading * RAD;

@@ -17,12 +17,12 @@
  * known: the map answers 0 for a tile that has not loaded, and a marker is never drawn under the ground.
  */
 
-import { composePose, knownGround, offsetLngLat } from '../core/markerPose.js';
 import type { MercatorPoint } from '../core/markerPose.js';
 import type { FlyoverFrame } from '../flyover/types.js';
 import { isLayerMarker } from './hostMarker.js';
 import type { HostMarker, HostMarkerLayer, MarkerPose } from './hostMarker.js';
 import type { MapLike } from './mapLike.js';
+import { makePose } from './poseAt.js';
 
 /** The id of the map layer kart3d makes for a layer marker. */
 export const HOST_MARKER_LAYER_ID = 'kart3d-host-marker';
@@ -185,43 +185,9 @@ export class HostMarkerLayerPlacer {
 
   /** The pose for this draw, or null where nothing is to be drawn: terrain not known in 3D (never under the ground), or a place the camera cannot see. */
   private poseFor(frame: FlyoverFrame, main: ArrayLike<number>): MarkerPose | null {
-    const { mercator, mode: modeNow, referenceHeight } = this.deps;
+    const { mercator, mode, referenceHeight } = this.deps;
     if (!mercator) return null;
-    const mode = modeNow();
-    const reference = referenceHeight(frame.progress_m);
-    let ground = 0;
-    if (mode === '3d') {
-      const known = knownGround(this.terrainAt(frame.position), reference);
-      if (known === null) return null;
-      ground = known;
-    }
-    const at = mercator(frame.position, ground);
-    const { matrix, metersPerPixel } = composePose(main, at, frame.course, this.map.getContainer().clientWidth);
-    if (!Number.isFinite(metersPerPixel)) return null; // behind the camera, or a matrix that is not one
-    return {
-      matrix,
-      metersPerPixel,
-      groundAt: (forward_m, right_m) => {
-        if (mode === '2d') return null;
-        const height = knownGround(this.terrainAt(offsetLngLat(at, frame.course, forward_m, right_m)), reference);
-        return height === null ? null : height - ground;
-      },
-      position: [frame.position[0], frame.position[1]],
-      course: frame.course,
-      cameraBearing: this.map.getBearing(),
-      cameraPitch: this.map.getPitch(),
-      mode,
-      frame,
-    };
-  }
-
-  /** The map's terrain height at a place, read now (never kept: it changes with the zoom as finer tiles come), or null. */
-  private terrainAt(lngLat: [number, number]): number | null {
-    try {
-      return this.map.queryTerrainElevation(lngLat);
-    } catch {
-      return null;
-    }
+    return makePose({ map: this.map, mercator, mode: mode() }, main, frame, referenceHeight(frame.progress_m));
   }
 
   private release(): void {

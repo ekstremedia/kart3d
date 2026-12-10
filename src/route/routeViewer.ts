@@ -27,8 +27,8 @@ import { ROUTE_LAYER_IDS, RouteLayers } from '../map/routeLayers.js';
 import { DEFAULT_DRAW_BUDGET, buildRouteFeatures } from '../map/routeFeatures.js';
 import type { RouteFeatures } from '../map/routeFeatures.js';
 
-/** The options of `createRouteViewer`: the map viewer's options and the route. */
-export interface RouteViewerOptions extends MapViewerOptions {
+/** The options of `createRouteViewer`: the map viewer's options (all but `hostCamera`: the flyover is the route viewer's camera) and the route. */
+export interface RouteViewerOptions extends Omit<MapViewerOptions, 'hostCamera'> {
   /** A route to open on. The viewer opens still, fitted on the whole route. */
   route?: RouteDocument | null;
   /** The most vertices drawn over the whole route (the document itself is kept whole). Default 20 000. */
@@ -116,7 +116,8 @@ export class RouteViewer extends MapViewer {
     const drawBudget = options.drawBudget ?? DEFAULT_DRAW_BUDGET;
     const initial = prepare(options.route ?? null, drawBudget);
     assertHostMarker(options.marker);
-    super(element, options, deps);
+    // The flyover is this viewer's camera: `hostCamera` is a map viewer's option and is ignored here, also from plain JavaScript.
+    super(element, { ...options, hostCamera: false }, deps);
     this.drawBudget = drawBudget;
     this.autoplay = options.autoplay ?? false;
     this.viewerDeps = deps;
@@ -256,6 +257,25 @@ export class RouteViewer extends MapViewer {
    */
   setNorthUp(northUp: boolean): void {
     this.flyover?.setNorthUp(northUp);
+  }
+
+  /**
+   * How far behind the marker the flyover's camera rides, in zoom levels from the preset's own distance (0, the default; positive is
+   * closer, negative further out, within -3 and 3, `FOLLOW_ZOOM_MIN` and `FOLLOW_ZOOM_MAX`): in 3D the distance behind and above the
+   * marker is divided by 2^n (the drive preset's growth with speed and `clearance_m` hold, on top of it), in 2D `zoom2d` plus n. It is
+   * what a zoom the user makes does while the camera follows (the flyover plays, or is paused part way with the camera on the rig); the
+   * built-in reset button and `setFollowZoom(0)` put it back. The choice lasts for the viewer's life (pause, stop, seek, `setRoute` and
+   * `setMode` keep it) and «Følg» and `play()` come back at it. `getState().flyover.zoomOffset` says what it is. Throws a `TypeError`
+   * for a value that is not a finite number; does nothing after `destroy()`.
+   */
+  setFollowZoom(offset: number): void {
+    if (typeof offset !== 'number' || !Number.isFinite(offset)) throw new TypeError(`kart3d: the follow zoom must be a finite number, got ${String(offset)}.`);
+    this.flyover?.setFollowZoom(offset);
+  }
+
+  /** The rail's zoom buttons: while the camera follows, a press is a step of the follow distance and not a map zoom. */
+  protected override interceptZoom(levels: number): boolean {
+    return this.flyover?.zoomStep(levels) ?? false;
   }
 
   /**

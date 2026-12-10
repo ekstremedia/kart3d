@@ -7,7 +7,7 @@
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
-export type IconName = 'layers' | 'fit' | 'fullscreen' | 'fullscreenExit' | 'compass' | 'plus' | 'minus' | 'play' | 'pause' | 'stop' | 'chevron' | 'profile' | 'distance' | 'ascent' | 'descent' | 'peak' | 'help' | 'close' | 'follow';
+export type IconName = 'layers' | 'fit' | 'fullscreen' | 'fullscreenExit' | 'compass' | 'plus' | 'minus' | 'play' | 'pause' | 'stop' | 'chevron' | 'profile' | 'distance' | 'ascent' | 'descent' | 'peak' | 'help' | 'close' | 'follow' | 'zoomReset';
 
 interface Shape {
   /** The path's `d`. */
@@ -49,6 +49,8 @@ const ICONS: Record<IconName, Shape[]> = {
   close: [{ d: 'M6 6l12 12M18 6L6 18' }],
   // «Følg»: a target, the camera coming back to what it follows.
   follow: [{ d: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z' }, { d: 'M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4' }],
+  // The camera distance back to the preset's: a magnifying glass with an equals sign in its lens.
+  zoomReset: [{ d: 'M10.5 3.5a7 7 0 1 0 0 14 7 7 0 0 0 0-14z' }, { d: 'M15.7 15.7 21 21' }, { d: 'M7.5 9.2h6M7.5 11.8h6' }],
 };
 
 /** A new icon element. Every call makes its own, so an icon can sit in several places. */

@@ -200,6 +200,8 @@
 @media (pointer: fine), (hover: hover) {
   .kart3d-rail .kart3d-zoom { display: inline-flex; }
 }
+/* The camera distance's reset is the rail's last button and shows on a touch screen too, while a zoom made during the flyover is in force. */
+.kart3d-rail .kart3d-zoom-reset[hidden] { display: none; }
 /*
  * In a short box (under 500 px high) the rail becomes a grid that fills column by column, four rows to a column: the buttons of
  * a touch screen (layers, 2D/3D, fit, compass, full screen, help: six on a route viewer, about 290 px in one column, which would
