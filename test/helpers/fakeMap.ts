@@ -308,6 +308,16 @@ export class FakeMap implements MapLike {
     this.fireProgrammaticMove();
   }
 
+  /**
+   * MapLibre's hook for a host that rewrites each camera update (not on `MapLike`: kart3d never calls it). Recorded, so a test can say
+   * that no code of the viewer's installed one; the function is kept in `transformCameraUpdate`.
+   */
+  transformCameraUpdate: unknown = null;
+  setTransformCameraUpdate(fn: unknown): void {
+    this.record('setTransformCameraUpdate', fn);
+    this.transformCameraUpdate = fn;
+  }
+
   /** The zoom limits of the real map in kart3d (`MAX_ZOOM` in `map/maplibre.ts`). */
   minZoom = 0;
   maxZoom = 20;

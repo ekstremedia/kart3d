@@ -498,10 +498,11 @@ export class MapViewer {
    * TypeError for a matrix that is not 16 numbers long. It never changes the map.
    */
   poseAt(matrix: ArrayLike<number>, target: PoseTarget): MarkerPose | null {
+    if (this.destroyed) return null;
     if (!matrix || matrix.length !== 16) throw new TypeError('kart3d: poseAt needs the map\'s matrix: 16 numbers.');
     const map = this.map;
     const mercator = this.mercator;
-    if (this.destroyed || !map || !mercator || !this.styleLive) return null;
+    if (!map || !mercator || !this.styleLive) return null;
     const { position, course } = target;
     if (!Array.isArray(position) || !Number.isFinite(position[0]) || !Number.isFinite(position[1]) || !Number.isFinite(course)) return null;
     return makePose({ map, mercator, mode: this.state.mode }, matrix, frameFor(target), target.reference ?? null);
@@ -675,10 +676,16 @@ export class MapViewer {
     on('style.load', () => {
       this.styleReady = true;
       this.styleLive = true;
-      // The first style was built in the theme, but the host may have changed it since, and a style MapLibre makes again after a lost context starts from what it had.
-      this.paintMap();
-      this.onStyleReady();
-      this.mapHooks.emit('style', { map: map as unknown as MapLibreMap, reloaded: this.styleLoads++ > 0 });
+      // Counted first, so a listener added while the work below runs is told the same `reloaded` as the others.
+      const reloaded = this.styleLoads++ > 0;
+      try {
+        // The first style was built in the theme, but the host may have changed it since, and a style MapLibre makes again after a lost context starts from what it had.
+        this.paintMap();
+        this.onStyleReady();
+      } finally {
+        // A throw in the work above must not keep the host from hearing that the style is there.
+        this.mapHooks.emit('style', { map: map as unknown as MapLibreMap, reloaded });
+      }
     });
     on('load', () => this.setState({ ready: true }));
     // The view changed: terrain tiles for it are on their way, so the stall count starts again.

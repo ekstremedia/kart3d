@@ -6,6 +6,7 @@ import { MapViewer } from '../../src/map/viewer.js';
 import type { ContextEvent, MapViewerOptions, StyleLoadEvent, ViewerDeps } from '../../src/map/viewer.js';
 import { RouteViewer } from '../../src/route/routeViewer.js';
 import { HILLSHADE_LAYER, TERRAIN_SOURCE } from '../../src/map/style.js';
+import { ROUTE_LAYER_IDS, ROUTE_SOURCE_IDS } from '../../src/map/routeLayers.js';
 import type { RouteDocument } from '../../src/core/route.js';
 
 function setup(options: MapViewerOptions = {}, extra: Partial<ViewerDeps> = {}) {
@@ -144,12 +145,105 @@ describe('onStyleLoad', () => {
     expect(never).not.toHaveBeenCalled();
   });
 
-  it('leaves no listener on the map behind', () => {
+  it('leaves no listener on the map behind, and none in the viewer: a listener added before destroy() hears nothing on a later emit', () => {
     const { map, viewer } = setup();
-    viewer.onStyleLoad(() => {});
-    viewer.onContextChange(() => {});
+    const style = vi.fn();
+    const context = vi.fn();
+    viewer.onStyleLoad(style);
+    viewer.onContextChange(context);
+    const hooks = (viewer as unknown as { mapHooks: { size(): number; emit(event: string, payload: unknown): void } }).mapHooks;
+    expect(hooks.size()).toBe(2);
     viewer.destroy();
     expect(map.listenersAtRemove).toBe(0);
+    expect(hooks.size()).toBe(0);
+    hooks.emit('style', { map, reloaded: false });
+    hooks.emit('context', { status: 'lost', map });
+    expect(style).not.toHaveBeenCalled();
+    expect(context).not.toHaveBeenCalled();
+  });
+
+  it('counts the style load before the viewer\'s own work, so a listener added during it is told the same `reloaded` as the others', () => {
+    const map = new FakeMap();
+    map.terrainHeight = () => 100;
+    const seen: boolean[] = [];
+    class Late extends MapViewer {
+      protected override onStyleReady(): void {
+        this.onStyleLoad((event) => seen.push(event.reloaded));
+      }
+    }
+    const viewer = new Late({} as HTMLElement, {}, { hasWebGl: () => true, createMap: () => map, mountUi: () => () => {}, mercator: fakeMercator });
+    map.fire('style.load');
+    expect(seen).toEqual([false, false]); // once at once and once with the others, never a wrong `true`
+    map.fire('style.load');
+    expect(seen.slice(2)).toEqual([true, true, true]); // the one added at the first load, the one added now (at once), and that one again with the others
+    viewer.destroy();
+  });
+
+  it('tells the host even when the viewer\'s own work for the style throws', () => {
+    const map = new FakeMap();
+    class Throwing extends MapViewer {
+      protected override onStyleReady(): void {
+        throw new Error('own work failed');
+      }
+    }
+    const viewer = new Throwing({} as HTMLElement, {}, { hasWebGl: () => true, createMap: () => map, mountUi: () => () => {}, mercator: fakeMercator });
+    const seen: boolean[] = [];
+    viewer.onStyleLoad((event) => seen.push(event.reloaded));
+    expect(() => map.fire('style.load')).toThrow('own work failed');
+    expect(seen).toEqual([false]);
+    expect(() => map.fire('style.load')).toThrow('own work failed');
+    expect(seen).toEqual([false, true]);
+    viewer.destroy();
+  });
+});
+
+describe('onStyleLoad on a route viewer', () => {
+  const route: RouteDocument = {
+    version: 1,
+    segments: [
+      {
+        coords: [
+          [10, 60, 100],
+          [10.01, 60.01, 100],
+        ],
+      },
+    ],
+  };
+
+  it('runs after the route\'s layers and sources are in place, also after a lost context makes the style again', () => {
+    const map = new FakeMap();
+    map.terrainHeight = () => 100;
+    const deps: ViewerDeps = { hasWebGl: () => true, createMap: () => map, mountUi: () => () => {}, mercator: fakeMercator };
+    const viewer = new RouteViewer({} as HTMLElement, { route }, deps);
+    const atCall: Array<{ reloaded: boolean; layer: boolean; data: boolean }> = [];
+    viewer.onStyleLoad(({ map: m, reloaded }) => {
+      const fake = m as unknown as FakeMap;
+      atCall.push({ reloaded, layer: fake.layers.some((l) => l.id === ROUTE_LAYER_IDS.line), data: Boolean(fake.getSource(ROUTE_SOURCE_IDS.line)?.data) });
+    });
+    map.fire('style.load');
+    expect(atCall).toEqual([{ reloaded: false, layer: true, data: true }]);
+    map.loseContext();
+    map.restoreContext(); // MapLibre makes the style again from its snapshot: the route's layers are there, and the viewer has drawn the route into them
+    expect(atCall).toEqual([
+      { reloaded: false, layer: true, data: true },
+      { reloaded: true, layer: true, data: true },
+    ]);
+    viewer.destroy();
+  });
+
+  it('installs no transformCameraUpdate, flyover included, so a host that sets one on a route viewer is the only one who does', () => {
+    const map = new FakeMap();
+    map.terrainHeight = () => 100;
+    const deps: ViewerDeps = { hasWebGl: () => true, createMap: () => map, mountUi: () => () => {}, mercator: fakeMercator };
+    const viewer = new RouteViewer({} as HTMLElement, { route }, deps);
+    map.fire('style.load');
+    viewer.play();
+    viewer.pause();
+    viewer.setMode('2d');
+    viewer.setMode('3d');
+    expect(map.calls.filter(([name]) => name === 'setTransformCameraUpdate')).toEqual([]);
+    expect(map.transformCameraUpdate).toBeNull();
+    viewer.destroy();
   });
 });
 
@@ -298,7 +392,9 @@ describe('poseAt', () => {
     expect(viewer.poseAt(IDENTITY_MATRIX(), here)).not.toBeNull();
     viewer.destroy();
     expect(viewer.poseAt(IDENTITY_MATRIX(), here)).toBeNull();
-    expect(setup({}, { hasWebGl: () => false }).viewer.poseAt(IDENTITY_MATRIX(), here)).toBeNull();
+    expect(viewer.poseAt(new Float64Array(15), here)).toBeNull(); // after destroy() it does nothing, a bad matrix included
+    expect(viewer.poseAt(undefined as never, here)).toBeNull();
+    expect(setup({},{ hasWebGl: () => false }).viewer.poseAt(IDENTITY_MATRIX(), here)).toBeNull();
   });
 
   it('is null without a mercator in the deps (a viewer made by hand), and never changes the map', () => {
@@ -347,6 +443,7 @@ describe('hostCamera', () => {
     map.loseContext();
     map.restoreContext();
     expect(cameraCalls(map)).toEqual([]);
+    expect(map.transformCameraUpdate).toBeNull(); // the fake records `setTransformCameraUpdate`, which is among CAMERA_CALLS
     expect(map.calls.filter(([name, type]) => name === 'on' && type === 'moveend')).toEqual([]); // no flatten handler waits for a move
   });
 

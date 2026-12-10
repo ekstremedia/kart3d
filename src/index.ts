@@ -9,6 +9,7 @@
 export { createMapViewer } from './map/createMapViewer.js';
 export type { MapViewer, MapViewerOptions, ViewerState, ViewerError, ViewMode, TerrainStatus, FitOptions, StyleLoadEvent, ContextEvent, PoseTarget } from './map/viewer.js';
 export type { MarkerPose } from './map/hostMarker.js';
+export type { FlyoverFrame } from './flyover/types.js';
 export { BASEMAPS, DEFAULT_SOURCES, TERRAIN } from './map/sources.js';
 export type { BasemapId, BasemapSource, TerrainSource, SourcesConfig } from './map/sources.js';
 export { nb, en } from './ui/strings.js';
