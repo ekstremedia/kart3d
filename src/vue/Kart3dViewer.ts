@@ -11,7 +11,7 @@
  * need Vue's compiler in the library build, for a component that is one `<div>`.
  *
  * Only `route`, `basemap`, `mode`, `theme`, `marker` and `cursor` are followed after the viewer exists. `strings`,
- * `profile`, `controls`, `fullscreen`, `autoplay`, `antialias`, `sources` and `drawBudget` are read once, when the viewer is
+ * `profile`, `profileToggle`, `routeCard`, `controls`, `fullscreen`, `autoplay`, `antialias`, `sources` and `drawBudget` are read once, when the viewer is
  * made; give the component a new `:key` to make a new viewer with new values.
  */
 
@@ -53,6 +53,10 @@ export interface Kart3dViewerProps {
   theme?: 'auto' | 'light' | 'dark';
   /** Whether the elevation profile starts shown. Unset: shown, but hidden in a box under 420 px high. Read once. */
   profile?: boolean;
+  /** Whether the dock has the button that shows and hides the elevation profile. Unset: it has (`false` with `profile: false` is no profile graph at all). Read once. */
+  profileToggle?: boolean;
+  /** Whether the route card (the title and the figures, top left) is drawn. Unset: it is. Read once. */
+  routeCard?: boolean;
   /**
    * Your own marker in place of the round one: a DOM element kart3d puts at the playhead, on the ground, flat on the map and turned to
    * the route's course, or a 3D thing you draw in the map's WebGL pass (`{ layer }`) (`HostMarker`). A new object, a new `element`, `layer`, `turn` or `showAtStart` calls `setMarker` (a change to the
@@ -123,6 +127,8 @@ export function defineKart3dViewer(loadEngine: () => Promise<RouteEngine>) {
       theme: { type: String as PropType<ThemeSetting>, default: undefined },
       // `default: undefined` keeps the viewer's own default (a Boolean prop would otherwise be false when left out).
       profile: { type: Boolean, default: undefined },
+      profileToggle: { type: Boolean, default: undefined },
+      routeCard: { type: Boolean, default: undefined },
       marker: { type: Object as PropType<HostMarker | null>, default: null },
       // `default: undefined` keeps the viewer's own default (false).
       antialias: { type: Boolean, default: undefined },
@@ -176,6 +182,8 @@ export function defineKart3dViewer(loadEngine: () => Promise<RouteEngine>) {
         if (props.mode !== undefined) options.mode = props.mode;
         if (props.theme !== undefined) options.theme = props.theme;
         if (props.profile !== undefined) options.profile = props.profile;
+        if (props.profileToggle !== undefined) options.profileToggle = props.profileToggle;
+        if (props.routeCard !== undefined) options.routeCard = props.routeCard;
         if (props.sources) options.sources = props.sources;
         if (props.drawBudget !== undefined) options.drawBudget = props.drawBudget;
         if (props.marker) options.marker = toRaw(props.marker);

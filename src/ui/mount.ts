@@ -81,7 +81,7 @@ export function mountUi(viewer: MapViewer, element: HTMLElement, strings: String
     cleanups.push(() => rail?.dispose());
 
     // The route card: the route's title and the host's totals, in the slot at the top inline start.
-    if (hasRouteCard(viewer)) {
+    if (options.routeCard !== false && hasRouteCard(viewer)) {
       const card = createRouteCard({ viewer, strings, onRouteChange: options.onRouteChange });
       cardSlot.append(card.element);
       cleanups.push(() => card.dispose());
@@ -108,8 +108,11 @@ export function mountUi(viewer: MapViewer, element: HTMLElement, strings: String
           { theme: () => viewer.getState().theme, onThemeRefresh: options.onThemeRefresh },
           { shown: options.profile ?? !isShortContainer(element) },
         );
-        (flyoverControls?.element ?? dock).append(profile.toggle);
-        profileToggle = profile.toggle;
+        // A host that turned the button off keeps the toggle out of the page (it is never shown, so nothing can press it, and the `H` key and the help have no profile to name).
+        if (options.profileToggle !== false) {
+          (flyoverControls?.element ?? dock).append(profile.toggle);
+          profileToggle = profile.toggle;
+        }
         cleanups.push(() => profile.dispose());
       }
     }
@@ -128,7 +131,7 @@ export function mountUi(viewer: MapViewer, element: HTMLElement, strings: String
       sections: () =>
         describeHelp({
           strings,
-          features: { flyover: hasFlyover(viewer), profile: profileToggle !== null && !profileToggle.hidden, fit: buttons.fit !== null, fullscreen: buttons.fullscreen !== null },
+          features: { flyover: hasFlyover(viewer), profile: profileToggle !== null && !profileToggle.hidden, fit: buttons.fit !== null, fullscreen: buttons.fullscreen !== null, layers: buttons.layers !== null },
           route: hasRouteCard(viewer) && viewer.getRoute() !== null,
           basemaps: Object.keys(viewer.getSources().basemaps),
           ...readDeviceHints(),

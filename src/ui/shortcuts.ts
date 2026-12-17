@@ -24,6 +24,8 @@ export interface ShortcutFeatures {
   fit: boolean;
   /** The viewer has a full-screen button (the `fullscreen` option is not off). */
   fullscreen: boolean;
+  /** The viewer has a button for the list of basemaps (there is more than one). Left out: it has. */
+  layers?: boolean;
 }
 
 /**
@@ -51,7 +53,7 @@ export function availableShortcuts(features: ShortcutFeatures): ShortcutId[] {
   if (features.fit) ids.push('fit');
   ids.push('mode');
   if (features.profile) ids.push('profile');
-  ids.push('layers');
+  if (features.layers !== false) ids.push('layers');
   if (features.fullscreen) ids.push('fullscreen');
   if (features.flyover) ids.push('slower', 'faster');
   ids.push('help');

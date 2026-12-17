@@ -245,6 +245,10 @@ export interface MountOptions {
   fullscreen?: boolean;
   /** Whether the elevation profile starts shown (`RouteViewerOptions.profile`). Undefined: shown, unless the container is short. Only a route viewer has a profile. */
   profile?: boolean;
+  /** Whether the dock has the button that shows and hides the profile (`RouteViewerOptions.profileToggle`). Undefined: it has. */
+  profileToggle?: boolean;
+  /** Whether the route card is drawn (`RouteViewerOptions.routeCard`). Undefined: it is. Only a route viewer has a card. */
+  routeCard?: boolean;
   camera: CameraControls;
   /**
    * The interface tells the viewer how much of the map it covers: `fit` reads `read()` each time to leave the route clear of
@@ -348,8 +352,8 @@ export class MapViewer {
   /** How much of the map the interface covers, as the interface last said (`MountOptions.coverage`); null with no interface. */
   private coverage: (() => Insets) | null = null;
 
-  /** `profile` is an option of the route viewer (`RouteViewerOptions.profile`); the interface is made here, so it comes through this constructor. */
-  constructor(element: HTMLElement, options: MapViewerOptions & { profile?: boolean } = {}, deps: ViewerDeps) {
+  /** `profile`, `profileToggle` and `routeCard` are options of the route viewer (`RouteViewerOptions`); the interface is made here, so they come through this constructor. */
+  constructor(element: HTMLElement, options: MapViewerOptions & { profile?: boolean; profileToggle?: boolean; routeCard?: boolean } = {}, deps: ViewerDeps) {
     this.strings = resolveStrings(options.strings);
     this.sources = options.sources ?? DEFAULT_SOURCES;
     this.timers = deps.timers ?? globalTimers;
@@ -396,6 +400,8 @@ export class MapViewer {
       controls: options.controls ?? true,
       fullscreen: options.fullscreen ?? true,
       profile: options.profile,
+      profileToggle: options.profileToggle,
+      routeCard: options.routeCard,
       camera: this.cameraControls(),
       coverage: (read) => {
         this.coverage = read;

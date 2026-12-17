@@ -135,10 +135,9 @@ export function describeHelp({ strings: s, features, route, basemaps, touchFirst
     });
   }
 
-  const view: HelpRow[] = [
-    { term: s.basemapLabel, text: `${s.helpViewLayers} ${basemaps.map((id) => basemapLabel(s, id)).join(', ')}.` },
-    { term: `${s.mode2d} / ${s.mode3d}`, text: s.helpViewMode },
-  ];
+  const view: HelpRow[] = [];
+  if (features.layers !== false) view.push({ term: s.basemapLabel, text: `${s.helpViewLayers} ${basemaps.map((id) => basemapLabel(s, id)).join(', ')}.` });
+  view.push({ term: `${s.mode2d} / ${s.mode3d}`, text: s.helpViewMode });
   if (features.fit) view.push({ term: s.fitRoute, text: s.helpViewFit });
   view.push({ term: s.compassLabel, text: features.flyover ? `${s.helpViewNorth} ${s.helpViewNorthFlyover}` : s.helpViewNorth });
   if (features.fullscreen) view.push({ term: `${s.fullscreenEnter} / ${s.fullscreenLeave}`, text: s.helpViewFullscreen });
