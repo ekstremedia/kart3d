@@ -451,7 +451,9 @@ export class MapViewer {
    * loaded for the first time (use `onStyleLoad` to be called then), with no WebGL, and after `destroy()`. It is an escape hatch: what
    * you can do with it, and for how long it keeps working, is MapLibre's (the type is the one of the `maplibre-gl` your page has,
    * `^6.21.0`), not kart3d's. kart3d owns the layers and sources whose ids start with `kart3d-`, the terrain, the sky and the basemap
-   * layers' paint and visibility: leave those to it (use `setBasemap`, `setMode` and `setTheme`). Your own layers and sources are yours,
+   * layers' paint and visibility: leave those to it (use `setBasemap`, `setMode` and `setTheme`). The one exception: a host that draws its
+   * own basemap under a style of its own, with a single basemap in `sources`, may hide that basemap's layer, and kart3d does not show it
+   * again. Your own layers and sources are yours,
    * under ids of your own; a custom layer is not brought back by a style made again (`onStyleLoad`). Do not replace the style with
    * `setStyle` (kart3d's layers would go with it). The map is the same object for the viewer's life; do not call `remove()` on it
    * (`destroy()` does).

@@ -117,7 +117,7 @@ describe('mountUi: the rail', () => {
     const m = mount({ basemap: 'own' }, { fit: true, sources: one });
     expect(railButtons(m).map((b) => b.getAttribute('aria-label'))).toEqual(['Visning: 3D', 'Vis hele ruta', 'Nord opp', 'Zoom inn', 'Zoom ut', 'Fullskjerm', 'Hjelp']);
     expect(m.q('.kart3d-layers')).toBeNull();
-    // Nothing else leans on the button: a state change and a shortcut still work, and unmounting is clean.
+    // Nothing else leans on the button: a state change is drawn, and unmounting is clean (the L key is in test/ui/mountHelp.test.ts).
     m.push({ mode: '2d' });
     m.unmount();
     expect(m.q('.kart3d-rail')).toBeNull();
