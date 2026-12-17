@@ -46,6 +46,17 @@ export interface RouteViewerOptions extends Omit<MapViewerOptions, 'hostCamera'>
    */
   profile?: boolean;
   /**
+   * Whether the dock has the button that shows and hides the profile. Default true. `false` leaves the button (and its `H` key) out, so
+   * the visitor cannot change what `profile` started with: `profile: false` with `profileToggle: false` is a viewer with no profile
+   * graph at all, only the slim scrub bar (a host that draws its own graph next to the viewer). Without the built-in controls there is no button.
+   */
+  profileToggle?: boolean;
+  /**
+   * Whether the route card (the route's title and its figures, top left) is drawn. Default true. `false` leaves it out and the rail, the
+   * dock and the status line stay: a host that shows the title and the totals in its own page. Without the built-in controls there is no card.
+   */
+  routeCard?: boolean;
+  /**
    * Your own marker, in place of kart3d's round one: a DOM element kart3d puts on the ground at the playhead, flat on the map and turned
    * to the route's course (`{ element }`), or a 3D thing you draw yourself in the map's WebGL pass (`{ layer }`). See `HostMarker`.
    * Change it later with `setMarker`. Default: none, the round marker.

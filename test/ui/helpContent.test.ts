@@ -80,6 +80,12 @@ describe('what the help says', () => {
     expect(rowsOf('view', { basemaps: ['topo', 'min-egen'] })[0]?.text).toBe(`${nb.helpViewLayers} Kart, min-egen.`);
   });
 
+  it('leaves the map layers row out where the viewer has no basemap list (one basemap only), and the key for it', () => {
+    const features = { ...ROUTE, layers: false };
+    expect(rowsOf('view', { features, basemaps: ['own'] }).map((r) => r.term)).toEqual([`${nb.mode2d} / ${nb.mode3d}`, nb.fitRoute, nb.compassLabel, `${nb.fullscreenEnter} / ${nb.fullscreenLeave}`]);
+    expect(rowsOf('keyboard', { features }).some((r) => r.text === nb.basemapLabel)).toBe(false);
+  });
+
   it('has a legend row with a swatch for the route, the flown part, start, end and the position', () => {
     expect(rowsOf('legend').map((r) => r.swatch)).toEqual(['route', 'walked', 'start', 'end', 'position']);
     expect(rowsOf('legend').map((r) => r.text)).toEqual(['Ruta', 'Delen som er fløyet', 'Start', 'Slutt', 'Der flyvningen er nå']);

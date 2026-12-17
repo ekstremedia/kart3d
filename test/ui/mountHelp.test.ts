@@ -21,7 +21,7 @@ const READY: ProfileInfo = { status: 'ready', data: DATA };
 /** A route as the card and the help care about it: there is one, or there is not. */
 const ROUTE = { title: 'A walk', stats: {} } as never;
 
-function mount(opts: { state?: Partial<ViewerState>; controls?: boolean; plain?: boolean; strings?: typeof nb; route?: boolean; sources?: typeof DEFAULT_SOURCES; profile?: ProfileInfo } = {}) {
+function mount(opts: { state?: Partial<ViewerState>; controls?: boolean; plain?: boolean; strings?: typeof nb; route?: boolean; sources?: typeof DEFAULT_SOURCES; profile?: ProfileInfo; ui?: Parameters<typeof uiOptions>[1] } = {}) {
   let state: ViewerState = { basemap: 'topo', mode: '3d', theme: 'light', terrain: 'ok', ready: true, flyover: snapshot(), ...opts.state };
   let profile: ProfileInfo = opts.profile ?? { status: 'none', data: null };
   let route: unknown = opts.route === false ? null : ROUTE;
@@ -52,6 +52,7 @@ function mount(opts: { state?: Partial<ViewerState>; controls?: boolean; plain?:
   document.body.append(element, outside);
   const themeListeners = new Set<() => void>();
   const ui = uiOptions(opts.controls ?? true, {
+    ...opts.ui,
     onThemeRefresh: (listener) => {
       themeListeners.add(listener);
       return () => themeListeners.delete(listener);
@@ -387,6 +388,41 @@ describe('the help is modal to the rest of the viewer, and says what the viewer 
     m.helpButton().click();
     expect(headings()).toContain('Høydeprofilen');
     expect(hRow()).toBe(true);
+  });
+
+  it('has no profile section and no H key where the host turned the toggle off, whether the profile starts shown or hidden: the help describes what the visitor can operate', () => {
+    for (const profile of [true, false]) {
+      const m = mount({ ui: { profile, profileToggle: false } });
+      m.setProfile(READY);
+      m.helpButton().click();
+      expect(m.qa('.kart3d-help h3').map((h) => h.textContent)).not.toContain('Høydeprofilen');
+      expect(m.qa('.kart3d-help-keyboard kbd').map((k) => k.textContent)).not.toContain('H');
+      // The slider itself is still there: only the button is not.
+      expect(m.q('.kart3d-profile')).not.toBeNull();
+      expect(m.q('.kart3d-profile-toggle')).toBeNull();
+    }
+  });
+
+  describe('with one basemap only (a host that draws its own map)', () => {
+    const one = { basemaps: { own: { tiles: 'https://host.example/{z}/{x}/{y}.png', tileSize: 256, maxzoom: 14, attribution: 'Host' } }, terrain: DEFAULT_SOURCES.terrain };
+
+    it('leaves the L key out of the help\'s keyboard list and the layers row out of the view section, and keeps the other keys', () => {
+      const m = mount({ sources: one, state: { basemap: 'own' } });
+      m.helpButton().click();
+      const keys = m.qa('.kart3d-help-keyboard kbd').map((k) => k.textContent);
+      expect(keys).not.toContain('L');
+      expect(keys).toContain('3');
+      expect(m.qa('.kart3d-help-view .kart3d-help-term').map((t) => t.textContent)).not.toContain(nb.basemapLabel);
+      expect(m.qa('.kart3d-help-view .kart3d-help-term').map((t) => t.textContent)).toContain(`${nb.mode2d} / ${nb.mode3d}`);
+    });
+
+    it('does nothing for the L key: no list opens, nothing is thrown, the viewer is not asked for another basemap', () => {
+      const m = mount({ sources: one, state: { basemap: 'own' } });
+      expect(m.q('.kart3d-layers')).toBeNull();
+      expect(() => m.key(m.canvas, 'l')).not.toThrow();
+      expect(m.qa<HTMLElement>('.kart3d-popover').every((p) => p.hidden)).toBe(true); // the speed list is the only popover, and it is closed
+      expect(m.raw.setBasemap).not.toHaveBeenCalled();
+    });
   });
 
   it('has the legend only when a route is shown: a route viewer with none leaves it out, and has it once there is one', () => {

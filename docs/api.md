@@ -59,7 +59,7 @@ The element needs a size (for example `height: 100vh`); MapLibre does not size i
 | `mode` | `'3d' \| '2d'` | `'3d'` | `'3d'`: terrain on, tilted 60 degrees. `'2d'`: flat, terrain off. |
 | `theme` | `'auto' \| 'light' \| 'dark'` | `'auto'` | The look of the interface and the map. `'auto'` follows the visitor's system setting (`prefers-color-scheme`), live. Anything else counts as `'auto'`. Change it later with `setTheme`. See [Theming](#theming). |
 | `strings` | `Partial<Strings>` | Norwegian (`nb`) | The words of the interface. Missing keys fall back to Norwegian. See [Strings](#strings). |
-| `controls` | `boolean` | `true` | The built-in interface: a rail (map layers, 2D/3D, «Vis hele ruta» on a route viewer, compass, zoom with a mouse, full screen) and, on a route viewer, a dock (the elevation profile or the slim scrub bar, play/pause, stop, speed, the profile's button) with «Følg» above it while the flyover plays with the camera detached. Credits and status messages are always shown. `false` is headless mode: none of this is drawn or listened to, and there is no zoom or compass; draw your own from the state and events. |
+| `controls` | `boolean` | `true` | The built-in interface: a rail (map layers where there is more than one basemap, 2D/3D, «Vis hele ruta» on a route viewer, compass, zoom with a mouse, full screen) and, on a route viewer, a dock (the elevation profile or the slim scrub bar, play/pause, stop, speed, the profile's button) with «Følg» above it while the flyover plays with the camera detached. Credits and status messages are always shown. `false` is headless mode: none of this is drawn or listened to, and there is no zoom or compass; draw your own from the state and events. |
 | `fullscreen` | `boolean` | `true` | The full-screen button in the rail (and the `E` key), which makes the viewer's own element, the map with its whole interface, fill the screen. `false` leaves the button and the key out. It needs `controls`: a headless viewer has no button, and a host that draws its own calls `requestFullscreen()` on the viewer's element. See [Full screen](#full-screen). |
 | `sources` | `SourcesConfig` | `DEFAULT_SOURCES` | Other tile sources than the Norwegian defaults. See [Sources](#sources). |
 | `center` | `[lon, lat]` | `[10.75, 59.91]` (Oslo) | The first view, before any route fits. |
@@ -78,6 +78,8 @@ The element needs a size (for example `height: 100vh`); MapLibre does not size i
 | `marker` | `HostMarker \| null` | `null` | An element of your own (see [A marker of your own](#a-marker-of-your-own)) or a 3D layer of your own (see [A 3D marker of your own](#a-3d-marker-of-your-own)) in place of the round position marker. A value that is not `null` or an object with exactly one of a DOM `element` and a `layer`, or a `turn` or `showAtStart` that is given and is not a boolean, throws a `TypeError` before anything is made. Change it later with `setMarker`. |
 | `onFrame` | `(frame: FlyoverFrame \| null) => void` | none | A listener for the `frame` event from the very first frame, which `on('frame')` after creation cannot hear for a route given in the options (that frame is drawn while the viewer is made). |
 | `profile` | `boolean` | shown, except in a viewer under 420 px high | Whether the elevation profile starts shown. Unset: shown, but hidden when the viewer's box is lower than 420 px at the moment it is made. `true` shows it there too, `false` starts it hidden. The visitor changes it with the button in the dock (kept in memory only, not stored). Hidden, loading or unavailable, a slim scrub bar stands in, so there is always one slider for the playhead. Not drawn at all with `controls: false`. |
+| `profileToggle` | `boolean` | `true` | Whether the dock has the button (and the `H` key) that shows and hides the elevation profile. `false` leaves them out, so the visitor cannot change what `profile` started with: `profile: false` with `profileToggle: false` is a viewer with no profile graph at all, only the slim scrub bar (for a host that draws its own graph next to the viewer). Not drawn with `controls: false`. |
+| `routeCard` | `boolean` | `true` | Whether the [route card](#the-route-card) (the title and the figures, top left) is drawn. `false` leaves it out and the rail, the dock and the status line stay (a host that shows the title and the totals in its own page). Not drawn with `controls: false`. |
 
 ## Methods
 
@@ -326,7 +328,7 @@ viewer.onStyleLoad(({ map }) => {
 
 The viewer's MapLibre map (`import type { Map } from 'maplibre-gl'`: the type is the one of the `maplibre-gl` your page has, kart3d's peer range is `^6.21.0`). It is `null` before the map's style has loaded for the first time, with no WebGL, and after `destroy()`; the same object every time otherwise.
 
-**It is an escape hatch, and its stability is MapLibre's**: what a method of the map does, and whether it still exists in the next MapLibre, is for MapLibre's own documentation and changelog to say, not kart3d's. kart3d owns and changes, on its own, the layers and sources whose ids start with `kart3d-`, the terrain, the sky, and the basemap layers' paint and visibility (switch those with `setBasemap`, `setMode` and `setTheme`); do not remove or restyle them. Your own sources and layers are yours, under ids of your own. Do not call `remove()` on the map: `destroy()` does. kart3d never installs a `transformCameraUpdate` and never calls `setProjection` or `setPixelRatio`, and on a viewer with `hostCamera` never `setMaxPitch` either, so a host may use them: the pixel ratio, for one, is MapLibre's own (`map.setPixelRatio(1.5)` on a phone that is short of fill rate). A `transformCameraUpdate` is for a map viewer (made with `createMapViewer`, in particular one with `hostCamera`): on a route viewer the flyover moves the camera with `jumpTo`, and every one of those would pass through it, so a host that installs one there rewrites the flyover's camera. Do not replace the style with `setStyle`: kart3d's layers and sources would go with it.
+**It is an escape hatch, and its stability is MapLibre's**: what a method of the map does, and whether it still exists in the next MapLibre, is for MapLibre's own documentation and changelog to say, not kart3d's. kart3d owns and changes, on its own, the layers and sources whose ids start with `kart3d-`, the terrain, the sky, and the basemap layers' paint and visibility (switch those with `setBasemap`, `setMode` and `setTheme`); do not remove or restyle them. The one exception is a host that draws its own basemap under a style of its own, with a single basemap in `sources`: hiding that basemap's layer is supported, and kart3d does not show it again (see [A vector basemap of your own](#a-vector-basemap-of-your-own)). Your own sources and layers are yours, under ids of your own. Do not call `remove()` on the map: `destroy()` does. kart3d never installs a `transformCameraUpdate` and never calls `setProjection` or `setPixelRatio`, and on a viewer with `hostCamera` never `setMaxPitch` either, so a host may use them: the pixel ratio, for one, is MapLibre's own (`map.setPixelRatio(1.5)` on a phone that is short of fill rate). A `transformCameraUpdate` is for a map viewer (made with `createMapViewer`, in particular one with `hostCamera`): on a route viewer the flyover moves the camera with `jumpTo`, and every one of those would pass through it, so a host that installs one there rewrites the flyover's camera. Do not replace the style with `setStyle`: kart3d's layers and sources would go with it.
 
 ### `onStyleLoad(listener): () => void`
 
@@ -361,6 +363,46 @@ With `hostCamera: true` the host moves the camera (for example with `map.setTran
 The same moments are in the state, as **data**: `getState().error` is `{ code: 'webgl_lost', message }` while the context is lost and gone after, and the `state` event says so. `code` is the stable part; `message` is the text of `strings.webglLost` (Norwegian by default, whatever words you pass in your `strings`), which the viewer also draws over the box. A host that words it itself passes its own `webglLost`.
 
 `antialias` (the context's, read once), `controls: false`, `sources`, `theme` and `strings` are options of the map viewer as before and work with all of the above. See the demo's `?hostMap=1` (`demo/src/hostMap.ts`): a ring line, a 3D arrow circling on it and a chase camera, all the page's own.
+
+### A vector basemap of your own
+
+A host with its own MapLibre vector style (its own tiles, glyphs and sprite) shows it under kart3d's terrain, route, flyover and controls without any change to kart3d: kart3d's raster basemap is replaced by putting the host's layers under it. It was tried (MapLibre 6.22, a PMTiles basemap and terrain, 2D and 3D, a route and the controls) and works; this is how, and what to look out for.
+
+```ts
+import { createRouteViewer } from 'kart3d/route';
+
+const viewer = createRouteViewer(element, {
+  route,
+  theme: 'light',        // the host's style is one look: kart3d's dark theme dims its own rasters only
+  basemap: 'host',
+  profile: false, profileToggle: false, routeCard: false, // the host draws these itself (all optional)
+  sources: {
+    // One placeholder basemap: kart3d wants a basemap, and a hidden layer asks for no tile (checked: no request for the placeholder's tiles was made in 2D or 3D). Its credit is the host map's.
+    basemaps: { host: { tiles: 'https://host.example/never-fetched/{z}/{x}/{y}.png', tileSize: 256, maxzoom: 14, attribution: '© Map data' } },
+    // The elevation model, read by MapLibre: a scheme you registered with `addProtocol` works here too.
+    terrain: { tiles: 'https://host.example/terrain/{z}/{x}/{y}.webp', tileSize: 512, maxzoom: 12, encoding: 'terrarium', attribution: 'Terrain data' },
+  },
+});
+
+viewer.onStyleLoad(({ map }) => {
+  map.setGlyphs(style.glyphs);
+  map.setSprite(style.sprite);
+  for (const [id, source] of Object.entries(style.sources)) if (!map.getSource(id)) map.addSource(id, source);
+  for (const layer of style.layers) {
+    // Under the placeholder: the route, the cursor and the marker stay above the host's map. Its background is kart3d's.
+    if (layer.type !== 'background' && !map.getLayer(layer.id)) map.addLayer(layer, 'kart3d-basemap-host');
+  }
+  map.setLayoutProperty('kart3d-basemap-host', 'visibility', 'none');
+});
+```
+
+- **Do not `setStyle`.** The new style has none of the `kart3d-` layers and sources: the route, the terrain, the hillshade and the sky are gone, and the viewer stays on "loading terrain" with nothing to load.
+- **Put the host's layers under the placeholder basemap layer (`kart3d-basemap-<id>`).** Layers added without a place go above the route. The route, the cursor and the marker then draw over the host's labels, which is what a route on a map wants.
+- **One look for the hillshade.** kart3d draws its own hillshade in 3D only. A host style that has a hillshade layer of its own draws both in 3D (twice the shading): hide the host's in 3D (`viewer.on('state', ...)` and `setLayoutProperty(id, 'visibility', ...)`) and let it show in 2D.
+- **With one basemap the rail has no map layers button** (a list of one is no choice), and the help leaves its row and its key out.
+- **What kart3d does not watch.** The tile errors of the host's own sources are not counted, so no «tiles failed» message is shown for them; the viewer's `tiles_failed` is about the placeholder only. The dark theme changes kart3d's background, sky and rasters, not the host's layers.
+- **The elevation profile reads its terrain with `fetch`**, which cannot read a scheme registered with `addProtocol`. With a route that has heights of its own (the usual GPX) the profile is made from them and nothing is fetched; without (checked with the heights taken out of the route), the profile is `unavailable`.
+- Give MapLibre its worker URL first, as for any host (see [hosting](hosting.md)).
 
 ## A cursor you move
 
@@ -513,6 +555,8 @@ Props (`Kart3dViewerProps`):
 | `mode` | `'2d' \| '3d'` | `'3d'` | Yes: calls `setMode`. |
 | `theme` | `'auto' \| 'light' \| 'dark'` | `'auto'` | Yes: calls `setTheme`, after the render, so that an ancestor's attribute that changes in the same render (`:data-theme`) is already on the page when the viewer reads your CSS variables. To make the viewer read them again without a change of theme, call `setTheme` with the value on show on the exposed `viewer`: Vue sees no change in a prop that keeps its value ([Hosting](hosting.md#following-a-sites-theme-switch) has a sketch). |
 | `profile` | `boolean` | shown, hidden in a box under 420 px | No: read once (the dock's button is the visitor's own). |
+| `profileToggle` | `boolean` | `true` | No: read once. `false` leaves the dock's profile button out. |
+| `routeCard` | `boolean` | `true` | No: read once. `false` leaves the route card out. |
 | `strings` | `Partial<Strings>` | Norwegian | No: read once. |
 | `controls` | `boolean` | `true` | No. |
 | `fullscreen` | `boolean` | `true` | No: read once. `false` leaves the full-screen button out. |
@@ -725,7 +769,7 @@ With `controls` on (the default), «?» is the last button of the rail and opens
 
 **The help** is a modal dialog (`role="dialog"`, `aria-modal="true"`, named by its visible heading through `aria-labelledby`; the scrolling body, which is a tab stop so a keyboard can scroll it, is a labelled `region`) that lives inside the viewer's element, in the overlay: a bottom sheet in a container narrower than 600 px, a centred panel from 600 px up (container queries, like the rest of the interface), scrollable inside itself and never larger than the box, so it works in a small embed and your CSS variables reach it. It is not a `<dialog>` opened with `showModal()`, because that goes to the browser's top layer, which is the whole window and not the viewer's box. Focus moves into it when it opens and stays in (Tab wraps), and while it is open the rest of the viewer (the rail, the route card, the dock and the map) is `inert`, so nothing under the dim part can take focus or a key press; the credits line is left live, so a click on a credit link leaves focus there, and Escape and Tab still work from it (they are heard on the viewer's element while the help is open). Escape, the close button and a press on the dim part outside the panel (down and up both on the dim part) close it, and focus goes back to «?»; what `inert` was set is given back on close and when the viewer is destroyed. A wheel or a finger on the dim part or the header does not scroll your page (`touch-action: none` on the layer, a wheel listener that cancels it; only the body scrolls, with `overscroll-behavior: contain`), and the scroll keys with focus on the panel scroll the help and not the page. Opening it does not touch the viewer: a flyover under way goes on. It rests above the credits line, which stays on screen.
 
-What it says depends on what the viewer has **when it opens** (a viewer that changes while the help is open is not followed, except for the map data, which follow the basemap), in this order: **the map** (the mouse and touch gestures, the group that fits the device first: touch where the main pointer is coarse, otherwise the mouse); **the flyover** (route viewers: play and pause, stop, the speeds, «Følg»); **the elevation profile** (route viewers, while the profile has data and so its button is there: it is the timeline, and its button); **view** (map layers, named as the basemaps are, 2D/3D, show whole route on route viewers, north up, full screen); **legend** (only while a route is shown: the route line, the part already flown and the position dot only with a flyover, start, end); **keyboard**; **map data** (the credits of the basemap on show, as links that open in a new tab with `rel="noopener noreferrer"`).
+What it says depends on what the viewer has **when it opens** (a viewer that changes while the help is open is not followed, except for the map data, which follow the basemap), in this order: **the map** (the mouse and touch gestures, the group that fits the device first: touch where the main pointer is coarse, otherwise the mouse); **the flyover** (route viewers: play and pause, stop, the speeds, «Følg»); **the elevation profile** (route viewers, while the profile has data and so its button is there: it is the timeline, and its button; a viewer made with `profileToggle: false` has no section, nor an `H` key, whatever `profile` says: the help describes what the visitor can operate, and the slider names itself to screen readers); **view** (map layers where there is more than one basemap, named as the basemaps are, 2D/3D, show whole route on route viewers, north up, full screen); **legend** (only while a route is shown: the route line, the part already flown and the position dot only with a flyover, start, end); **keyboard**; **map data** (the credits of the basemap on show, as links that open in a new tab with `rel="noopener noreferrer"`).
 
 **The legend's swatches** are painted in the colours the map's route layers are drawn with now: the same reading (`readMapColors`) of the viewer's element and the theme on screen that the viewer uses for the layers, so a `--kart3d-route` or `--kart3d-walked` you set shows, `oklch()` included, and a theme change while the help is open repaints them.
 
@@ -742,7 +786,7 @@ What it says depends on what the viewer has **when it opens** (a viewer that cha
 | F | Show the whole route | A route viewer, with a map |
 | 3 | Switch between 2D and 3D | With a map |
 | H | Show or hide the elevation profile | The profile's button is there |
-| L | Open the map layers list | With a map |
+| L | Open the map layers list | With a map and more than one basemap |
 | E | Full screen on or off (expand: `F` is «show the whole route») | The `fullscreen` option is not off |
 | `,` and `.` | One step slower or faster: 0.5×, 1×, 2×, 4×, 8× (nothing at either end) | A route viewer with a route |
 | `?` | Open the help | Always |

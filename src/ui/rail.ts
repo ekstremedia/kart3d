@@ -28,8 +28,8 @@ export type RailHost = Pick<MapViewer, 'getSources' | 'getState' | 'setBasemap' 
 
 export interface Rail {
   element: HTMLElement;
-  /** The buttons the keyboard shortcuts press (`fit` only on a route viewer). */
-  buttons: { layers: HTMLButtonElement; mode: HTMLButtonElement; fit: HTMLButtonElement | null; fullscreen: HTMLButtonElement | null; help: HTMLButtonElement };
+  /** The buttons the keyboard shortcuts press (`fit` only on a route viewer, `layers` only where there is more than one basemap to choose from). */
+  buttons: { layers: HTMLButtonElement | null; mode: HTMLButtonElement; fit: HTMLButtonElement | null; fullscreen: HTMLButtonElement | null; help: HTMLButtonElement };
   /** Draws the state; `disabled` is true when there is no map to control. */
   update(state: ViewerState, disabled: boolean): void;
   dispose(): void;
@@ -69,23 +69,28 @@ export function createRail({ viewer, camera, strings, overlay, fullscreen = null
     cleanups.push(() => target.removeEventListener('click', handler));
   };
 
-  // Map layers: a button that opens the list of basemaps.
-  const layers = iconButton('kart3d-layers', strings.basemapLabel, 'layers');
-  const basemaps: Popover = createPopover({
-    anchor: layers,
-    host: overlay,
-    label: strings.basemapLabel,
-    items: Object.keys(viewer.getSources().basemaps).map((id) => ({ value: id, label: basemapLabel(strings, id) })),
-    placement: 'beside',
-    onChoose: (id) => viewer.setBasemap(id),
-  });
-  cleanups.push(() => basemaps.dispose());
+  // Map layers: a button that opens the list of basemaps. A list of one is no choice, so a viewer with a single basemap (a host that
+  // draws its own map over it, see `getMap`) has no button.
+  const basemapIds = Object.keys(viewer.getSources().basemaps);
+  const layers = basemapIds.length > 1 ? iconButton('kart3d-layers', strings.basemapLabel, 'layers') : null;
+  const basemaps: Popover | null = layers
+    ? createPopover({
+        anchor: layers,
+        host: overlay,
+        label: strings.basemapLabel,
+        items: basemapIds.map((id) => ({ value: id, label: basemapLabel(strings, id) })),
+        placement: 'beside',
+        onChoose: (id) => viewer.setBasemap(id),
+      })
+    : null;
+  if (basemaps) cleanups.push(() => basemaps.dispose());
 
   // 2D/3D: one toggle, pressed when the map is in 3D. A press in 2D asks for 3D, which retries terrain that failed.
   const mode = iconButton('kart3d-mode', `${strings.modeLabel}: ${strings.mode3d}`, null, strings.mode3d);
   listen(mode, () => viewer.setMode(viewer.getState().mode === '3d' ? '2d' : '3d'));
 
-  element.append(layers, mode);
+  if (layers) element.append(layers);
+  element.append(mode);
 
   let fit: HTMLButtonElement | null = null;
   if (typeof viewer.fitRoute === 'function') {
@@ -149,7 +154,7 @@ export function createRail({ viewer, camera, strings, overlay, fullscreen = null
     element.append(zoomReset);
   }
 
-  const buttons = [layers, mode, ...(fit ? [fit] : []), compass, zoomIn, zoomOut, ...(zoomReset ? [zoomReset] : [])];
+  const buttons = [...(layers ? [layers] : []), mode, ...(fit ? [fit] : []), compass, zoomIn, zoomOut, ...(zoomReset ? [zoomReset] : [])];
   return {
     element,
     buttons: { layers, mode, fit, fullscreen: fullscreenButton, help },
@@ -163,9 +168,9 @@ export function createRail({ viewer, camera, strings, overlay, fullscreen = null
       else compass.removeAttribute('aria-pressed');
       setLabel(compass, northUpToggle(viewer, state)?.northUp ? strings.compassTurnLabel : strings.compassLabel);
       if (zoomReset) zoomReset.hidden = !(flyover && flyover.zoomOffset !== 0);
-      basemaps.setValue(state.basemap);
+      basemaps?.setValue(state.basemap);
       for (const button of buttons) button.disabled = disabled;
-      if (disabled) basemaps.close();
+      if (disabled) basemaps?.close();
     },
     dispose() {
       for (const cleanup of cleanups.splice(0)) cleanup();
