@@ -2,9 +2,10 @@
  * The rail: one column of buttons at the inline end of the map. Map layers (a list of the basemaps), 2D/3D (one toggle), show
  * the whole route (only on a route viewer), the compass (its needle follows the bearing, a press turns north up), and zoom in
  * and out (the stylesheet shows these only where there is a mouse: on a touch screen, pinch zooms), and full screen (unless the
- * `fullscreen` option is off). It draws what the viewer's state says and asks the viewer to act.
+ * `fullscreen` option is off). It draws what the viewer's state says and asks the viewer to act. On a route viewer a reset button for
+ * the flyover's camera distance comes last, shown only while the distance is not the preset's own.
  *
- * The help button («?») is last in the column. It is not part of the map's controls: it opens the help (`help.ts`), which works
+ * The help button («?») is the last of the map's buttons (the reset above comes after it, so that it moves nothing). It is not part of the map's controls: it opens the help (`help.ts`), which works
  * with no map as well, so it is never disabled.
  */
 
@@ -19,12 +20,16 @@ import { basemapLabel } from './strings.js';
 import type { Strings } from './strings.js';
 
 /** The part of a viewer the rail uses; `fitRoute` only a route viewer has. */
-export type RailHost = Pick<MapViewer, 'getSources' | 'getState' | 'setBasemap' | 'setMode'> & { fitRoute?: () => void; setNorthUp?: (northUp: boolean) => void };
+export type RailHost = Pick<MapViewer, 'getSources' | 'getState' | 'setBasemap' | 'setMode'> & {
+  fitRoute?: () => void;
+  setNorthUp?: (northUp: boolean) => void;
+  setFollowZoom?: (offset: number) => void;
+};
 
 export interface Rail {
   element: HTMLElement;
-  /** The buttons the keyboard shortcuts press (`fit` only on a route viewer). */
-  buttons: { layers: HTMLButtonElement; mode: HTMLButtonElement; fit: HTMLButtonElement | null; fullscreen: HTMLButtonElement | null; help: HTMLButtonElement };
+  /** The buttons the keyboard shortcuts press (`fit` only on a route viewer, `layers` only where there is more than one basemap to choose from). */
+  buttons: { layers: HTMLButtonElement | null; mode: HTMLButtonElement; fit: HTMLButtonElement | null; fullscreen: HTMLButtonElement | null; help: HTMLButtonElement };
   /** Draws the state; `disabled` is true when there is no map to control. */
   update(state: ViewerState, disabled: boolean): void;
   dispose(): void;
@@ -64,23 +69,28 @@ export function createRail({ viewer, camera, strings, overlay, fullscreen = null
     cleanups.push(() => target.removeEventListener('click', handler));
   };
 
-  // Map layers: a button that opens the list of basemaps.
-  const layers = iconButton('kart3d-layers', strings.basemapLabel, 'layers');
-  const basemaps: Popover = createPopover({
-    anchor: layers,
-    host: overlay,
-    label: strings.basemapLabel,
-    items: Object.keys(viewer.getSources().basemaps).map((id) => ({ value: id, label: basemapLabel(strings, id) })),
-    placement: 'beside',
-    onChoose: (id) => viewer.setBasemap(id),
-  });
-  cleanups.push(() => basemaps.dispose());
+  // Map layers: a button that opens the list of basemaps. A list of one is no choice, so a viewer with a single basemap (a host that
+  // draws its own map over it, see `getMap`) has no button.
+  const basemapIds = Object.keys(viewer.getSources().basemaps);
+  const layers = basemapIds.length > 1 ? iconButton('kart3d-layers', strings.basemapLabel, 'layers') : null;
+  const basemaps: Popover | null = layers
+    ? createPopover({
+        anchor: layers,
+        host: overlay,
+        label: strings.basemapLabel,
+        items: basemapIds.map((id) => ({ value: id, label: basemapLabel(strings, id) })),
+        placement: 'beside',
+        onChoose: (id) => viewer.setBasemap(id),
+      })
+    : null;
+  if (basemaps) cleanups.push(() => basemaps.dispose());
 
   // 2D/3D: one toggle, pressed when the map is in 3D. A press in 2D asks for 3D, which retries terrain that failed.
   const mode = iconButton('kart3d-mode', `${strings.modeLabel}: ${strings.mode3d}`, null, strings.mode3d);
   listen(mode, () => viewer.setMode(viewer.getState().mode === '3d' ? '2d' : '3d'));
 
-  element.append(layers, mode);
+  if (layers) element.append(layers);
+  element.append(mode);
 
   let fit: HTMLButtonElement | null = null;
   if (typeof viewer.fitRoute === 'function') {
@@ -134,7 +144,17 @@ export function createRail({ viewer, camera, strings, overlay, fullscreen = null
   const help = iconButton('kart3d-help-button', strings.helpLabel, 'help');
   element.append(help);
 
-  const buttons = [layers, mode, ...(fit ? [fit] : []), compass, zoomIn, zoomOut];
+  // The camera distance's reset, on a route viewer: last, so that showing it moves no button above it, and not hidden on a touch screen
+  // (a pinch made the distance, and there is no zoom button there to undo it).
+  let zoomReset: HTMLButtonElement | null = null;
+  if (typeof viewer.setFollowZoom === 'function') {
+    zoomReset = iconButton('kart3d-zoom-reset', strings.zoomReset, 'zoomReset');
+    zoomReset.hidden = true;
+    listen(zoomReset, () => viewer.setFollowZoom?.(0));
+    element.append(zoomReset);
+  }
+
+  const buttons = [...(layers ? [layers] : []), mode, ...(fit ? [fit] : []), compass, zoomIn, zoomOut, ...(zoomReset ? [zoomReset] : [])];
   return {
     element,
     buttons: { layers, mode, fit, fullscreen: fullscreenButton, help },
@@ -147,9 +167,10 @@ export function createRail({ viewer, camera, strings, overlay, fullscreen = null
       if (typeof viewer.setNorthUp === 'function' && flyover) compass.setAttribute('aria-pressed', String(flyover.northUp && !threeD));
       else compass.removeAttribute('aria-pressed');
       setLabel(compass, northUpToggle(viewer, state)?.northUp ? strings.compassTurnLabel : strings.compassLabel);
-      basemaps.setValue(state.basemap);
+      if (zoomReset) zoomReset.hidden = !(flyover && flyover.zoomOffset !== 0);
+      basemaps?.setValue(state.basemap);
       for (const button of buttons) button.disabled = disabled;
-      if (disabled) basemaps.close();
+      if (disabled) basemaps?.close();
     },
     dispose() {
       for (const cleanup of cleanups.splice(0)) cleanup();

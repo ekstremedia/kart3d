@@ -11,7 +11,7 @@
  */
 export { createRouteViewer } from './createRouteViewer.js';
 export type { RouteViewer, RouteViewerOptions, SetRouteOptions } from './routeViewer.js';
-export type { FitOptions, MapViewerOptions, ViewerState, RouteViewerState, ViewerError, ViewMode, TerrainStatus } from '../map/viewer.js';
+export type { FitOptions, MapViewerOptions, ViewerState, RouteViewerState, ViewerError, ViewMode, TerrainStatus, StyleLoadEvent, ContextEvent, PoseTarget } from '../map/viewer.js';
 export type { FlyoverState, FlyoverSnapshot, FlyoverProgress, FlyoverFrame, FlyoverSpeed, CutEvent } from '../flyover/types.js';
 export type { HostMarker, HostMarkerLayer, MarkerPose } from '../map/hostMarker.js';
 export type { CursorTarget, RouteCursor } from '../core/cursor.js';

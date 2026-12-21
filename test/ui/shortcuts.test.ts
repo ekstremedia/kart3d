@@ -282,5 +282,8 @@ describe('the shortcuts', () => {
     expect(availableShortcuts({ flyover: true, profile: true, fit: true, fullscreen: true })).toEqual<ShortcutId[]>(['play', 'stop', 'follow', 'fit', 'mode', 'profile', 'layers', 'fullscreen', 'slower', 'faster', 'help']);
     expect(availableShortcuts({ flyover: true, profile: true, fit: true, fullscreen: false })).not.toContain('fullscreen');
     expect(availableShortcuts({ flyover: false, profile: false, fit: false, fullscreen: false })).toEqual<ShortcutId[]>(['mode', 'layers', 'help']);
+    // No list of basemaps to open (one basemap only): no key for it.
+    expect(availableShortcuts({ flyover: false, profile: false, fit: false, fullscreen: false, layers: false })).toEqual<ShortcutId[]>(['mode', 'help']);
+    expect(availableShortcuts({ flyover: false, profile: false, fit: false, fullscreen: false, layers: true })).toContain('layers');
   });
 });

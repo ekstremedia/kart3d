@@ -417,7 +417,38 @@ describe('RouteViewer: the rail\'s zoom and compass during a flight (the user\'s
   }
   const press = { type: 'click' };
 
-  it.each(['zoomIn', 'zoomOut', 'resetNorth'] as const)('%s detaches the camera of a flyover (it plays on, «Følg» shows), and the flyover does not pull the camera back', (name) => {
+  it.each([
+    ['zoomIn', 1],
+    ['zoomOut', -1],
+  ] as const)('%s while the flyover follows changes the camera distance by a level and does not zoom the map or let go of the camera', (name, levels) => {
+    const { viewer, frames, map, camera } = withCamera();
+    viewer.play();
+    frames.run(1000);
+    map.calls.length = 0;
+    camera[name](press);
+    expect(map.calls.filter(([n]) => n === 'zoomIn' || n === 'zoomOut')).toEqual([]);
+    expect(viewer.getFlyover()?.following).toBe(true);
+    expect(viewer.getFlyover()?.playing).toBe(true);
+    expect(viewer.getState().flyover?.zoomOffset).toBe(levels);
+    camera[name](press);
+    expect(viewer.getState().flyover?.zoomOffset).toBe(2 * levels);
+    viewer.setFollowZoom(0);
+    expect(viewer.getState().flyover?.zoomOffset).toBe(0);
+  });
+
+  it.each(['zoomIn', 'zoomOut'] as const)('%s while the camera is let go is a plain map zoom, and leaves the follow distance alone', (name) => {
+    const { viewer, frames, map, camera } = withCamera();
+    viewer.play();
+    frames.run(1000);
+    viewer.fitRoute(); // lets go of the camera
+    map.calls.length = 0;
+    camera[name](press);
+    expect(map.calls.filter(([n]) => n === name)).toHaveLength(1);
+    expect(viewer.getState().flyover?.zoomOffset).toBe(0);
+    expect(viewer.getFlyover()?.following).toBe(false);
+  });
+
+  it.each(['resetNorth'] as const)('%s detaches the camera of a flyover (it plays on, «Følg» shows), and the flyover does not pull the camera back', (name) => {
     const { viewer, frames, map, camera } = withCamera();
     viewer.play();
     frames.run(1000);
@@ -448,6 +479,25 @@ describe('RouteViewer: the rail\'s zoom and compass during a flight (the user\'s
     frames.run(2000);
     expect(heard.length).toBeGreaterThan(0);
     expect(heard.at(-1)).toBe(map.bearing);
+  });
+
+  it('setFollowZoom is the follow distance in the state, throws a TypeError for a bad value, and does nothing after destroy()', () => {
+    const { viewer } = withCamera();
+    viewer.setFollowZoom(1.5);
+    expect(viewer.getState().flyover?.zoomOffset).toBe(1.5);
+    expect(viewer.getFlyover()?.zoomOffset).toBe(1.5);
+    expect(() => viewer.setFollowZoom(Number.NaN)).toThrow(TypeError);
+    expect(() => viewer.setFollowZoom('1' as never)).toThrow(TypeError);
+    expect(viewer.getState().flyover?.zoomOffset).toBe(1.5);
+    viewer.destroy();
+    expect(() => viewer.setFollowZoom(2)).not.toThrow();
+  });
+
+  it('the follow distance outlives a new route (setRoute)', () => {
+    const { viewer } = withCamera();
+    viewer.setFollowZoom(-1);
+    viewer.setRoute(WITH_ELE);
+    expect(viewer.getState().flyover?.zoomOffset).toBe(-1);
   });
 
   it('a zoom while the flyover is not running starts nothing', () => {

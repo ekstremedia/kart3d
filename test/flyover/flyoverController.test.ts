@@ -328,16 +328,21 @@ describe('manual navigation', () => {
     expect(controller.getState().playing).toBe(true);
   });
 
-  it('a scroll over the map detaches it too (MapLibre raises no originalEvent for a single wheel notch)', () => {
+  it('a scroll over the map where the camera does not follow detaches it, as a plain map zoom always did (MapLibre raises no originalEvent for a single wheel notch)', () => {
     const { controller, frames, map } = setup();
-    controller.play();
+    map.fireWheel(); // standing at the start on the whole route
+    expect(controller.getState().following).toBe(false);
+    controller.play(); // play() goes back to the rig
     frames.run(1000);
+    expect(controller.getState().following).toBe(true);
+    controller.userMoved();
     const before = jumps(map);
     map.fireWheel();
     map.fireWheel();
     frames.run(500);
     expect(controller.getState().playing).toBe(true);
     expect(controller.getState().following).toBe(false);
+    expect(controller.getState().zoomOffset).toBe(0);
     expect(jumps(map)).toBe(before);
   });
 
@@ -577,7 +582,7 @@ describe('manual navigation', () => {
       expect(controller.getState().following).toBe(true);
     });
 
-    it('the compass, the zoom buttons and the host\'s fit count as the user\'s moves: they ask as the user, and `userMoved` is the host\'s', () => {
+    it('the compass counts as the user\'s move, and `userMoved` is the host\'s; a zoom asked as the user keeps following', () => {
       const { controller, frames, map } = setup();
       controller.play();
       frames.run(500);
@@ -589,7 +594,8 @@ describe('manual navigation', () => {
       expect(controller.getState().following).toBe(false);
       controller.follow();
       map.zoomIn({}, { originalEvent: 'click' });
-      expect(controller.getState().following).toBe(false);
+      expect(controller.getState().following).toBe(true);
+      expect(controller.getState().zoomOffset).toBe(1);
       expect(controller.getState().playing).toBe(true);
     });
   });

@@ -63,7 +63,9 @@ export function mountUi(viewer: MapViewer, element: HTMLElement, strings: String
   topMain.append(cardSlot, status.line);
   top.append(topMain);
   const bottom = el('div', 'kart3d-bottom');
-  bottom.append(credits.element);
+  // `credits: false`: the host shows the credits itself. The element is still made, so the help's map data and its reserve keep working.
+  const showCredits = options.credits !== false;
+  if (showCredits) bottom.append(credits.element);
   // The no-WebGL panel fills the map, under everything else.
   ui.append(status.alert, top, bottom);
 
@@ -81,7 +83,7 @@ export function mountUi(viewer: MapViewer, element: HTMLElement, strings: String
     cleanups.push(() => rail?.dispose());
 
     // The route card: the route's title and the host's totals, in the slot at the top inline start.
-    if (hasRouteCard(viewer)) {
+    if (options.routeCard !== false && hasRouteCard(viewer)) {
       const card = createRouteCard({ viewer, strings, onRouteChange: options.onRouteChange });
       cardSlot.append(card.element);
       cleanups.push(() => card.dispose());
@@ -108,8 +110,11 @@ export function mountUi(viewer: MapViewer, element: HTMLElement, strings: String
           { theme: () => viewer.getState().theme, onThemeRefresh: options.onThemeRefresh },
           { shown: options.profile ?? !isShortContainer(element) },
         );
-        (flyoverControls?.element ?? dock).append(profile.toggle);
-        profileToggle = profile.toggle;
+        // A host that turned the button off keeps the toggle out of the page (it is never shown, so nothing can press it, and the `H` key and the help have no profile to name).
+        if (options.profileToggle !== false) {
+          (flyoverControls?.element ?? dock).append(profile.toggle);
+          profileToggle = profile.toggle;
+        }
         cleanups.push(() => profile.dispose());
       }
     }
@@ -128,7 +133,7 @@ export function mountUi(viewer: MapViewer, element: HTMLElement, strings: String
       sections: () =>
         describeHelp({
           strings,
-          features: { flyover: hasFlyover(viewer), profile: profileToggle !== null && !profileToggle.hidden, fit: buttons.fit !== null, fullscreen: buttons.fullscreen !== null },
+          features: { flyover: hasFlyover(viewer), profile: profileToggle !== null && !profileToggle.hidden, fit: buttons.fit !== null, fullscreen: buttons.fullscreen !== null, layers: buttons.layers !== null },
           route: hasRouteCard(viewer) && viewer.getRoute() !== null,
           basemaps: Object.keys(viewer.getSources().basemaps),
           ...readDeviceHints(),
@@ -170,7 +175,7 @@ export function mountUi(viewer: MapViewer, element: HTMLElement, strings: String
 
   let shownBasemap: string | null = null;
   const render = (state: ViewerState): void => {
-    credits.update(state.basemap);
+    if (showCredits) credits.update(state.basemap);
     if (state.basemap !== shownBasemap) {
       shownBasemap = state.basemap;
       refreshHelpCredits?.(); // the help's map data follow the map on show, also while it is open

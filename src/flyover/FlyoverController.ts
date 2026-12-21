@@ -20,6 +20,10 @@
  *   with the playhead held, whether or not the map moved while paused. Our own jumpTo raises
  *   `movestart` too, without an `originalEvent`: that is not the user. A hidden tab, a lost
  *   graphics context and failing frames still pause.
+ * - EXCEPT a zoom while the camera follows (it plays, or is paused with the camera on the rig): that
+ *   does not detach. It changes the follow distance (`zoomOffset`: a factor of 2^-n on the preset's
+ *   `back_m` and `above_m` in 3D, n levels on `zoom2d` in 2D), which lasts until `setFollowZoom(0)`.
+ *   See `onMoveStart` and `onZoomStart`, and "A zoom while the camera follows" in docs/architecture.md.
  * - The marker is moved every frame (one point); the walked line (a source of lines, one per
  *   segment) about 4 times a second. Redrawing a line-gradient every frame cost 41 ms against 23
  *   ms for none under 8x CPU throttling (docs/performance.md).
@@ -39,7 +43,7 @@ import { createEmitter } from '../map/emitter.js';
 import type { MapLike } from '../map/mapLike.js';
 import { EMPTY_LINES } from '../map/routeFeatures.js';
 import type { LineCollection } from '../map/routeFeatures.js';
-import { CUT_MS, DEFAULT_SPEED, EASE_MS, MAX_FRAME_FAILURES, PROGRESS_INTERVAL_MS, SPEEDS, WALKED_INTERVAL_MS } from './types.js';
+import { CUT_MS, DEFAULT_SPEED, EASE_MS, FOLLOW_ZOOM_MAX, FOLLOW_ZOOM_MIN, FOLLOW_ZOOM_TAU_S, MAX_FRAME_FAILURES, PROGRESS_INTERVAL_MS, SPEEDS, WALKED_INTERVAL_MS } from './types.js';
 import type { CutEvent, FlyoverFrame, FlyoverProgress, FlyoverSnapshot, FlyoverSpeed, FlyoverState } from './types.js';
 
 /** The whole route takes this many seconds per kilometre at 1x, within the limits below. */
@@ -53,6 +57,23 @@ const MAX_DT_S = 0.1;
 /** How long the whole route takes at 1x, in seconds: `FLYOVER_SECONDS_PER_KM` per km, between the minimum and the maximum. */
 export function flyoverDuration_s(length_m: number): number {
   return Math.min(FLYOVER_MAX_DURATION_S, Math.max(FLYOVER_MIN_DURATION_S, (length_m / 1000) * FLYOVER_SECONDS_PER_KM));
+}
+
+/** How long after a wheel notch a zoom the map starts counts as the user's even when its event carries no browser event (a notch starts it from a timeout). */
+const WHEEL_WINDOW_MS = 600;
+/** A follow distance this close to the preset's own is the preset's own (a wheel does not land on exactly 0). */
+const ZOOM_SNAP = 0.02;
+
+/** The follow distance as it is stored: clamped to the limits, and 0 when it is within `ZOOM_SNAP` of it. */
+function normalizeZoomOffset(offset: number): number {
+  const clamped = Math.min(FOLLOW_ZOOM_MAX, Math.max(FOLLOW_ZOOM_MIN, offset));
+  return Math.abs(clamped) < ZOOM_SNAP ? 0 : clamped;
+}
+
+/** A browser event of two fingers or more: a pinch, which zooms (and may drift) and is not a drag. */
+function isPinch(event: unknown): boolean {
+  const touches = typeof event === 'object' && event !== null ? (event as { touches?: { length?: unknown } }).touches : undefined;
+  return typeof touches?.length === 'number' && touches.length >= 2;
 }
 
 /** What `read` returns if it is a finite number; null if it is anything else (the map answers null, NaN or throws while a style is half loaded). */
@@ -132,6 +153,20 @@ export class FlyoverController {
   private northWeight = 0;
   /** The route's heading as a continuous number while the map is part of the way to north (see `unwrapHeading`); null when it is at either end. */
   private northUnwrapped: number | null = null;
+  /** The follow distance in zoom levels (`setFollowZoom`, a zoom made while following). The viewer's choice: nothing but those and the reset change it. */
+  private zoomOffset = 0;
+  /** What the camera is drawn at: runs to `zoomOffset` over `FOLLOW_ZOOM_TAU_S` while the flyover plays, so a change is not a jump. */
+  private zoomShown = 0;
+  /** The map zoom of the camera the rig drew last (or is easing to): what a zoom the user makes is measured from. */
+  private rigZoom: number | null = null;
+  /** A move of the user's has started and the events that say what kind it is (`dragstart`, `zoomstart`, ...) have not come: see `onMoveStart`. */
+  private pendingMove = false;
+  /** A zoom of the user's is under way with the camera following: it carries the camera until it ends, and its zoom becomes `zoomOffset`. */
+  private zooming: { baseOffset: number; baseZoom: number } | null = null;
+  /** Until this time (ms) a zoom the map starts is the user's, whether or not its event says so: a wheel notch has just been seen. */
+  private wheelUntil = -Infinity;
+  /** True while this controller itself starts a move of the camera, so the events it raises are not taken for the user's. */
+  private ownMove = false;
   /** `stop` fits the whole route through the host, which calls `userMoved`: that is not a detach. */
   private ignoreUserMoves = false;
   private loop: unknown = null;
@@ -158,11 +193,23 @@ export class FlyoverController {
   constructor(deps: FlyoverDeps) {
     this.deps = deps;
     this.easeMs = deps.easeMs ?? EASE_MS;
-    const onMoveStart = (event: { originalEvent?: unknown } | undefined): void => this.onMoveStart(event);
-    deps.map.on('movestart', onMoveStart);
-    this.disposers.push(() => deps.map.off('movestart', onMoveStart));
+    type Moved = { originalEvent?: unknown } | undefined;
+    const listen = (type: string, handler: (event: Moved) => void): void => {
+      deps.map.on(type, handler);
+      this.disposers.push(() => deps.map.off(type, handler));
+    };
+    // MapLibre fires `movestart` BEFORE it knows what kind of move it is (then `dragstart`, `zoomstart`, `rotatestart`, `pitchstart`,
+    // in the same call), so what a move of the user's does to the camera is decided on those.
+    listen('movestart', (event) => this.onMoveStart(event));
+    listen('dragstart', (event) => this.onKindStart('drag', event));
+    listen('rotatestart', (event) => this.onKindStart('rotate', event));
+    listen('pitchstart', (event) => this.onKindStart('pitch', event));
+    listen('zoomstart', (event) => this.onZoomStart(event));
+    listen('zoom', () => this.onZoom());
+    listen('zoomend', () => this.onZoomEnd());
+    listen('moveend', () => this.onMoveEnd());
     // A single wheel notch moves the map without an originalEvent (MapLibre starts it from a timeout), so listen for the wheel itself.
-    const onWheel = (): void => this.onMoveStart({ originalEvent: 'wheel' });
+    const onWheel = (): void => this.onWheel();
     const canvas = deps.map.getCanvasContainer?.();
     canvas?.addEventListener('wheel', onWheel, { passive: true });
     if (canvas) this.disposers.push(() => canvas.removeEventListener('wheel', onWheel));
@@ -182,6 +229,7 @@ export class FlyoverController {
       playing: this.isActive(),
       following: this.following,
       northUp: this.northUp,
+      zoomOffset: this.zoomOffset,
       ended: this.phase === 'ended',
       speed: this.speed,
       length_m: this.rig?.length_m ?? 0,
@@ -343,6 +391,61 @@ export class FlyoverController {
     this.cameraOnRig = false;
   }
 
+  /**
+   * How far the camera rides from the marker, in zoom levels from the preset's own distance (0): a positive number is closer, a
+   * negative one further out, clamped to `FOLLOW_ZOOM_MIN`..`FOLLOW_ZOOM_MAX`. In 3D one level halves (or doubles) the camera's
+   * distance behind and above the marker (`clearance_m` and the drive preset's growth with speed hold, on top of it); in 2D it is
+   * `zoom2d` plus the number. A flyover that plays moves the camera to the new distance over about a third of a second; one paused
+   * part way with the camera on the rig eases there over `EASE_MS`. Otherwise (at the start on the whole route, at the end, with the
+   * camera let go) only the number is kept, for the next time the camera follows. It lasts for the controller's life, like `northUp`.
+   * Throws a TypeError for a value that is not a finite number.
+   */
+  setFollowZoom(offset: number): void {
+    if (typeof offset !== 'number' || !Number.isFinite(offset)) throw new TypeError(`kart3d: the follow zoom must be a finite number, got ${String(offset)}.`);
+    if (this.destroyed) return;
+    const next = normalizeZoomOffset(offset);
+    if (next === this.zoomOffset) return;
+    this.zoomOffset = next;
+    if (this.zoomFollows() && !this.zooming) this.zoomChanged();
+    else if (!this.zooming) this.zoomShown = next;
+    this.emitState();
+  }
+
+  /**
+   * One step of the follow distance for a zoom button: true if it took it (the camera follows, so the press is the follow distance's
+   * and not a plain map zoom), false if the map should zoom as it does for anyone.
+   */
+  zoomStep(levels: number): boolean {
+    if (this.destroyed || !this.zoomFollows() || this.zooming) return false;
+    this.setFollowZoom(this.zoomOffset + levels);
+    return true;
+  }
+
+  /**
+   * True while a zoom the user makes is the follow distance's: the flyover plays (also the ease at its start and a cut) with the camera
+   * on the rig, or it is paused part way with the camera on the rig. At the start on the whole route, at the end, after a stop and with
+   * the camera let go a zoom is the map's own, and detaches as it always did.
+   */
+  private zoomFollows(): boolean {
+    if (!this.rig || !this.clock || !this.following) return false;
+    return this.isActive() || (this.phase === 'paused' && this.cameraOnRig);
+  }
+
+  /** `zoomOffset` changed while the camera follows: a playing flyover draws it from the next frame; the others have no frame, so the camera goes there. */
+  private zoomChanged(): void {
+    const clock = this.clock;
+    if (!clock) return;
+    if (this.phase === 'easing') {
+      this.zoomShown = this.zoomOffset;
+      // The ease to the rig has the old distance in it: start it again to the new camera, the playhead still held for it.
+      this.easeToRig(clock.position);
+      this.easeEnd = this.deps.now() + this.easeMs;
+    } else if (this.phase === 'paused') {
+      this.zoomShown = this.zoomOffset;
+      this.easeToRig(clock.position);
+    }
+  }
+
   pause(): void {
     this.pauseInternal();
   }
@@ -468,6 +571,8 @@ export class FlyoverController {
   /** One frame at timestamp `now` (ms). The loop calls it; so do tests, with timestamps of their own. */
   frame(now: number): void {
     this.loop = null;
+    // A move of the user's that has had its start events and turned out to be no zoom has let go of the camera by now.
+    this.resolvePendingMove();
     if (this.destroyed || !this.rig || !this.clock || !this.isActive()) return;
     const dt = this.lastFrame === null ? 0 : Math.min(MAX_DT_S, Math.max(0, (now - this.lastFrame) / 1000));
     this.lastFrame = now;
@@ -620,7 +725,87 @@ export class FlyoverController {
 
   private onMoveStart(event: { originalEvent?: unknown } | undefined): void {
     // Our own jumpTo and easeTo raise movestart too, with no originalEvent. Only the user's moves have one.
-    if (!event || !event.originalEvent) return;
+    if (!event || !event.originalEvent || this.ownMove) return;
+    // While the camera follows, what kind of move it is decides (a zoom changes the follow distance, anything else lets go): the
+    // events that say it come in the same call, and a move that turns out to be none of them lets go at the next frame or at its end.
+    if (this.zoomFollows()) this.pendingMove = true;
+    else this.userMoved();
+  }
+
+  /** A drag, a rotate or a tilt of the user's lets go of the camera. A pinch's own drift (two fingers or more) is not a drag. */
+  private onKindStart(kind: 'drag' | 'rotate' | 'pitch', event: { originalEvent?: unknown } | undefined): void {
+    if (!event || !event.originalEvent || this.ownMove) return;
+    if (kind === 'drag' && isPinch(event.originalEvent) && (this.pendingMove || this.zooming)) return;
+    this.userMoved();
+  }
+
+  /** A wheel notch: while the camera follows it is a zoom (the map's zoom that follows is the user's), else it lets go as it always did. */
+  private onWheel(): void {
+    if (this.zoomFollows()) this.wheelUntil = this.deps.now() + WHEEL_WINDOW_MS;
+    else this.userMoved();
+  }
+
+  /** The map started a zoom. The user's, with the camera following: it carries the camera until it ends. */
+  private onZoomStart(event: { originalEvent?: unknown } | undefined): void {
+    if (this.ownMove) return;
+    const users = Boolean(event?.originalEvent) || this.deps.now() < this.wheelUntil;
+    if (!users) return;
+    this.pendingMove = false;
+    if (!this.zoomFollows()) {
+      this.userMoved();
+      return;
+    }
+    if (this.zooming) return;
+    const map = this.deps.map;
+    // Measured from the rig's camera, or from where the camera is while «Følg» is still bringing it back.
+    const baseZoom = this.blend ? finiteOrNull(() => map.getZoom()) : (this.rigZoom ?? finiteOrNull(() => map.getZoom()));
+    if (baseZoom === null) {
+      this.userMoved();
+      return;
+    }
+    this.zooming = { baseOffset: this.zoomShown, baseZoom };
+    this.cameraOnRig = false;
+    this.blend = null;
+    if (this.phase === 'easing' && this.clock) {
+      // The ease to the rig is the user's to stop (MapLibre stops it for a gesture): the playhead, held for it, runs from here.
+      this.clock.play(this.deps.now());
+      this.phase = 'playing';
+      this.lastFrame = null;
+    }
+  }
+
+  /** The zoom moved: the follow distance is where it is, within the limits, so the next frame and the end of the gesture start from it. */
+  private onZoom(): void {
+    const zooming = this.zooming;
+    if (!zooming) return;
+    const zoom = finiteOrNull(() => this.deps.map.getZoom());
+    if (zoom === null) return;
+    this.zoomOffset = normalizeZoomOffset(zooming.baseOffset + (zoom - zooming.baseZoom));
+  }
+
+  /** The zoom ended: the camera goes back on the rig at the distance it ended on (blended while the flyover plays, eased while it is paused). */
+  private onZoomEnd(): void {
+    const zooming = this.zooming;
+    if (!zooming) return;
+    this.onZoom();
+    this.zooming = null;
+    this.zoomShown = this.zoomOffset;
+    const clock = this.clock;
+    if (this.following && clock) {
+      if (this.isActive()) this.blend = this.easeMs > 0 ? { from: null, startedAt: null } : null;
+      else if (this.phase === 'paused') this.easeToRig(clock.position);
+    }
+    this.emitState();
+  }
+
+  /** A move of the user's ended with no kind that keeps the camera following: it let go of it. */
+  private onMoveEnd(): void {
+    this.resolvePendingMove();
+  }
+
+  private resolvePendingMove(): void {
+    if (!this.pendingMove) return;
+    this.pendingMove = false;
     this.userMoved();
   }
 
@@ -631,6 +816,13 @@ export class FlyoverController {
    */
   userMoved(): void {
     if (this.destroyed || this.ignoreUserMoves) return;
+    this.pendingMove = false;
+    if (this.zooming) {
+      // A zoom that went on to a drag, a rotate or a tilt: the distance it had reached stays the chosen one, and the camera is the user's.
+      this.zooming = null;
+      this.zoomShown = this.zoomOffset;
+      this.emitState();
+    }
     // A wheel sends one of these per notch: when already detached there is nothing more to do.
     if (!this.following) return;
     this.following = false;
@@ -680,6 +872,7 @@ export class FlyoverController {
         speed_mps: clock.rate * clock.speed,
         ground: this.groundAt,
         reference_m: p.ele === null ? this.reference(position) : null,
+        distance_factor: 2 ** -this.zoomShown,
         dt_s: dt,
       },
       this.poseState,
@@ -701,22 +894,43 @@ export class FlyoverController {
     return northUpBearing(this.northUnwrapped, this.northWeight);
   }
 
+  /** The rig's camera for a pose. Remembers its zoom: a zoom the user makes is measured from it (`zoomOffset`). */
   private cameraFor(pose: ReturnType<FlyoverController['poseAt']>['pose'], mode: '2d' | '3d') {
-    if (mode === '2d') return { center: [pose.target.lon, pose.target.lat], bearing: this.bearing2d(pose.heading), pitch: 0, zoom: this.preset.zoom2d };
-    return this.deps.map.calculateCameraOptionsFromTo([pose.camera.lon, pose.camera.lat], pose.camera.alt, [pose.target.lon, pose.target.lat], pose.target.alt);
+    const camera =
+      mode === '2d'
+        ? { center: [pose.target.lon, pose.target.lat], bearing: this.bearing2d(pose.heading), pitch: 0, zoom: this.preset.zoom2d + this.zoomShown }
+        : this.deps.map.calculateCameraOptionsFromTo([pose.camera.lon, pose.camera.lat], pose.camera.alt, [pose.target.lon, pose.target.lat], pose.target.alt);
+    this.rigZoom = typeof camera.zoom === 'number' && Number.isFinite(camera.zoom) ? camera.zoom : null;
+    return camera;
   }
 
   private easeToRig(position: number): void {
     this.poseState = newPoseState();
+    this.zoomShown = this.zoomOffset;
     const mode = this.deps.getMode();
     const { pose } = this.poseAt(position, 0, this.seg);
+    this.ownMove = true;
     try {
       this.deps.map.easeTo({ ...this.cameraFor(pose, mode), duration: this.easeMs });
       this.cameraOnRig = true;
       this.cameraMode = mode;
     } catch {
       // No ease then: the first frame jumps to the rig.
+    } finally {
+      this.ownMove = false;
     }
+  }
+
+  /** Moves the distance the camera is drawn at towards the chosen one: over `FOLLOW_ZOOM_TAU_S` while the flyover plays, at once for a render that is not a frame of it (a seek, the first frame). */
+  private stepZoom(dt: number): void {
+    const target = this.zoomOffset;
+    if (this.zoomShown === target) return;
+    if (dt <= 0 || this.easeMs <= 0 || !this.isActive()) {
+      this.zoomShown = target;
+      return;
+    }
+    const next = this.zoomShown + (target - this.zoomShown) * (1 - Math.exp(-dt / FOLLOW_ZOOM_TAU_S));
+    this.zoomShown = Math.abs(target - next) < 0.001 ? target : next;
   }
 
   /**
@@ -757,10 +971,13 @@ export class FlyoverController {
   private render(position: number, now: number, dt: number, segment?: number, force = false): void {
     const mode = this.deps.getMode();
     this.stepNorth(dt, mode);
+    if (!this.zooming) this.stepZoom(dt);
     const { p, pose } = this.poseAt(position, dt, segment);
-    // The pose is worked out detached too (the marker, the heading and the camera filters go on), but the camera is only touched while following.
+    // The pose is worked out detached too (the marker, the heading and the camera filters go on), but the camera is only touched while
+    // following, and not while the user's zoom carries it (the map's own zoom is what the user sees; the frame after it ends blends back).
     let cameraMoved = false;
-    if (this.following) {
+    if (this.following && !this.zooming) {
+      this.ownMove = true;
       try {
         const rigCamera = this.cameraFor(pose, mode);
         this.deps.map.jumpTo(this.blended(rigCamera, now));
@@ -770,6 +987,8 @@ export class FlyoverController {
       } catch {
         // MapLibre refuses some cameras (one at the target itself) and throws while a style is half loaded.
         // Skip this frame: an exception here would end the loop and leave the flyover "playing" and frozen.
+      } finally {
+        this.ownMove = false;
       }
     }
     this.position = [p.lon, p.lat];
@@ -847,7 +1066,7 @@ export class FlyoverController {
   /** Emits `state` when something other than the playhead changed. */
   private emitState(): void {
     const s = this.getSnapshot();
-    const key = JSON.stringify([s.hasRoute, s.playing, s.following, s.northUp, s.ended, s.speed, s.length_m, s.duration_s, s.preset, s.failed]);
+    const key = JSON.stringify([s.hasRoute, s.playing, s.following, s.northUp, s.zoomOffset, s.ended, s.speed, s.length_m, s.duration_s, s.preset, s.failed]);
     if (key === this.lastStateKey) return;
     this.lastStateKey = key;
     this.emitter.emit('state', s);

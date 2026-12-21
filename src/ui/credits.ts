@@ -1,4 +1,4 @@
-/** The credits line at the very bottom of the map: «© Kartverket» and the terrain credit. Always drawn, with controls or without. */
+/** The credits line at the very bottom of the map: «© Kartverket» and the terrain credit. Drawn with controls or without; `mountUi` leaves the element out of the page when the host passed `credits: false`. */
 
 import type { MapViewer } from '../map/viewer.js';
 import { buildCredits } from '../map/sources.js';

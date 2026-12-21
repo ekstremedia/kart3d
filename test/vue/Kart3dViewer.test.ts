@@ -97,6 +97,33 @@ describe('Kart3dViewer', () => {
     expect(bare.createRouteViewer.mock.calls[0]?.[1]).toEqual({ controls: true, fullscreen: true, autoplay: false });
   });
 
+  it('hands the credits prop on when it is given, and nothing when it is not', async () => {
+    const s = setup();
+    mountIt(s, { credits: false });
+    s.release();
+    await flushPromises();
+    expect(s.createRouteViewer.mock.calls[0]?.[1]).toMatchObject({ credits: false });
+    const bare = setup();
+    mountIt(bare);
+    bare.release();
+    await flushPromises();
+    expect(bare.createRouteViewer.mock.calls[0]?.[1]).not.toHaveProperty('credits');
+  });
+
+  it('hands the route card and profile toggle props on when they are given, and nothing when they are not', async () => {
+    const s = setup();
+    mountIt(s, { routeCard: false, profileToggle: false, profile: false });
+    s.release();
+    await flushPromises();
+    expect(s.createRouteViewer.mock.calls[0]?.[1]).toMatchObject({ routeCard: false, profileToggle: false, profile: false });
+    const bare = setup();
+    mountIt(bare);
+    bare.release();
+    await flushPromises();
+    expect(bare.createRouteViewer.mock.calls[0]?.[1]).not.toHaveProperty('routeCard');
+    expect(bare.createRouteViewer.mock.calls[0]?.[1]).not.toHaveProperty('profileToggle');
+  });
+
   it('emits ready with the viewer, and exposes it', async () => {
     const s = setup();
     const wrapper = mountIt(s);

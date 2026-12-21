@@ -136,6 +136,25 @@ describe('RouteViewer: the profile option reaches the interface', () => {
   });
 });
 
+describe('RouteViewer: the route card and profile toggle options reach the interface', () => {
+  const mountOptions = (options: ConstructorParameters<typeof RouteViewer>[1]) => {
+    const mountUi = vi.fn<ViewerDeps['mountUi']>(() => () => {});
+    new RouteViewer({} as HTMLElement, options, { hasWebGl: () => true, createMap: () => new FakeMap(), mountUi });
+    return mountUi.mock.calls[0]?.[3];
+  };
+
+  it('says off for the card and the toggle when the host turned them off', () => {
+    const off = mountOptions({ routeCard: false, profileToggle: false, profile: false });
+    expect(off).toMatchObject({ routeCard: false, profileToggle: false, profile: false });
+  });
+
+  it('says nothing when the host did not choose, which the interface reads as on', () => {
+    const dflt = mountOptions({});
+    expect(dflt?.routeCard).toBeUndefined();
+    expect(dflt?.profileToggle).toBeUndefined();
+  });
+});
+
 describe('RouteViewer: the interface hears of a new route (the route card)', () => {
   /** What the viewer handed `mountUi`, with a record of what the interface saw each time it was told. */
   function withInterface(options: ConstructorParameters<typeof RouteViewer>[1] = {}) {

@@ -28,7 +28,7 @@ const DATA: ProfileData = {
 
 function flyoverState(over: Partial<FlyoverState> = {}): FlyoverState {
   return {
-    hasRoute: true, playing: false, following: true, northUp: false, ended: false, speed: 1, length_m: 10_000, progress_m: 0,
+    hasRoute: true, playing: false, following: true, northUp: false, zoomOffset: 0, ended: false, speed: 1, length_m: 10_000, progress_m: 0,
     duration_s: 80, preset: 'foot', position: null, altitude: null, failed: false, ...over,
   };
 }

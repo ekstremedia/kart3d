@@ -36,11 +36,14 @@ function fakeViewer(initial: Partial<ViewerState> = {}, options: { fit?: boolean
   };
 }
 
-function mount(initial: Partial<ViewerState> = {}, opts: { controls?: boolean; fit?: boolean; fullscreen?: boolean; northUp?: boolean; strings?: typeof nb; sources?: SourcesConfig } = {}) {
+function mount(initial: Partial<ViewerState> = {}, opts: { controls?: boolean; fit?: boolean; fullscreen?: boolean; credits?: boolean; northUp?: boolean; strings?: typeof nb; sources?: SourcesConfig } = {}) {
   const element = document.createElement('div');
   document.body.append(element);
   const fake = fakeViewer(initial, opts);
-  const ui = uiOptions(opts.controls ?? true, opts.fullscreen === undefined ? {} : { fullscreen: opts.fullscreen });
+  const ui = uiOptions(opts.controls ?? true, {
+    ...(opts.fullscreen === undefined ? {} : { fullscreen: opts.fullscreen }),
+    ...(opts.credits === undefined ? {} : { credits: opts.credits }),
+  });
   const unmount = mountUi(fake.viewer, element, opts.strings ?? nb, ui.options);
   const q = <T extends Element>(sel: string) => element.querySelector(sel) as T;
   const qa = <T extends Element>(sel: string) => [...element.querySelectorAll(sel)] as T[];
@@ -102,6 +105,22 @@ describe('mountUi: credits', () => {
     push({ terrain: 'ok', ready: true, mode: '2d' });
     expect(q('.kart3d-credits').firstElementChild).toBe(before);
   });
+
+  it('draws one credits line by default, and none for a host that passed credits: false', () => {
+    expect(mount().qa('.kart3d-credits')).toHaveLength(1);
+    expect(mount({}, { credits: true }).qa('.kart3d-credits')).toHaveLength(1);
+    const off = mount({}, { credits: false });
+    expect(off.qa('.kart3d-credits')).toHaveLength(0);
+    off.push({ basemap: 'toporaster' }); // a basemap change with no line to draw it on does not throw
+    expect(off.qa('.kart3d-credits')).toHaveLength(0);
+  });
+
+  it('keeps the help working without the credits line: its map data still list the credits', () => {
+    const off = mount({}, { credits: false });
+    off.q<HTMLButtonElement>('.kart3d-rail button[aria-label="Hjelp"]').click();
+    expect(off.q('.kart3d-help').textContent).toContain('© Kartverket');
+    expect(off.qa('.kart3d-credits')).toHaveLength(0);
+  });
 });
 
 describe('mountUi: the rail', () => {
@@ -110,6 +129,17 @@ describe('mountUi: the rail', () => {
     expect(names(mount())).toEqual(['Kartlag', 'Visning: 3D', 'Nord opp', 'Zoom inn', 'Zoom ut', 'Fullskjerm', 'Hjelp']);
     expect(names(mount({}, { fit: true }))).toEqual(['Kartlag', 'Visning: 3D', 'Vis hele ruta', 'Nord opp', 'Zoom inn', 'Zoom ut', 'Fullskjerm', 'Hjelp']);
     expect(names(mount({}, { strings: en, fit: true }))).toEqual(['Map layer', 'View: 3D', 'Show whole route', 'North up', 'Zoom in', 'Zoom out', 'Full screen', 'Help']);
+  });
+
+  it('has no map layers button where there is one basemap only: a list of one is no choice (a host that draws its own map)', () => {
+    const one: SourcesConfig = { basemaps: { own: { tiles: 'https://host.example/{z}/{x}/{y}.png', tileSize: 256, maxzoom: 14, attribution: 'Host' } }, terrain: DEFAULT_SOURCES.terrain };
+    const m = mount({ basemap: 'own' }, { fit: true, sources: one });
+    expect(railButtons(m).map((b) => b.getAttribute('aria-label'))).toEqual(['Visning: 3D', 'Vis hele ruta', 'Nord opp', 'Zoom inn', 'Zoom ut', 'Fullskjerm', 'Hjelp']);
+    expect(m.q('.kart3d-layers')).toBeNull();
+    // Nothing else leans on the button: a state change is drawn, and unmounting is clean (the L key is in test/ui/mountHelp.test.ts).
+    m.push({ mode: '2d' });
+    m.unmount();
+    expect(m.q('.kart3d-rail')).toBeNull();
   });
 
   it('has no full-screen button when the fullscreen option is off', () => {
@@ -227,7 +257,7 @@ describe('mountUi: the rail', () => {
 
   describe('the compass during a flyover (north up in 2D)', () => {
     const flyover = (over: Partial<FlyoverSnapshot> = {}): FlyoverSnapshot => ({
-      hasRoute: true, playing: true, following: true, northUp: false, ended: false, speed: 1, length_m: 5000, duration_s: 40, preset: 'foot', failed: false, ...over,
+      hasRoute: true, playing: true, following: true, northUp: false, zoomOffset: 0, ended: false, speed: 1, length_m: 5000, duration_s: 40, preset: 'foot', failed: false, ...over,
     });
     const compassOf = (m: ReturnType<typeof mount>) => m.q<HTMLButtonElement>('.kart3d-compass');
     const withFlyover = (over: Partial<FlyoverSnapshot> = {}, mode: '2d' | '3d' = '2d') => {
@@ -538,7 +568,7 @@ describe('mountUi: unmount', () => {
 
 describe('mountUi: the route card', () => {
   /** A route viewer that can change its route and tell the interface, as `RouteViewer` does. */
-  function mountCard(options: { controls?: boolean; route?: RouteDocument | null; withRoute?: boolean } = {}) {
+  function mountCard(options: { controls?: boolean; route?: RouteDocument | null; withRoute?: boolean; routeCard?: boolean } = {}) {
     const element = document.createElement('div');
     document.body.append(element);
     const f = fakeViewer();
@@ -557,6 +587,7 @@ describe('mountUi: the route card', () => {
       ...(options.withRoute === false ? {} : { getRoute: () => current }),
     });
     const ui = uiOptions(options.controls ?? true, {
+      ...(options.routeCard === undefined ? {} : { routeCard: options.routeCard }),
       onRouteChange: (listener) => {
         listeners.add(listener);
         return () => listeners.delete(listener);
@@ -598,6 +629,24 @@ describe('mountUi: the route card', () => {
   it('is not drawn headless (controls: false), and not for a viewer that has no route', () => {
     expect(mountCard({ route: TRIP, controls: false }).slot.childElementCount).toBe(0);
     expect(mountCard({ route: TRIP, withRoute: false }).slot.childElementCount).toBe(0);
+  });
+
+  it('is left out when the host turned it off (routeCard: false), with the rail, the dock and the status line still there', () => {
+    const m = mountCard({ route: TRIP, routeCard: false });
+    expect(m.slot.childElementCount).toBe(0);
+    expect(m.element.querySelector('.kart3d-card')).toBeNull();
+    expect(m.element.querySelector('.kart3d-rail')).not.toBeNull();
+    expect(m.element.querySelector('.kart3d-dock')).not.toBeNull();
+    expect(m.element.querySelector('.kart3d-status')).not.toBeNull();
+    // It does not listen to the route either: nothing to keep up.
+    expect(m.listeners.size).toBe(0);
+    m.setRoute({ ...TRIP, title: 'Ny tur' });
+    expect(m.slot.childElementCount).toBe(0);
+  });
+
+  it('is on when routeCard is true or not given', () => {
+    expect(mountCard({ route: TRIP, routeCard: true }).slot.querySelector('.kart3d-card')).not.toBeNull();
+    expect(mountCard({ route: TRIP }).slot.querySelector('.kart3d-card')).not.toBeNull();
   });
 
   it('is counted where the fit leaves room: the part of the map under the slot is covered, down to the card\'s bottom edge', () => {
@@ -649,6 +698,32 @@ describe('mountUi: the zones (so that nothing in one can overlap another however
     expect(order(bottom)).toEqual(['kart3d-dock', 'kart3d-credits']);
     expect(order(bottom.querySelector('.kart3d-dock') as Element)).toEqual(['kart3d-profile-slot', 'kart3d-flyover']);
     expect(bottom.querySelector('.kart3d-profile-slot .kart3d-profile')).not.toBeNull();
+  });
+
+  it('leaves the profile\'s toggle out when the host turned it off, and keeps the profile (the slider) and the flyover row', () => {
+    const element = document.createElement('div');
+    document.body.append(element);
+    const f = fakeViewer();
+    const viewer = Object.assign(f.raw, {
+      getProfile: () => ({ status: 'none' }),
+      getFlyover: () => null,
+      seek: vi.fn(),
+      play: vi.fn(),
+      pause: vi.fn(),
+      follow: vi.fn(),
+      stop: vi.fn(),
+      setSpeed: vi.fn(),
+      fitRoute: vi.fn(),
+    });
+    mountUi(viewer as unknown as MapViewer, element, nb, uiOptions(true, { profile: false, profileToggle: false }).options);
+    expect(element.querySelector('.kart3d-profile-toggle')).toBeNull();
+    expect(element.querySelector('.kart3d-profile-slot .kart3d-profile')).not.toBeNull();
+    expect(element.querySelector('.kart3d-flyover')).not.toBeNull();
+    // The toggle is there by default.
+    const other = document.createElement('div');
+    document.body.append(other);
+    mountUi(viewer as unknown as MapViewer, other, nb, uiOptions(true).options);
+    expect(other.querySelector('.kart3d-profile-toggle')).not.toBeNull();
   });
 
   it('«Følg» is a pill in the top zone, which ends just above the dock, not in the dock', () => {
