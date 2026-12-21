@@ -36,11 +36,14 @@ function fakeViewer(initial: Partial<ViewerState> = {}, options: { fit?: boolean
   };
 }
 
-function mount(initial: Partial<ViewerState> = {}, opts: { controls?: boolean; fit?: boolean; fullscreen?: boolean; northUp?: boolean; strings?: typeof nb; sources?: SourcesConfig } = {}) {
+function mount(initial: Partial<ViewerState> = {}, opts: { controls?: boolean; fit?: boolean; fullscreen?: boolean; credits?: boolean; northUp?: boolean; strings?: typeof nb; sources?: SourcesConfig } = {}) {
   const element = document.createElement('div');
   document.body.append(element);
   const fake = fakeViewer(initial, opts);
-  const ui = uiOptions(opts.controls ?? true, opts.fullscreen === undefined ? {} : { fullscreen: opts.fullscreen });
+  const ui = uiOptions(opts.controls ?? true, {
+    ...(opts.fullscreen === undefined ? {} : { fullscreen: opts.fullscreen }),
+    ...(opts.credits === undefined ? {} : { credits: opts.credits }),
+  });
   const unmount = mountUi(fake.viewer, element, opts.strings ?? nb, ui.options);
   const q = <T extends Element>(sel: string) => element.querySelector(sel) as T;
   const qa = <T extends Element>(sel: string) => [...element.querySelectorAll(sel)] as T[];
@@ -101,6 +104,22 @@ describe('mountUi: credits', () => {
     const before = q('.kart3d-credits').firstElementChild;
     push({ terrain: 'ok', ready: true, mode: '2d' });
     expect(q('.kart3d-credits').firstElementChild).toBe(before);
+  });
+
+  it('draws one credits line by default, and none for a host that passed credits: false', () => {
+    expect(mount().qa('.kart3d-credits')).toHaveLength(1);
+    expect(mount({}, { credits: true }).qa('.kart3d-credits')).toHaveLength(1);
+    const off = mount({}, { credits: false });
+    expect(off.qa('.kart3d-credits')).toHaveLength(0);
+    off.push({ basemap: 'toporaster' }); // a basemap change with no line to draw it on does not throw
+    expect(off.qa('.kart3d-credits')).toHaveLength(0);
+  });
+
+  it('keeps the help working without the credits line: its map data still list the credits', () => {
+    const off = mount({}, { credits: false });
+    off.q<HTMLButtonElement>('.kart3d-rail button[aria-label="Hjelp"]').click();
+    expect(off.q('.kart3d-help').textContent).toContain('© Kartverket');
+    expect(off.qa('.kart3d-credits')).toHaveLength(0);
   });
 });
 

@@ -63,7 +63,9 @@ export function mountUi(viewer: MapViewer, element: HTMLElement, strings: String
   topMain.append(cardSlot, status.line);
   top.append(topMain);
   const bottom = el('div', 'kart3d-bottom');
-  bottom.append(credits.element);
+  // `credits: false`: the host shows the credits itself. The element is still made, so the help's map data and its reserve keep working.
+  const showCredits = options.credits !== false;
+  if (showCredits) bottom.append(credits.element);
   // The no-WebGL panel fills the map, under everything else.
   ui.append(status.alert, top, bottom);
 
@@ -173,7 +175,7 @@ export function mountUi(viewer: MapViewer, element: HTMLElement, strings: String
 
   let shownBasemap: string | null = null;
   const render = (state: ViewerState): void => {
-    credits.update(state.basemap);
+    if (showCredits) credits.update(state.basemap);
     if (state.basemap !== shownBasemap) {
       shownBasemap = state.basemap;
       refreshHelpCredits?.(); // the help's map data follow the map on show, also while it is open

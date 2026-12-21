@@ -11,7 +11,7 @@
  * need Vue's compiler in the library build, for a component that is one `<div>`.
  *
  * Only `route`, `basemap`, `mode`, `theme`, `marker` and `cursor` are followed after the viewer exists. `strings`,
- * `profile`, `profileToggle`, `routeCard`, `controls`, `fullscreen`, `autoplay`, `antialias`, `sources` and `drawBudget` are read once, when the viewer is
+ * `profile`, `profileToggle`, `routeCard`, `controls`, `fullscreen`, `credits`, `autoplay`, `antialias`, `sources` and `drawBudget` are read once, when the viewer is
  * made; give the component a new `:key` to make a new viewer with new values.
  */
 
@@ -82,6 +82,8 @@ export interface Kart3dViewerProps {
   controls?: boolean;
   /** The full-screen button in the rail (it needs `controls`): the viewer's own box fills the screen. Default true; `false` leaves the button out. Read once. */
   fullscreen?: boolean;
+  /** Whether the viewer draws its own credits line. Default true; `false`: the host shows the credits of `sources` itself (e.g. MapLibre's AttributionControl on `getMap()`). Read once. */
+  credits?: boolean;
   /** Start the flyover as soon as the route is drawn. Default false; it never starts for a visitor who has asked for reduced motion. */
   autoplay?: boolean;
   /** Other tile sources than the Norwegian defaults. */
@@ -135,6 +137,7 @@ export function defineKart3dViewer(loadEngine: () => Promise<RouteEngine>) {
       cursor: { type: [Object, Array] as PropType<CursorTarget | null>, default: null },
       controls: { type: Boolean, default: true },
       fullscreen: { type: Boolean, default: true },
+      credits: { type: Boolean, default: undefined },
       autoplay: { type: Boolean, default: false },
       sources: { type: Object as PropType<SourcesConfig>, default: undefined },
       drawBudget: { type: Number, default: undefined },
@@ -184,6 +187,7 @@ export function defineKart3dViewer(loadEngine: () => Promise<RouteEngine>) {
         if (props.profile !== undefined) options.profile = props.profile;
         if (props.profileToggle !== undefined) options.profileToggle = props.profileToggle;
         if (props.routeCard !== undefined) options.routeCard = props.routeCard;
+        if (props.credits !== undefined) options.credits = props.credits;
         if (props.sources) options.sources = props.sources;
         if (props.drawBudget !== undefined) options.drawBudget = props.drawBudget;
         if (props.marker) options.marker = toRaw(props.marker);
