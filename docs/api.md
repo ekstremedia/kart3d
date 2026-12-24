@@ -19,6 +19,7 @@ Everything here is a browser API except the route model, the GPX parser and the 
 - [Routes and GPX](#routes-and-gpx)
 - [Sources](#sources)
 - [Strings](#strings)
+- [The built-in controls](#the-built-in-controls)
 - [Help and keyboard](#help-and-keyboard)
 - [Theming](#theming)
 - [The command: kart3d prepare](#the-command-kart3d-prepare)
@@ -547,6 +548,8 @@ import 'kart3d/style.css';
 
 `vue` ^3.3 is an optional peer dependency, needed for this entry only. The component renders a plain `<div class="kart3d-viewer">` on the server and loads the engine (`kart3d/route`) with a dynamic import in `onMounted`, so it is safe to import and render in Nuxt or Inertia SSR. It needs a height: give it `height` or size it in your own CSS. The width is 100 percent.
 
+A server render with `vue/server-renderer` is in the tests, and the component was run in a Vite app in a browser. **Not tried:** a real Nuxt app or an Inertia app with SSR; test it in yours. With Vite, MapLibre also needs [its worker URL](hosting.md#maplibres-worker).
+
 Props (`Kart3dViewerProps`):
 
 | Prop | Type | Default | Followed after mount |
@@ -756,6 +759,36 @@ A card at the top inline start shows the route's `title` and the totals **you** 
 
 The Norwegian words are in `src/ui/strings.ts`.
 
+## The built-in controls
+
+With `controls` on (the default) the viewer draws its interface inside its own element. It is made for a phone first and follows the size of that element, not of the window.
+
+- **The rail** (top right): map layers (a list, only with more than one basemap), the 2D/3D toggle, «Vis hele ruta» (route viewers), the compass, zoom in and out (only with a mouse: a fine pointer or hover), [full screen](#full-screen) and [«?»](#help-and-keyboard). The compass needle shows the bearing all the time, also during a flyover; a press turns north up and keeps the tilt (but see [North up in 2D](#north-up-in-2d)). After a zoom made while the flyover follows, a reset button is added last. In a short box (under 500 px high, or 590 px with the zoom buttons) the rail wraps into a second column before it could reach the dock, and under 320 px its columns are three buttons high.
+- **The dock** (bottom, route viewers only): the elevation profile, and under it play/pause, stop, how far along you are («0,4 km / 5,0 km»: metres along the route over its length, never a time), the speed (0.5×, 1×, 2×, 4×, 8×) and the button that shows or hides the profile (see the `profile` and `profileToggle` [options](#options)). The profile is a filled graph with the part behind the playhead tinted, a dot at the playhead's height, and the lowest and highest heights labelled. Press or drag on it to seek; a readout gives the distance and height under your finger or the mouse pointer. While the profile is hidden, loading or unavailable, a slim scrub bar stands in with the same keys and drag. «Følg» shows above the dock while the flyover plays with the camera let go.
+- **The route card** (top left, route viewers only): [the title and totals](#the-route-card).
+- **A status line** for «terrain unavailable» and the like, and the credits at the very bottom.
+
+Every button is at least 44 × 44 px. A list closes on a choice, on Escape (focus goes back to its button) and on a press outside, and the arrow keys move in it. The panels are translucent with a blur, and solid for a visitor who asks for reduced transparency (or in a browser without `backdrop-filter`). Under reduced motion the interface's animations and transitions are off, and `autoplay` does not start. The overlay takes no map gesture outside its panels, and «Vis hele ruta» and the opening view put the route in the part of the map the controls do not cover.
+
+### Headless mode
+
+`controls: false` draws no rail, dock or route card (and so no zoom or compass): draw your own from `getState()`, `getFlyover()`, `getProfile()` and the [events](#events). The status messages stay, and so do the credits (unless `credits: false`).
+
+```ts
+const viewer = createRouteViewer(el, { route, controls: false });
+const off = viewer.on('state', (s) => {
+  const f = s.flyover;                 // discrete: re-render only when it changes
+  playButton.textContent = f?.playing ? 'Pause' : 'Play';
+  followButton.hidden = !(f?.playing && !f.following);
+});
+viewer.on('progress', (p) => { timeLabel.textContent = `${(p.progress_m / 1000).toFixed(1)} km`; }); // about 10 Hz
+playButton.onclick = () => (viewer.getState().flyover?.playing ? viewer.pause() : viewer.play());
+followButton.onclick = () => viewer.follow();
+speedSelect.onchange = () => viewer.setSpeed(Number(speedSelect.value) as 0.5 | 1 | 2 | 4 | 8);
+const offProfile = viewer.on('profile', ({ status, data }) => drawMyProfile(status, data)); // asking for it starts the terrain fetch
+// ... later: offProfile(); off(); viewer.destroy();
+```
+
 ## Full screen
 
 With `controls` on and the `fullscreen` option not `false`, the rail has a full-screen button (the second to last, before «?»; also the `E` key while focus is in the viewer). A press makes **the viewer's own element**, the map with its whole interface (rail, dock, route card, help, credits), fill the screen. A second press, Escape, or the browser's own control leaves it. The button's icon, name (`fullscreenEnter` / `fullscreenLeave`) and `aria-pressed` follow what the page really says: they change on `fullscreenchange`, so an exit the browser made is seen too, and not on the press. The button is never disabled (it is the page's, not the map's, like «?»).
@@ -841,6 +874,8 @@ kart3d --help | --version
 Reads a GPX file, keeps only the positions, reads the height of the terrain under each point (the terrain the viewer drapes the line on), and prints a `RouteDocument` with `eleSource: "terrain"` and `stats` (`distance_m`, `ascent_m`, `descent_m`, `max_alt_m`). **Dropped:** times, the start time, waypoints and every extension (heart rate, cadence, device). The title stays. A gap between segments stays a gap.
 
 **Only the route goes to stdout** (or to `--out`); the summary and every message go to stderr.
+
+**A server that only runs the command** does not need `maplibre-gl`, but npm installs peer dependencies by default, so a plain `npm i kart3d` pulls it in (about 45 MB of `node_modules` against 1.6 MB). Leave it out with `npm i kart3d --omit=peer`; the command then runs as before, and the map entries are not usable in that folder.
 
 | Option | Default | What it does |
 |---|---|---|

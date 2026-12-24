@@ -15,7 +15,7 @@ import { Kart3dViewer } from 'kart3d/vue';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import 'kart3d/style.css';
 
-maplibregl.setWorkerUrl(workerUrl); // before the first viewer; see the README's Quick start
+maplibregl.setWorkerUrl(workerUrl); // before the first viewer; see "MapLibre's worker" below
 </script>
 
 <template><Kart3dViewer /></template> <!-- the props you give <TripMap> fall through to it -->
@@ -38,6 +38,22 @@ onMounted(() => (mounted.value = true));
 ```
 
 The worker file must come from your own origin: that is what the policy below allows (and why `setWorkerUrl` is called with the `?url` of a file your build emits).
+
+### MapLibre's worker
+
+**With Vite, tell MapLibre where its worker is**, in the dev server and in a build. MapLibre 6 finds its worker by a URL it computes at run time, which Vite neither pre-bundles nor emits: without help the map stays empty with `Worker failed to load`. Set the URL once, before the first viewer, in the same lazy code that loads the engine, so that MapLibre stays out of your main bundle:
+
+```ts
+const maplibregl = await import('maplibre-gl');
+const { default: workerUrl } = await import('maplibre-gl/dist/maplibre-gl-worker.mjs?url');
+maplibregl.setWorkerUrl(workerUrl);
+```
+
+- In the dev server only, `optimizeDeps: { exclude: ['maplibre-gl'] }` in `vite.config` also works.
+- Other bundlers need the same: serve `maplibre-gl-worker.mjs` and pass its URL to `setWorkerUrl`.
+- In a Vue app, run it once in the browser before the first viewer exists: in `main.ts` of a client-only app (Inertia), or in a client-only plugin (Nuxt: `plugins/maplibre.client.ts`). A static `import` of `maplibre-gl` works there too, at the price of MapLibre being in your main bundle.
+
+Why the library cannot do this for you is in [architecture.md](architecture.md#hosting).
 
 ## The smallest Content Security Policy
 
@@ -169,7 +185,7 @@ A 3D marker ([api.md](api.md#a-3d-marker-of-your-own), `marker: { layer }`) need
 
 A page that makes a map viewer and draws its own sources, layers and 3D model on `getMap()` ([api.md](api.md#the-map-for-a-host-that-draws-its-own-layers)) needs nothing more from its headers than the demo does: the layers are drawn in the map's own canvas, and the shaders of a custom layer are compiled by the graphics driver and are not subject to a Content Security Policy. What a page of this kind does need to know:
 
-- **Load it in the browser only**, as everything here: `import('kart3d')` from code that never runs on the server, and give MapLibre its worker URL first (the README's quick start). `getMap()`'s type comes from your own `maplibre-gl` (`import type { Map } from 'maplibre-gl'`), so the one MapLibre your page loads is the one kart3d's types describe; the peer range is `^6.21.0`, and every figure in this file was measured on 6.21.
+- **Load it in the browser only**, as everything here: `import('kart3d')` from code that never runs on the server, and give [MapLibre its worker URL](#maplibres-worker) first. `getMap()`'s type comes from your own `maplibre-gl` (`import type { Map } from 'maplibre-gl'`), so the one MapLibre your page loads is the one kart3d's types describe; the peer range is `^6.21.0`, and every figure in this file was measured on 6.21.
 - **Put your layers on in `onStyleLoad`, guarded.** After a lost graphics context MapLibre logs a warning that a custom layer is not restored and brings back its sources and ordinary layers only; `onStyleLoad` is called again with the new style, which is where the custom layer goes back.
 - **Wording the lost-context message.** `getState().error.code` is `'webgl_lost'` for as long as the context is lost; the message the viewer draws over the box is `strings.webglLost`, so a page that translates every word (the section below) has it in its own languages already. `onContextChange` says lost and restored, for a page that wants its own limit on how long it waits.
 - **Weak phones.** `antialias` is read once and is the first thing to turn off; MapLibre's own `map.setPixelRatio()` is the second. A GeoJSON source's `setData` makes MapLibre cut the whole source into tiles again, so call it when the data changed, not at every frame (a moving model belongs in a custom layer, which `poseAt` is for). Run 25 of `verify` (the demo's `?hostMap=1`) is not served under `DEMO_STRICT`, as run 24 is not.
