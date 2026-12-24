@@ -35,7 +35,7 @@ The page's address takes these options:
 |---|---|
 | `?theme=light`, `dark` or `auto` | Forces a theme for this visit; it is not remembered. |
 | `?controls=0` | Turns the built-in controls off (headless mode). |
-| `?hud=1` | Shows frame times, see [performance.md](docs/performance.md). |
+| `?hud=1` | Shows frame times, see the [phone checklist](docs/manual-test.md). |
 | `?marker=arrow` | An arrow element of the page's own [as the marker](docs/api.md#a-marker-of-your-own). `&markerTurn=0` leaves the turning to the page. |
 | `?marker=layer` | A shaded [3D arrow](docs/api.md#a-3d-marker-of-your-own), drawn by the page in the map's own WebGL pass. `&antialias=1` smooths its edges. |
 | `&markerStart=1` | With either marker, shows it at the start of the route before play. |

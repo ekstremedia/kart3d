@@ -14,7 +14,7 @@ export const THEME_STORAGE_KEY = 'kart3d-demo-theme';
 export interface DemoQuery {
   /** `?controls=0` turns the built-in controls off (the headless mode, for checking it). */
   controls: boolean;
-  /** `?hud=1` shows rolling frame times (docs/performance.md). */
+  /** `?hud=1` shows rolling frame times (docs/manual-test.md). */
   hud: boolean;
   /** `?theme=light|dark|auto` forces a theme for this visit, for checks and screenshots; it is never stored. */
   theme: ThemeChoice | null;

@@ -38,7 +38,7 @@ export const PRESETS: Record<PresetName, Preset> = {
   // Walk, run, bike, ski, other. Camera 350 m behind and 180 m up looks down at about 63 degrees (atan(350 / 180)).
   foot: { name: 'foot', back_m: 350, above_m: 180, clearance_m: 30, headingWindow_m: 200, growth: null, zoom2d: 15 },
   // Drive, transit. Starts at 900 m / 450 m and grows with the speed over the ground: a flyover moves a lot
-  // of tiles, and at a few hundred metres a second a low camera cannot keep up (docs/performance.md, item 2).
+  // of tiles, and at a few hundred metres a second a low camera cannot keep up (docs/performance.md, "Tile traffic").
   drive: {
     name: 'drive',
     back_m: 900,

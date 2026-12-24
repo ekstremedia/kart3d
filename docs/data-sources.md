@@ -4,7 +4,9 @@ Every address kart3d fetches from is in one file, `src/map/sources.ts`. This pag
 
 Date checked: **2026-12-05** for every row. On that day the Kartverket terms page (`kartverket.no/api-og-data/vilkar-for-bruk`) was read again, as were Mapterhorn's attribution page and its source catalog (`download.mapterhorn.com/attribution.json`); the tile addresses answered 200 near Andebu in the browser run of `demo/scripts/verify.mjs` and in the real-network run of `kart3d prepare` (docs/performance.md). Rows for services that are not used carry what an early prototype found on 2026-12-04 and 2026-12-05; they were not re-read.
 
-What was re-read on 2026-12-05, in short: Kartverket's free products are CC BY 4.0, credit «© Kartverket» (linked to its website where possible); data of the Geovekst cooperation in the WMS and cache services (zoom 12 to 20) can be used as served, and copying or other use needs separate permission from the rights holders. Mapterhorn's attribution page lists its sources and points to the JSON catalog, where the Norwegian one is «Terrengmodellar (DTM)», 1 m, producer Kartverket, licence CC BY 4.0. Mapterhorn's pages state no rate limit, no SLA and no required wording for the credit.
+What was re-read on 2026-12-05, in short: Kartverket's free products are CC BY 4.0, credit «© Kartverket» (linked to its website where possible); data of the Geovekst cooperation in the WMS and cache services (zoom 12 to 20) can be used as served, and copying or other use needs separate permission from the rights holders.
+
+Mapterhorn's attribution page lists its sources and points to the JSON catalog, where the Norwegian one is «Terrengmodellar (DTM)», 1 m, producer Kartverket, licence CC BY 4.0. Mapterhorn's pages state no rate limit, no SLA and no required wording for the credit.
 
 | Source | Owner | Link | Purpose | Licence | Credit shown | Limits | Date checked |
 |---|---|---|---|---|---|---|---|
@@ -19,11 +21,11 @@ What was re-read on 2026-12-05, in short: Kartverket's free products are CC BY 4
 
 ## What the code does about these limits
 
-- The credits are drawn by kart3d (`src/ui/credits.ts`) from the same configuration the sources come from, and shown on every view, including 2D, where the elevation model is not in use and a MapLibre attribution control would drop the terrain credit. A host cannot hide them: `controls: false` removes the rail and the dock only.
+- The credits are drawn by kart3d (`src/ui/credits.ts`) from the same configuration the sources come from, and shown on every view, including 2D, where the elevation model is not in use and a MapLibre attribution control would drop the terrain credit. `controls: false` does not remove them. Only `credits: false` leaves the line out, for a host that shows the credits itself (for example with MapLibre's `AttributionControl` on `getMap()`); the duty to credit the owners is then the host's.
 - The terrain host failing (three tiles in a row) puts the viewer in 2D with a plain «terrain unavailable» message. Basemap tiles failing three in a row show a visible error. See `docs/architecture.md`.
 - Only a host's own choice can change a source address: pass `sources` to the viewer (or `--terrain-url` to the command). A host that swaps a source is responsible for its terms and credit. The credit strings of the sources (`attribution`) are rendered as HTML, so they must come from host configuration, never from user input; the terrain label in front of the terrain credit is a host string like the others and is escaped, so it is always text.
 - In the dark theme every basemap is dimmed (a lower brightness, less colour), because the three shipped ones are light maps. A host that adds a basemap which is already dark sets `keepInDark: true` on that `BasemapSource` and the viewer leaves its colours alone in dark; nothing else about its terms or credit changes (docs/api.md, "Where the tiles come from").
-- The command prints no credit inside the route file, because a route file is data. The page that shows the route must show the credit; the viewer does it by itself.
+- The command prints no credit inside the route file, because a route file is data. The page that shows the route must show the credit; the viewer does it by itself, unless `credits: false`.
 
 ## Keeping this page honest
 
