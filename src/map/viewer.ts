@@ -707,6 +707,15 @@ export class MapViewer {
       // Counted first, so a listener added while the work below runs is told the same `reloaded` as the others.
       const reloaded = this.styleLoads++ > 0;
       try {
+        // After a lost context the terrain of a style made again draws with the lost context's textures (MapLibre 6.21: the old terrain
+        // outlives the loss and hands them to the new renderer), so the map comes back as raw terrain tiles. Taking the terrain off frees
+        // them. It must happen here, before the first draw of the new style. A style without kart3d's terrain source (a host's
+        // `setStyle`, or the empty one MapLibre makes for a host's `addSource` while the context is lost) has no terrain of ours to
+        // set: MapLibre would throw, and the work below would be skipped.
+        if (reloaded && this.state.mode === '3d' && map.getSource(TERRAIN_SOURCE)) {
+          map.setTerrain(null);
+          map.setTerrain({ source: TERRAIN_SOURCE, exaggeration: TERRAIN_EXAGGERATION });
+        }
         // The first style was built in the theme, but the host may have changed it since, and a style MapLibre makes again after a lost context starts from what it had.
         this.paintMap();
         this.onStyleReady();

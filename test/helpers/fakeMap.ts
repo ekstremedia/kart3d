@@ -47,6 +47,9 @@ export class FakeMap implements MapLike {
     this.record('addSource', id);
     if (this.sources.has(id)) throw new Error(`Source "${id}" already exists.`);
     this.counts.addSource++;
+    this.putSource(id, spec);
+  }
+  private putSource(id: string, spec: unknown): void {
     const source: FakeSource = { spec, data: (spec as { data?: unknown }).data, setData: (d) => { source.data = d; this.record('setData', id); } };
     this.sources.set(id, source);
   }
@@ -97,16 +100,16 @@ export class FakeMap implements MapLike {
   // but `setSky` makes a new empty style (`_lazyInitEmptyStyle`) and fires `style.load` for it, synchronously. A layer
   // that is not there and a colour its own parser rejects (`color-mix()`, `var()`, rubbish) raise an `error` event without
   // a `sourceId` and change nothing, never throw. It reads hex, `rgb()`, `rgba()`, `oklch()` and `color()`. Both return the map.
-  private styleSpec: { layers?: Array<{ id: string; [k: string]: unknown }>; sky?: unknown } | null = null;
+  private styleSpec: { sources?: Record<string, unknown>; layers?: Array<{ id: string; [k: string]: unknown }>; sky?: unknown; terrain?: unknown } | null = null;
   /** After `useStyle`: the layers are not there for `getLayer` until `style.load`, as on the real map. */
   private strictStyle = false;
   /** How many times `setSky` was called while the context was lost (each made a new, empty style). */
   skyCallsWhileLost = 0;
   /**
-   * Gives the map the style it was made with: its layers (and sky) are there from the first `style.load`, not before,
+   * Gives the map the style it was made with: its sources, layers, sky and terrain are there from the first `style.load`, not before,
    * as on MapLibre. Not every test needs it.
    */
-  useStyle(style: { layers?: Array<{ id: string; [k: string]: unknown }>; sky?: unknown }): this {
+  useStyle(style: { sources?: Record<string, unknown>; layers?: Array<{ id: string; [k: string]: unknown }>; sky?: unknown; terrain?: unknown }): this {
     this.styleSpec = style;
     this.strictStyle = true;
     return this;
@@ -115,14 +118,29 @@ export class FakeMap implements MapLike {
     const style = this.styleSpec;
     if (!style) return;
     this.styleSpec = null;
+    for (const [id, spec] of Object.entries(style.sources ?? {})) this.putSource(id, spec);
     for (const layer of style.layers ?? []) {
       this.layers.push(layer);
       for (const [name, value] of Object.entries((layer.paint as Record<string, unknown> | undefined) ?? {})) this.paintProps.set(`${layer.id}.${name}`, value);
     }
     this.sky = style.sky;
+    if (style.terrain) this.terrain = style.terrain;
+  }
+  /**
+   * The textures the terrain drapes the map with, after a lost context. What MapLibre 6.21 does (seen on the real map): the terrain
+   * object outlives the loss; when the restored style sets its terrain, the old one hands its textures, dead with the old context, to
+   * the new painter's pool (`'held'` to `'pooled'`), and the new terrain draws with them. Only taking the terrain off, which frees the
+   * pool, and setting it again gives live ones.
+   */
+  private lostDrapes: 'none' | 'held' | 'pooled' = 'none';
+  /** The map is drawn on terrain with dead textures: raw terrain tiles, with no basemap and no lines. */
+  get drapesDead(): boolean {
+    return this.terrain !== null && this.lostDrapes === 'pooled';
   }
   /** `style.load` has fired and the context has not been lost since. */
   styleLoaded = false;
+  /** `style.load` has fired at least once. */
+  private hasLoaded = false;
   /** The context is lost: the map has no style. */
   contextLost = false;
   paintProps = new Map<string, unknown>();
@@ -183,6 +201,7 @@ export class FakeMap implements MapLike {
   loseContext(): void {
     this.contextLost = true;
     this.styleLoaded = false;
+    if (this.terrain !== null) this.lostDrapes = 'held';
     // Seen on the real map: a custom layer's `onRemove` is called with the context that is now lost, and the layer is NOT brought back
     // with the restored style (MapLibre warns that it must be added again by hand). The other layers are.
     const lost = this.gl;
@@ -253,7 +272,9 @@ export class FakeMap implements MapLike {
   fire(type: string, event: object = {}): void {
     if (type === 'style.load') {
       this.styleLoaded = true;
+      this.hasLoaded = true;
       this.applyStyleSpec();
+      if (this.lostDrapes === 'held') this.lostDrapes = 'pooled';
     }
     for (const l of [...(this.listeners.get(type) ?? [])]) l({ type, ...event } as never);
   }
@@ -269,9 +290,23 @@ export class FakeMap implements MapLike {
     this.fire('load');
   }
 
+  /**
+   * What MapLibre 6.21 does (seen on the real map): it throws, `null` or not, while the context is lost (a TypeError, the map has no
+   * style) and before `style.load`, and for a source the style does not have; the terrain stays as it was. Two things are left out
+   * here: the throw before the FIRST `style.load` (tests of the 2D/3D switch call `setMode` without loading a style), and the
+   * missing source without `useStyle`, when the fake does not know the style's sources.
+   */
   setTerrain(terrain: unknown): void {
     this.record('setTerrain', terrain);
+    if (!this.styleLoaded && this.hasLoaded) {
+      throw this.contextLost ? new TypeError("Cannot read properties of null (reading '_checkLoaded')") : new Error('Style is not done loading.');
+    }
+    const source = (terrain as { source?: string } | null)?.source;
+    if (this.strictStyle && source !== undefined && !this.sources.has(source)) {
+      throw new Error(`cannot load terrain, because there exists no source with ID: ${source}`);
+    }
     this.terrain = terrain;
+    if (terrain === null) this.lostDrapes = 'none';
   }
   setMaxPitch(pitch: number): void {
     this.record('setMaxPitch', pitch);

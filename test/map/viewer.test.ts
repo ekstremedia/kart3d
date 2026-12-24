@@ -725,6 +725,113 @@ describe('MapViewer: a lost WebGL context', () => {
   });
 });
 
+// MapLibre keeps the terrain through a lost context and drapes the restored map with the dead context's textures (see `FakeMap.drapesDead`).
+describe('MapViewer: the terrain after a lost WebGL context', () => {
+  const TERRAIN = { source: TERRAIN_SOURCE, exaggeration: 1 };
+  const withStyle = (options: ConstructorParameters<typeof MapViewer>[1] = {}) => {
+    const map = new FakeMap();
+    const viewer = new MapViewer({} as HTMLElement, options, {
+      hasWebGl: () => true,
+      createMap: (_container, init) => map.useStyle(init.style),
+      mountUi: () => () => {},
+      timers: new FakeTimers(),
+    });
+    return { map, viewer };
+  };
+  const terrainCalls = (map: FakeMap, from = 0) => map.calls.slice(from).filter(([name]) => name === 'setTerrain').map(([, terrain]) => terrain);
+
+  it('leaves the first style alone', () => {
+    const { map } = withStyle();
+    map.finishLoad();
+    expect(map.terrain).toEqual(TERRAIN);
+    expect(terrainCalls(map)).toEqual([]);
+  });
+
+  it.each(['after', 'before', 'later'] as const)('in 3D is taken off and set again on the restored style, before the host hears of it (style.load %s)', (order) => {
+    const { map, viewer } = withStyle();
+    map.finishLoad();
+    const seen: boolean[] = [];
+    viewer.onStyleLoad(() => seen.push(map.drapesDead));
+    for (let loss = 1; loss <= 2; loss++) {
+      const before = map.calls.length;
+      map.loseContext();
+      expect(terrainCalls(map, before)).toEqual([]); // the map has no style: nothing may be sent to it
+      map.restoreContext(order);
+      if (order === 'later') {
+        expect(terrainCalls(map, before)).toEqual([]);
+        map.fire('style.load');
+      }
+      expect(map.drapesDead).toBe(false);
+      expect(terrainCalls(map, before)).toEqual([null, TERRAIN]);
+      expect(map.terrain).toEqual(TERRAIN);
+    }
+    expect(seen).toEqual([false, false, false]);
+    expect(viewer.getState()).toMatchObject({ mode: '3d' });
+  });
+
+  it('is left alone on a style with no terrain source (a host replaced the style): the theme, the route hook and the host are still served', () => {
+    let ready = 0;
+    class Probe extends MapViewer {
+      protected override onStyleReady(): void {
+        ready++;
+      }
+    }
+    const map = new FakeMap();
+    const viewer = new Probe({} as HTMLElement, { theme: 'dark' }, {
+      hasWebGl: () => true,
+      createMap: (_container, init) => map.useStyle(init.style),
+      mountUi: () => () => {},
+      timers: new FakeTimers(),
+    });
+    map.finishLoad();
+    const hooks: boolean[] = [];
+    viewer.onStyleLoad(({ reloaded }) => hooks.push(reloaded));
+    // The host's style has none of kart3d's sources and no terrain.
+    map.sources.clear();
+    map.terrain = null;
+    map.sky = undefined;
+    const before = map.calls.length;
+    expect(() => map.fire('style.load')).not.toThrow();
+    expect(terrainCalls(map, before)).toEqual([]);
+    expect(map.sky).toMatchObject({ 'sky-color': '#0b1220' }); // the theme was painted
+    expect(ready).toBe(2);
+    expect(hooks).toEqual([false, true]);
+  });
+
+  it('is set anew on a style made again after a restart of the workers, with the context alive', () => {
+    const { map, viewer } = withStyle();
+    map.finishLoad();
+    const before = map.calls.length;
+    expect(() => map.restartWorkers()).not.toThrow();
+    expect(terrainCalls(map, before)).toEqual([null, TERRAIN]);
+    expect(map.terrain).toEqual(TERRAIN);
+    expect(map.drapesDead).toBe(false);
+    expect(viewer.getState()).toMatchObject({ mode: '3d' });
+    expect(viewer.getState().error).toBeUndefined();
+  });
+
+  it('the fake refuses what MapLibre refuses: no style while lost, not loaded after a restore, a source the style lacks', () => {
+    const { map } = withStyle();
+    map.finishLoad();
+    expect(() => map.setTerrain({ source: 'nope', exaggeration: 1 })).toThrow('there exists no source with ID: nope');
+    expect(map.terrain).toEqual(TERRAIN);
+    map.loseContext();
+    expect(() => map.setTerrain(null)).toThrow(TypeError);
+    map.restoreContext('later');
+    expect(() => map.setTerrain(null)).toThrow('Style is not done loading.');
+  });
+
+  it('in 2D is left off', () => {
+    const { map, viewer } = withStyle({ mode: '2d' });
+    map.finishLoad();
+    map.loseContext();
+    map.restoreContext();
+    expect(terrainCalls(map)).toEqual([]);
+    expect(map.terrain).toBeNull();
+    expect(viewer.getState()).toMatchObject({ mode: '2d', terrain: 'off' });
+  });
+});
+
 describe('MapViewer: shared defaults stay shared and unchanged', () => {
   it('a host that tries to change the default sources cannot, so the next viewer is unaffected', () => {
     const first = setup().viewer.getSources();

@@ -76,7 +76,9 @@ One npm package, ES modules only, with separate entries: `kart3d` (the map), `ka
 
 The viewer shows a message, pauses the flyover and disables play, follow and seek; no call throws. MapLibre restores the style when the context returns.
 
-It does **not** restore a custom layer. It runs the same recovery when its worker pool restarts, but with the context alive, so a layer's `remove` can get a live context or a lost one. The placer treats both alike: `remove`, then a fresh `add` at the next style load.
+**In 3D the terrain is taken off and set again** on every style made again. MapLibre (6.21.0; the same code in 6.23.1) keeps the old terrain through the loss, and its dead render textures end up in the new renderer: the map comes back as raw elevation tiles, with no basemap and no lines. Removing the terrain frees them, and it must happen at `style.load`, before the first draw; until the elevation tiles are back the map is flat with the centre at height 0, and then the camera is where it was. The state, the style and the paint values are all right meanwhile, so the browser check compares pixels.
+
+MapLibre does **not** restore a custom layer. It runs the same recovery when its worker pool restarts, but with the context alive, so a layer's `remove` can get a live context or a lost one. The placer treats both alike: `remove`, then a fresh `add` at the next style load.
 
 The WebGL probe releases its own context at once, so opening and closing viewers does not use up the browser's limit.
 
