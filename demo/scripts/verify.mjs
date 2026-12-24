@@ -12,7 +12,10 @@
 //
 // It needs network access to cache.kartverket.no and tiles.mapterhorn.com for the real-map runs.
 //
-// Runs: (1) the demo as a user sees it; (2) with the terrain host blocked; (3) with WebGL off;
+// The demo opens on Besseggen. Run 0 sees it that way; every other run answers the example's address with the synthetic 5 km walk,
+// whose title and figures the checks expect (see `launch`).
+//
+// Runs: (0) the demo opens on Besseggen; (1) the demo as a user sees it; (2) with the terrain host blocked; (3) with WebGL off;
 // (4) controls: false, with a file dropped while the example is still loading; (5) the terrain host
 // answering 404; (6) the flyover and the elevation profile; (7) a gap in the route is a cut;
 // (8) destroy, and ten opens and closes, leak nothing; (9) the flyover with the terrain host blocked
@@ -156,9 +159,17 @@ async function pollExpression(page, predicate, arg, { timeout = 30000 } = {}) {
   }
 }
 
-async function launch({ args = [], init, block = null, delay = null, size = { width: W, height: H }, dpr = DPR, mobile = false, strict = STRICT } = {}) {
+// The example's address: the built file (assets/besseggen-<hash>.gpx) or the dev server's (src/besseggen.gpx). The dev server's
+// module import of that file has a query and is left alone.
+const isExample = (url) => /\/besseggen(-[\w-]+)?\.gpx$/.test(url.pathname) && !url.search;
+const WALK = join(here, '../../test/fixtures/synthetic-walk-5km.gpx');
+
+// `walk: false` leaves the example as it is (run 0).
+async function launch({ args = [], init, block = null, delay = null, size = { width: W, height: H }, dpr = DPR, mobile = false, strict = STRICT, walk = true } = {}) {
   const browser = await chromium.launch({ executablePath: CHROME, headless: true, args: ['--enable-webgl', '--ignore-gpu-blocklist', ...args] });
   const ctx = await browser.newContext({ viewport: size, deviceScaleFactor: dpr, ...(mobile ? { isMobile: true, hasTouch: true } : {}) });
+  // Registered before any other route, so it is tried last: a run that blocks or delays the example gets the request first.
+  if (walk) await ctx.route(isExample, (r) => r.fulfill({ path: WALK, contentType: 'application/gpx+xml' }));
   if (block) await ctx.route(block, (r) => r.abort());
   // `delay`: the requests that match are answered 6 s late, so what waits for them (the profile's heights) is still loading.
   if (delay) await ctx.route(delay, async (r) => { await new Promise((done) => setTimeout(done, 6000)); await r.continue().catch(() => {}); });
@@ -453,6 +464,17 @@ const boxViewer = (page, [w, h], { left = 40, top = 80 } = {}) =>
     const m = document.getElementById('map');
     m.style.position = 'fixed'; m.style.flex = 'none'; m.style.left = `${left}px`; m.style.top = `${top}px`; m.style.width = `${w}px`; m.style.height = `${h}px`;
   }, [w, h, left, top]);
+
+// ------------------------------------------------------------------------------------------- run 0
+console.log('\n== 0. The demo as it is built: the example is Besseggen ==');
+{
+  const { browser, page } = await launch({ walk: false });
+  await page.goto(URL_, { waitUntil: 'domcontentloaded' });
+  await page.waitForFunction(`window.kart3dDemo?.viewer?.getFlyover()?.hasRoute`, null, { timeout: 30000 });
+  const example = await page.evaluate(`(() => { const r = ${V}.getRoute(); const c = r.segments.flatMap((s) => s.coords); return { title: r.title, length: Math.round(${V}.getFlyover().length_m), from: c[0].slice(0, 2), to: c.at(-1).slice(0, 2) }; })()`);
+  check('the demo opens on Besseggen, 13.5 km, from Memurubu in the west to Gjendesheim in the east', example.title === 'Besseggen' && Math.abs(example.length - 13536) < 100 && example.from[0] < 8.64 && example.to[0] > 8.8, JSON.stringify(example));
+  await browser.close();
+}
 
 // ------------------------------------------------------------------------------------------- run 1
 console.log('\n== 1. The demo as a user sees it ==');
@@ -810,9 +832,9 @@ console.log('\n== 4. controls: false (?controls=0), and a file dropped while the
 {
   // The example takes 4 s to arrive. A file dropped meanwhile must win: it is queued behind the example, never overwritten by it.
   const { browser, page, log } = await launch();
-  await page.route('**/*synthetic-walk-5km*', async (route) => {
+  await page.route(isExample, async (route) => {
     await new Promise((r) => setTimeout(r, 4000));
-    await route.continue();
+    await route.fallback(); // on to the context's answer, the walk
   });
   await page.goto(`${URL_}?controls=0`, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction('window.kart3dDemo && window.kart3dDemo.viewer', null, { timeout: 30000 });
@@ -2645,7 +2667,8 @@ for (const { name, size, mobile, dpr } of [
 
 // D: the dialog opens by itself only when there is nothing to show: the example did not load.
 {
-  const { browser, page, log } = await startPage({ size: { width: 390, height: 844 }, mobile: true, dpr: 3, block: '**/*synthetic-walk-5km*' });
+  const blocked = (url) => isExample(url); // its own function, so that unroute below takes away the block and not the walk
+  const { browser, page, log } = await startPage({ size: { width: 390, height: 844 }, mobile: true, dpr: 3, block: blocked });
   await dialogOf(page).waitFor({ state: 'visible', timeout: 20000 });
   const errText = (await page.locator('#demo-dialog-error').innerText().catch(() => '')).replace(/\s+/g, ' ');
   check('the example did not load: the dialog opened by itself with the reason in it, focus inside, the page\'s box empty, nothing on the map', errText.includes('Kunne ikke laste eksempelruta') && (await focusInDialog(page)) && !(await page.locator('#demo-error').isVisible()) && (await page.evaluate(`${V}.getRoute()`)) === null, errText);
@@ -2654,7 +2677,7 @@ for (const { name, size, mobile, dpr } of [
   await dialogOf(page).waitFor({ state: 'hidden' });
   await page.waitForTimeout(500);
   check('closing it leaves it closed, with the error in the page\'s box where the visitor looks now', !(await dialogOf(page).isVisible()) && (await page.locator('#demo-error').innerText()).includes('Kunne ikke laste eksempelruta'));
-  await page.context().unroute('**/*synthetic-walk-5km*');
+  await page.context().unroute(blocked);
   await openRouteDialog(page);
   await page.evaluate('window.__prevRoute = window.kart3dDemo.viewer.getRoute()');
   await page.getByRole('button', { name: 'Eksempelrute', exact: true }).click();

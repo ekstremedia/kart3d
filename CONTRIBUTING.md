@@ -59,7 +59,7 @@ For a server that only runs the command, leave `maplibre-gl` out: name only the 
 
 ## Test data
 
-Never commit a real activity track. Git ignores `*.gpx` everywhere except `test/fixtures/`, which holds synthetic files only. The terrain tiles in `test/fixtures/terrain/` are Mapterhorn tiles of Kartverket data ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)).
+Never commit a real activity track. Git ignores `*.gpx` everywhere except `test/fixtures/`, which holds synthetic files only, and `demo/src/besseggen.gpx`, the route the demo opens on: a trail from Kartverket's open map data ([source](docs/data-sources.md)), not anybody's recording. The browser checks answer its address with the synthetic 5 km walk, so their figures do not depend on it. The terrain tiles in `test/fixtures/terrain/` are Mapterhorn tiles of Kartverket data ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)).
 
 ## Licences
 

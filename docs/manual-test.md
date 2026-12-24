@@ -6,7 +6,7 @@ Run this on a real phone before a release, in one sitting. `npm --prefix demo ru
 
 1. In a clone: `npm ci && npm ci --prefix demo && npm run demo:dev`.
 2. On a phone on the same network, open the printed `Network:` address with `?hud=1` added, in a private tab (cold cache). The strip above the viewer then shows the frame average, the 95th percentile and the share of frames over 33 ms, for the last 5 seconds.
-3. Copy `synthetic-walk-5km.gpx`, `synthetic-bike-20km.gpx` and `synthetic-drive-60km.gpx` from `test/fixtures/` to the phone.
+3. Copy `synthetic-walk-5km.gpx`, `synthetic-bike-20km.gpx` and `synthetic-drive-60km.gpx` from `test/fixtures/` to the phone. The page opens on Besseggen; the frame-time runs below use these files, not that example.
 4. Note the date, commit, phone, OS, browser and connection with the results.
 
 Do the list in iOS Safari and in Android Chrome, if both are at hand.

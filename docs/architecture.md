@@ -259,4 +259,5 @@ Terrain heights are sampled every **20 m**, and only changes of **3 m** or more 
 
 - A plugin in `demo/vite.config.ts` reloads when `dist/` is swapped. Vite's watcher reports a replaced folder as a folder only, and would serve the old modules.
 - The demo remembers the theme in `localStorage`; the library stores nothing.
-- It opens on the synthetic walk from `test/fixtures/`. Real tracks stay out of the repository (`.gitignore`).
+- It opens on Besseggen (`demo/src/besseggen.gpx`), a trail from Kartverket's open data ([data-sources.md](data-sources.md)). The file has no heights, so they come from the terrain tiles. The browser checks answer its address with the synthetic walk from `test/fixtures/`.
+- Real tracks stay out of the repository (`.gitignore`); that trail is the one exception, being public map data.
