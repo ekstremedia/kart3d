@@ -17,8 +17,8 @@ jobs:
         # The oldest Node the package says it supports (engines), and the current LTS.
         node-version: ['22.12', 'lts/*']
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node-version }}
           cache: npm

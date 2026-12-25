@@ -59,7 +59,7 @@ function everything(root: Element): string[] {
 
 // The shapes of a time: a date, a clock time, an epoch in milliseconds, a unit of time in words or as a letter after a number ("2 t",
 // "3 h", "45 s", "1h20m", "5 min"), an ISO duration ("PT1H", "P1DT2H"). A number and "m" or "km" is a length, and is not one of them.
-// (demo/scripts/verify.mjs has the same list.)
+// (demo/scripts/verify/lib/card.mjs has the same list.)
 const TIME_SHAPED = /\d{4}-\d\d-\d\d|\d{1,2}:\d\d|\b1\d{12}\b|\b(sek|sekund|sekunder|minutt|minutter|time|timer|seconds?|minutes?|hours?)\b|\d\s*(min|[hts])\b|\d[hH]\d|\bP(\d+[YMWD])*T?\d+[YMWDHS]/i;
 
 function setup() {
@@ -107,8 +107,9 @@ describe('a host-shaped route in a host-shaped container', () => {
   });
 
   // (That the host's tokens are WORN, the oklch() accent on the buttons and the walked line, the color-mix() surface and the font, needs
-  // a browser's own colour parser: it is checked in run 19 of demo/scripts/verify.mjs. Here the tokens are only on the container, so that
-  // the code that reads them (src/ui/colors.ts) runs with host-like values in every test of this file.)
+  // a browser's own colour parser: it is checked in run 19 of the browser checks (demo/scripts/verify/19-host-route.mjs). Here the
+  // tokens are only on the container, so that the code that reads them (src/ui/colors.ts) runs with host-like values in every test
+  // of this file.)
   it('has the theme the host gave it on its container', () => {
     const { element, viewer } = setup();
     expect(element.getAttribute('data-kart3d-theme')).toBe('dark');

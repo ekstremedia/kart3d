@@ -12,8 +12,24 @@ npm run build                  # the library, into dist/
 npm test                       # Vitest; builds dist/ first if it is missing or older than src/
 npm run typecheck
 npm run demo:build             # the demo app
-npm --prefix demo run verify   # checks in headless Chrome, needs network (see the script header)
+npm --prefix demo run verify   # checks in headless Chrome, needs network (see "Browser checks")
 ```
+
+## Browser checks
+
+`npm --prefix demo run verify` runs the built demo in headless Chrome and checks what only a real map, a real GPU and real input can show. Build first (`npm run build`, then `npm --prefix demo run build`). `CHROME` names the browser; unset, Playwright's own is used (`npx playwright install chromium`).
+
+The checks are split into numbered runs, one file each in `demo/scripts/verify/`; the documentation cites them by number. To run a part of them, name the runs by number or name:
+
+```sh
+npm --prefix demo run verify -- --list          # the numbers and names
+npm --prefix demo run verify -- 14              # one run
+npm --prefix demo run verify -- shell 16        # several
+VERIFY_ONLY=2,5 npm --prefix demo run verify    # the same, from the environment
+npm --prefix demo run verify -- --jobs 1        # one at a time
+```
+
+Without names, every run runs: do that before a pull request. Three runs go side by side (one under `DEMO_STRICT`), each with its own browser and server; a run whose timing needs the machine to itself has a line `// Alone: <why>` in its file and goes after the others. The other settings (`OUT`, `BASE`, `DEMO_STRICT`, the viewport) are listed at the top of `demo/scripts/verify.mjs`.
 
 ## The demo
 

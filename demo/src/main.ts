@@ -73,7 +73,7 @@ async function main(): Promise<void> {
       readout.textContent = cursor ? `${Math.round(cursor.distance)} m` : 'av';
     });
   }
-  // For the browser checks in demo/scripts/verify.mjs.
+  // For the browser checks in demo/scripts/verify/.
   // (`createRouteViewer` too, so the checks can open and close viewers on their own elements.)
   // (`createArrow` and `firstFrames` too, for the marker checks.)
   // (`layerArrow` too, the 3D arrow's own counters and its last pose, for the layer marker checks.)

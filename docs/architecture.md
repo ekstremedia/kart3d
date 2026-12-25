@@ -253,7 +253,7 @@ Terrain heights are sampled every **20 m**, and only changes of **3 m** or more 
 
 - `npm test` (Vitest). The global setup builds `dist/` only when it is missing or stale, and swaps it in whole, so a running demo never sees it half empty.
 - `npm run typecheck` checks everything, and `src/core` again without the DOM library.
-- `npm --prefix demo run verify` runs the built demo in headless Chrome: what only a real map, a real GPU and real input can show. It needs the network, and screenshots never go in the repository.
+- `npm --prefix demo run verify` runs the built demo in headless Chrome: what only a real map, a real GPU and real input can show. It needs the network, and screenshots never go in the repository. `demo/scripts/verify.mjs` is the runner; each numbered run is a file in `demo/scripts/verify/`, started in a process of its own, and what they share is in `demo/scripts/verify/lib/` ([how to run one](../CONTRIBUTING.md#browser-checks)).
 
 ## Demo
 
