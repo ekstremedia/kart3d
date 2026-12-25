@@ -2,6 +2,7 @@
   "name": "kart3d",
   "version": "0.1.0",
   "description": "Routes on real 3D terrain with Norwegian maps, on top of MapLibre GL JS.",
+  "author": "Terje Nesthus <terjen@gmail.com>",
   "license": "MIT",
   "type": "module",
   "homepage": "https://github.com/ekstremedia/kart3d#readme",
