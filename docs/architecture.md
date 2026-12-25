@@ -38,6 +38,7 @@ One npm package, ES modules only, with separate entries: `kart3d` (the map), `ka
 - Events fire only on a change, with a copy. Public string unions are snake_case.
 - **Terrain failure:** three terrain or hillshade tiles failing in a row (or some failures and nothing settled for 15 s) sets `terrain: 'unavailable'` and drops to 2D in one state change. A tilted map without terrain is never shown as 3D. Asking for 3D again retries.
 - **A failure is never invented.** With no failed tile event the state stays `'loading'`.
+- **`mode` and `basemap` are the choice, at once,** like `theme`, also before the first `style.load` and from a lost context to the restored one, where MapLibre throws on the style change. The camera is asked to move at once (while the context is lost the move finishes when it is back) and the style gets the choice at `style.load`, before it is drawn. The interface draws from the state, so its buttons answer while the map is blank.
 - **404 tiles are ignored,** as neither success nor failure. MapLibre raises no `error` for them, only a `data` event with `tile.state === 'errored'`. So a terrain host that answers 404 for everything stays `'loading'` with a flat map. With the DEM declared `maxzoom: 16` there are no expected 404s.
 - **Basemap tiles** failing three in a row set `tiles_failed` until a tile loads or the basemap is switched.
 - **No WebGL** (the probe fails, or the `Map` constructor throws): no map, a plain message, credits still drawn, every method a no-op.
@@ -55,7 +56,7 @@ One npm package, ES modules only, with separate entries: `kart3d` (the map), `ka
 - `setRoute` validates first, so an invalid document leaves the old route in place. Bad input to a factory throws before any map or interface exists.
 - The line is a simplified copy (`drawBudget`, 20 000 vertices); `getRoute()` returns what was passed.
 - A gap between segments is never joined.
-- Sources and layers are added once, and after that only their data changes, so replacing a route cannot leak. A route set before the style has loaded is held and drawn when it has.
+- Sources and layers are added once, and after that only their data changes, so replacing a route cannot leak. A route set while the style is not loaded (at the start, or after a lost context) is held and drawn when it is.
 
 **Credits are drawn by kart3d** (`ui/credits.ts`), not by MapLibre's attribution control, from the same `SourcesConfig` as the tiles. They show on every view, in 2D too, and with `controls: false`; the control would drop the terrain credit where no terrain is loaded. Only `credits: false` removes the line, for a host that credits the sources itself.
 

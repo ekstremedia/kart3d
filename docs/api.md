@@ -96,8 +96,8 @@ Both factories throw before anything is made (no map, no interface) for bad inpu
 | `getState(): ViewerState` | A copy of the current state. |
 | `on(event, listener): () => void` | Subscribes; returns the unsubscribe function. See [Events](#events). |
 | `off(event, listener): void` | Removes a listener (the function `on` returned does the same). |
-| `setBasemap(id): void` | Shows another basemap. Throws a `RangeError` for an id that is not in the sources. A no-op for the one on show. |
-| `setMode('2d' \| '3d'): void` | Switches 2D/3D. Asking for `'3d'` after the terrain failed tries it again. A no-op for the mode on show. |
+| `setBasemap(id): void` | Shows another basemap. Throws a `RangeError` for an id that is not in the sources. A no-op for the one chosen. Can be called at any time: before the map's style has loaded, and while the graphics context is lost, `getState()` has the choice at once and the map shows it when the style has loaded. |
+| `setMode('2d' \| '3d'): void` | Switches 2D/3D. Asking for `'3d'` after the terrain failed tries it again. A no-op for the mode chosen. Can be called at any time, like `setBasemap`. |
 | `setTheme('auto' \| 'light' \| 'dark'): void` | Sets the theme: the interface, the elevation profile and the map follow, `getState().theme` says what is on screen, and the `state` event fires once if that changed. The map's style is not rebuilt and no tile is asked for again. Called again with the value already set, it reads your `--kart3d-*` variables again (for a page whose palette has changed). `'auto'` follows the system setting until you set another; `destroy()` stops listening. Works without WebGL too. |
 | `fit(bounds, options?): void` | Fits the camera on `[minLon, minLat, maxLon, maxLat]`, keeping the mode's tilt and turning north up. `options.animate` (default `true`), `options.padding` (pixels around the bounds). The default, with the built-in controls: on each side the part of the map the rail, the dock and the credits cover there, plus 24 px, so the route lies in the uncovered part (each pair of opposite sides takes at most 60 % of the map). With `controls: false`: `60`. A number you give is at most a quarter of the map's shorter side. Does nothing with `hostCamera`. |
 | `getSources(): SourcesConfig` | The sources this viewer was made with. Do not change it. |
@@ -536,8 +536,8 @@ Use `course` for anything that stands on the line (a marker, an arrow, a vehicle
 
 | Field | Type | Meaning |
 |---|---|---|
-| `basemap` | `string` | The basemap on show. |
-| `mode` | `'2d' \| '3d'` | The mode on show. |
+| `basemap` | `string` | The chosen basemap. The map shows it when its style is loaded (see `setBasemap`). |
+| `mode` | `'2d' \| '3d'` | The chosen mode, on the same terms. |
 | `theme` | `'light' \| 'dark'` | The theme on show: the `theme` option, or for `'auto'` the system setting at this moment. Also set without WebGL. |
 | `terrain` | `'off' \| 'loading' \| 'ok' \| 'unavailable'` | `'off'`: 2D, terrain not asked for. `'loading'`: 3D, tiles pending. `'ok'`: a terrain tile has loaded. `'unavailable'`: the elevation model failed (also in 2D, until 3D is asked for again). |
 | `ready` | `boolean` | The map has loaded its style and first view. |

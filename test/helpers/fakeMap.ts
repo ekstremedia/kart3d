@@ -54,6 +54,8 @@ export class FakeMap implements MapLike {
     this.sources.set(id, source);
   }
   getSource(id: string): FakeSource | undefined {
+    // As `getLayer`: nothing to set data on, so what would have been set is not there after the restore (seen on the real map).
+    if (this.strictStyle && !this.styleLoaded) return undefined;
     return this.sources.get(id);
   }
   removeSource(id: string): void {
@@ -90,9 +92,15 @@ export class FakeMap implements MapLike {
     if (gone?.type === 'custom') (gone.onRemove as ((map: FakeMap, gl: FakeGl) => void) | undefined)?.(this, this.gl);
     for (const key of [...this.paintProps.keys()]) if (key.startsWith(`${id}.`)) this.paintProps.delete(key);
   }
+  /** What MapLibre 6.21 does (seen on the real map): it throws while the context is lost (a TypeError, the map has no style) and before `style.load`. */
   setLayoutProperty(layer: string, name: string, value: unknown): void {
     this.record('setLayoutProperty', layer, name, value);
+    this.assertStyle('setLayoutProperty');
     this.layoutProps.set(`${layer}.${name}`, value);
+  }
+  private assertStyle(reading: string): void {
+    if (this.styleLoaded) return;
+    throw this.contextLost ? new TypeError(`Cannot read properties of null (reading '${reading}')`) : new Error('Style is not done loading.');
   }
 
   // What MapLibre 6.21 does (seen on the real map): `setPaintProperty` and `setSky` throw "Style is not done loading."
@@ -139,8 +147,6 @@ export class FakeMap implements MapLike {
   }
   /** `style.load` has fired and the context has not been lost since. */
   styleLoaded = false;
-  /** `style.load` has fired at least once. */
-  private hasLoaded = false;
   /** The context is lost: the map has no style. */
   contextLost = false;
   paintProps = new Map<string, unknown>();
@@ -213,10 +219,11 @@ export class FakeMap implements MapLike {
     this.fire('webglcontextlost');
   }
   /**
-   * The context is back: MapLibre makes its style again from what it had (runtime paint changes included) and `style.load`
-   * fires, in either order relative to `webglcontextrestored` (both seen). `'after'` (default) fires both now,
-   * `webglcontextrestored` first. `'before'` fires `style.load` first. `'later'` fires only `webglcontextrestored` and leaves
-   * the style loading: until the test fires `style.load` itself, a paint call throws "Style is not done loading.".
+   * The context is back: MapLibre makes its style again from what it had (runtime paint changes included), fires
+   * `webglcontextrestored` at once and `style.load` when the style has loaded, a frame later (MapLibre 6.21, `Style.loadJSON`).
+   * `'after'` (default) fires both now, in that order. `'later'` fires only `webglcontextrestored` and leaves the style loading:
+   * until the test fires `style.load` itself, a paint call throws "Style is not done loading.". `'before'` fires `style.load`
+   * first, which a normal restore cannot do: it is there for the viewer's own defence.
    */
   restoreContext(styleLoad: 'after' | 'before' | 'later' = 'after'): void {
     this.contextLost = false;
@@ -272,7 +279,6 @@ export class FakeMap implements MapLike {
   fire(type: string, event: object = {}): void {
     if (type === 'style.load') {
       this.styleLoaded = true;
-      this.hasLoaded = true;
       this.applyStyleSpec();
       if (this.lostDrapes === 'held') this.lostDrapes = 'pooled';
     }
@@ -292,15 +298,12 @@ export class FakeMap implements MapLike {
 
   /**
    * What MapLibre 6.21 does (seen on the real map): it throws, `null` or not, while the context is lost (a TypeError, the map has no
-   * style) and before `style.load`, and for a source the style does not have; the terrain stays as it was. Two things are left out
-   * here: the throw before the FIRST `style.load` (tests of the 2D/3D switch call `setMode` without loading a style), and the
-   * missing source without `useStyle`, when the fake does not know the style's sources.
+   * style) and before `style.load`, and for a source the style does not have; the terrain stays as it was. One thing is left out
+   * here: the missing source without `useStyle`, when the fake does not know the style's sources.
    */
   setTerrain(terrain: unknown): void {
     this.record('setTerrain', terrain);
-    if (!this.styleLoaded && this.hasLoaded) {
-      throw this.contextLost ? new TypeError("Cannot read properties of null (reading '_checkLoaded')") : new Error('Style is not done loading.');
-    }
+    this.assertStyle('_checkLoaded');
     const source = (terrain as { source?: string } | null)?.source;
     if (this.strictStyle && source !== undefined && !this.sources.has(source)) {
       throw new Error(`cannot load terrain, because there exists no source with ID: ${source}`);
@@ -324,8 +327,16 @@ export class FakeMap implements MapLike {
     this.bearing = bearing;
     this.fire('rotate');
   }
+  /**
+   * What MapLibre 6.21 does (seen on the real map): while the context is lost an ease with a duration moves nothing until the
+   * context is back (it asks for a frame, and there is none without a style); with `duration: 0` the camera moves at once.
+   */
   easeTo(options: CameraOptionsLike): void {
     this.record('easeTo', options);
+    if (this.contextLost && options.duration !== 0) this.pendingMove = () => this.applyEase(options);
+    else this.applyEase(options);
+  }
+  private applyEase(options: CameraOptionsLike): void {
     if (options.pitch !== undefined) this.pitch = options.pitch;
     if (options.bearing !== undefined) this.setBearing(options.bearing);
     if (options.center !== undefined) this.center = options.center;
@@ -357,8 +368,9 @@ export class FakeMap implements MapLike {
   minZoom = 0;
   maxZoom = 20;
   /**
-   * A zoom or a turn to north called while the context was lost: MapLibre 6.21 starts it (`movestart`, and `zoomstart` or
-   * `rotatestart`) and finishes it, with the change, when the context is back (seen on the real map, each alone).
+   * A zoom, a turn to north or an ease called while the context was lost: MapLibre 6.21 starts it (`movestart`, and `zoomstart`
+   * or `rotatestart`) and finishes it, with the change, when the context is back (seen on the real map, each alone). A later one
+   * takes the place of the one waiting.
    */
   private pendingMove: (() => void) | null = null;
   /**

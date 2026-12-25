@@ -119,6 +119,7 @@ describe('MapViewer: WebGL missing', () => {
 describe('MapViewer: 2D and 3D', () => {
   it('2D: terrain off, hillshade hidden, flat, bearing kept, and tilting disabled once the flattening ends', () => {
     const { map, viewer, states } = setup();
+    map.fire('style.load');
     map.bearing = 33;
     viewer.setMode('2d');
     expect(map.terrain).toBeNull();
@@ -133,6 +134,7 @@ describe('MapViewer: 2D and 3D', () => {
 
   it('3D: terrain on at exaggeration 1, hillshade visible, tilted ~60, maxPitch 85', () => {
     const { map, viewer } = setup({}, { mode: '2d' });
+    map.fire('style.load');
     viewer.setMode('3d');
     expect(map.terrain).toEqual({ source: TERRAIN_SOURCE, exaggeration: 1 });
     expect(map.layoutProps.get(`${HILLSHADE_LAYER}.visibility`)).toBe('visible');
@@ -206,6 +208,7 @@ describe('MapViewer: terrain failure', () => {
 
   it('asking for 3D again after a failure retries the terrain, and fails back to 2D if it fails again', () => {
     const { map, viewer } = setup();
+    map.fire('style.load');
     terrainError(map, 3);
     viewer.setMode('3d');
     expect(viewer.getState()).toMatchObject({ mode: '3d', terrain: 'loading' });
@@ -227,6 +230,7 @@ describe('MapViewer: terrain failure', () => {
 describe('MapViewer: basemap', () => {
   it('shows only the chosen basemap layer', () => {
     const { map, viewer, states } = setup();
+    map.fire('style.load');
     viewer.setBasemap('topograatone');
     expect(map.layoutProps.get(`${basemapIds('topograatone').layer}.visibility`)).toBe('visible');
     expect(map.layoutProps.get(`${basemapIds('topo').layer}.visibility`)).toBe('none');
@@ -605,6 +609,7 @@ describe('MapViewer: terrain exaggeration is always 1', () => {
 
   it('when 3D is switched on later', () => {
     const { map, viewer } = setup({}, { ...crooked(), mode: '2d' });
+    map.fire('style.load');
     viewer.setMode('3d');
     expect(map.terrain).toEqual({ source: TERRAIN_SOURCE, exaggeration: 1 });
   });
@@ -725,19 +730,25 @@ describe('MapViewer: a lost WebGL context', () => {
   });
 });
 
+/** A viewer on a fake map that has the style it was made with from `style.load` on, as the real map does. */
+function withStyle(options: ConstructorParameters<typeof MapViewer>[1] = {}) {
+  const map = new FakeMap();
+  const timers = new FakeTimers();
+  let style: Parameters<FakeMap['useStyle']>[0] = {};
+  const viewer = new MapViewer({} as HTMLElement, options, {
+    hasWebGl: () => true,
+    createMap: (_container, init) => map.useStyle((style = init.style)),
+    mountUi: () => () => {},
+    timers,
+  });
+  const states: ViewerState[] = [];
+  viewer.on('state', (s) => states.push(s));
+  return { map, viewer, timers, states, style };
+}
+
 // MapLibre keeps the terrain through a lost context and drapes the restored map with the dead context's textures (see `FakeMap.drapesDead`).
 describe('MapViewer: the terrain after a lost WebGL context', () => {
   const TERRAIN = { source: TERRAIN_SOURCE, exaggeration: 1 };
-  const withStyle = (options: ConstructorParameters<typeof MapViewer>[1] = {}) => {
-    const map = new FakeMap();
-    const viewer = new MapViewer({} as HTMLElement, options, {
-      hasWebGl: () => true,
-      createMap: (_container, init) => map.useStyle(init.style),
-      mountUi: () => () => {},
-      timers: new FakeTimers(),
-    });
-    return { map, viewer };
-  };
   const terrainCalls = (map: FakeMap, from = 0) => map.calls.slice(from).filter(([name]) => name === 'setTerrain').map(([, terrain]) => terrain);
 
   it('leaves the first style alone', () => {
@@ -829,6 +840,205 @@ describe('MapViewer: the terrain after a lost WebGL context', () => {
     expect(terrainCalls(map)).toEqual([]);
     expect(map.terrain).toBeNull();
     expect(viewer.getState()).toMatchObject({ mode: '2d', terrain: 'off' });
+  });
+});
+
+// MapLibre throws on a change of terrain or of a layer's layout while it has no live style. The choice is in the state at once.
+describe('MapViewer: the mode and the basemap chosen while the style is not live', () => {
+  /** Each puts the map where its style cannot be changed, and returns what brings the style (back). */
+  const WINDOWS: Array<[name: string, enter: (map: FakeMap) => () => void]> = [
+    ['right after the viewer is made, before the first style.load', (map) => () => map.finishLoad()],
+    ['while the graphics context is lost', (map) => {
+      map.finishLoad();
+      map.loseContext();
+      return () => map.restoreContext();
+    }],
+    // A normal restore cannot give this order (MapLibre loads the restored style a frame later): the viewer's defence.
+    ['while lost, on a restore where style.load comes before the restored event', (map) => {
+      map.finishLoad();
+      map.loseContext();
+      return () => map.restoreContext('before');
+    }],
+    ['after the restore, before the restored style has loaded', (map) => {
+      map.finishLoad();
+      map.loseContext();
+      map.restoreContext('later');
+      return () => map.fire('style.load');
+    }],
+  ];
+
+  const visible = (map: FakeMap, id: string) => {
+    const layer = map.layers.find((l) => l.id === id) as { layout?: { visibility?: string } } | undefined;
+    return (map.layoutProps.get(`${id}.visibility`) ?? layer?.layout?.visibility) !== 'none';
+  };
+  const onScreen = (map: FakeMap) => ({
+    terrain: map.terrain !== null,
+    hillshade: visible(map, HILLSHADE_LAYER),
+    basemaps: ['topo', 'toporaster', 'topograatone'].filter((id) => visible(map, basemapIds(id).layer)),
+  });
+  const styleCalls = (map: FakeMap, from: number) => map.calls.slice(from).filter(([name]) => name === 'setTerrain' || name === 'setLayoutProperty');
+
+  it.each(WINDOWS)('2D and another basemap %s: no throw, the state has both at once, the map shows them when the style loads', (_name, enter) => {
+    const { map, viewer, states } = withStyle();
+    const leave = enter(map);
+    const error = viewer.getState().error;
+    states.length = 0;
+    const before = map.calls.length;
+    expect(() => {
+      viewer.setMode('2d');
+      viewer.setBasemap('toporaster');
+    }).not.toThrow();
+    expect(viewer.getState()).toMatchObject({ mode: '2d', terrain: 'off', basemap: 'toporaster' });
+    expect(viewer.getState().error).toEqual(error); // a basemap chosen while the context is lost does not say it is back
+    expect(states.map((s) => [s.mode, s.basemap])).toEqual([['2d', 'topo'], ['2d', 'toporaster']]);
+    expect(styleCalls(map, before)).toEqual([]);
+    leave();
+    expect(onScreen(map)).toEqual({ terrain: false, hillshade: false, basemaps: ['toporaster'] });
+    expect(map.pitch).toBe(0);
+    map.fire('moveend');
+    expect(map.maxPitch).toBe(0);
+    expect(viewer.getState()).toMatchObject({ mode: '2d', terrain: 'off', basemap: 'toporaster' });
+    expect(viewer.getState().error).toBeUndefined();
+  });
+
+  it.each(WINDOWS)('3D on a viewer made in 2D (the mode option) %s: the camera tilts (after the restore, when lost), terrain and hillshade when the style loads', (_name, enter) => {
+    const { map, viewer } = withStyle({ mode: '2d' });
+    const leave = enter(map);
+    expect(() => viewer.setMode('3d')).not.toThrow();
+    expect(viewer.getState()).toMatchObject({ mode: '3d', terrain: 'loading' });
+    expect(map.maxPitch).toBe(85);
+    expect(map.pitch).toBe(map.contextLost ? 0 : DEFAULT_PITCH);
+    leave();
+    expect(map.pitch).toBe(DEFAULT_PITCH);
+    expect(onScreen(map)).toMatchObject({ terrain: true, hillshade: true });
+    expect(map.drapesDead).toBe(false);
+  });
+
+  it.each(WINDOWS)('several calls in a row %s: the last of each wins, and is put on the map once', (_name, enter) => {
+    const { map, viewer } = withStyle();
+    const leave = enter(map);
+    for (const mode of ['2d', '3d', '2d', '3d'] as const) viewer.setMode(mode);
+    for (const id of ['toporaster', 'topo', 'topograatone']) viewer.setBasemap(id);
+    const before = map.calls.length;
+    leave();
+    expect(viewer.getState()).toMatchObject({ mode: '3d', basemap: 'topograatone' });
+    expect(onScreen(map)).toEqual({ terrain: true, hillshade: true, basemaps: ['topograatone'] });
+    expect(styleCalls(map, before).filter(([name]) => name === 'setTerrain').length).toBeLessThanOrEqual(2); // off and on
+    expect(map.drapesDead).toBe(false);
+    map.fire('moveend');
+    expect(map.maxPitch).toBe(85); // no flattening left over from a 2D on the way
+    const after = map.calls.length;
+    map.loseContext();
+    map.restoreContext();
+    expect(styleCalls(map, after).filter(([name]) => name === 'setLayoutProperty' && name.includes('basemap'))).toEqual([]);
+    expect(onScreen(map).basemaps).toEqual(['topograatone']);
+  });
+
+  it('a context that never comes back: the state keeps the choice, and destroy() leaves nothing behind', () => {
+    const { map, viewer, timers } = withStyle();
+    map.finishLoad();
+    map.loseContext();
+    viewer.setMode('2d');
+    viewer.setBasemap('toporaster');
+    timers.advance(60_000);
+    expect(viewer.getState()).toMatchObject({ mode: '2d', basemap: 'toporaster', error: { code: 'webgl_lost' } });
+    expect(() => viewer.destroy()).not.toThrow();
+    expect(map.listenersAtRemove).toBe(0);
+    expect(map.callsAfterRemove).toEqual([]);
+    expect(timers.pending()).toBe(0);
+  });
+
+  it('destroy() before the first style.load, with a choice waiting, leaves nothing behind', () => {
+    const { map, viewer } = withStyle();
+    viewer.setMode('2d');
+    expect(() => viewer.destroy()).not.toThrow();
+    expect(map.listenersAtRemove).toBe(0);
+    expect(map.callsAfterRemove).toEqual([]);
+  });
+
+  it('the 15 s stall timer giving up on the terrain while the context is lost: no throw, flat when the style is back, and 3D can be asked for again', () => {
+    const { map, viewer, timers } = withStyle();
+    map.finishLoad();
+    terrainError(map, 1);
+    map.loseContext();
+    expect(() => timers.advance(15_001)).not.toThrow();
+    expect(viewer.getState()).toMatchObject({ mode: '2d', terrain: 'unavailable', error: { code: 'webgl_lost' } });
+    map.restoreContext();
+    expect(onScreen(map)).toMatchObject({ terrain: false, hillshade: false });
+    map.loseContext();
+    expect(() => viewer.setMode('3d')).not.toThrow(); // the retry, asked for while lost
+    expect(viewer.getState()).toMatchObject({ mode: '3d', terrain: 'loading' });
+    map.restoreContext();
+    expect(onScreen(map)).toMatchObject({ terrain: true, hillshade: true });
+  });
+
+  it('terrain tiles failing before the first style.load fall back to 2D without a throw', () => {
+    const { map, viewer } = withStyle();
+    expect(() => terrainError(map, 3)).not.toThrow();
+    expect(viewer.getState()).toMatchObject({ mode: '2d', terrain: 'unavailable' });
+    map.finishLoad();
+    expect(onScreen(map)).toMatchObject({ terrain: false, hillshade: false });
+  });
+
+  it('with hostCamera the camera and its pitch limit stay the host\'s, then as when the style is live', () => {
+    const { map, viewer } = withStyle({ hostCamera: true });
+    map.finishLoad();
+    map.loseContext();
+    const before = map.calls.length;
+    viewer.setMode('2d');
+    map.restoreContext();
+    expect(map.calls.slice(before).filter(([name]) => ['easeTo', 'jumpTo', 'fitBounds', 'setMaxPitch'].includes(name))).toEqual([]);
+    expect(onScreen(map)).toMatchObject({ terrain: false, hillshade: false });
+  });
+
+  it('on the empty style MapLibre makes for a host\'s addSource or a setSky while lost: no throw, and the restored style gets the choice', () => {
+    const { map, viewer, style } = withStyle();
+    map.finishLoad();
+    map.loseContext();
+    map.setSky({}); // as `addSource` does: a new, empty style with its own `style.load`
+    expect(() => {
+      viewer.setMode('2d');
+      viewer.setBasemap('toporaster');
+    }).not.toThrow();
+    map.useStyle(style); // what MapLibre restores: the style as it was at the loss
+    map.restoreContext();
+    expect(onScreen(map)).toEqual({ terrain: false, hillshade: false, basemaps: ['toporaster'] });
+  });
+
+  it('after a restart of MapLibre\'s workers, a choice made between its two events is on the new style', () => {
+    const { map, viewer } = withStyle();
+    map.finishLoad();
+    viewer.onContextChange(({ status }) => {
+      if (status === 'lost') viewer.setMode('2d');
+      else viewer.setBasemap('toporaster');
+    });
+    expect(() => map.restartWorkers()).not.toThrow();
+    expect(onScreen(map)).toEqual({ terrain: false, hillshade: false, basemaps: ['toporaster'] });
+  });
+
+  it('the fake holds an ease back while the context is lost, as MapLibre does, unless it has no duration', () => {
+    const { map } = withStyle();
+    map.finishLoad();
+    map.loseContext();
+    map.easeTo({ pitch: 10, duration: 0 });
+    expect(map.pitch).toBe(10);
+    map.easeTo({ pitch: 40, duration: 600 });
+    expect(map.pitch).toBe(10);
+    map.restoreContext();
+    expect(map.pitch).toBe(40);
+  });
+
+  it('the fake refuses a layout change where MapLibre does: before the first style.load, while lost, and until the restored style has loaded', () => {
+    const { map } = withStyle();
+    const hide = () => map.setLayoutProperty(HILLSHADE_LAYER, 'visibility', 'none');
+    expect(hide).toThrow('Style is not done loading.');
+    expect(() => map.setTerrain(null)).toThrow('Style is not done loading.');
+    map.finishLoad();
+    expect(hide).not.toThrow();
+    map.loseContext();
+    expect(hide).toThrow(TypeError);
+    map.restoreContext('later');
+    expect(hide).toThrow('Style is not done loading.');
   });
 });
 

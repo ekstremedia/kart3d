@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { FakeMap } from '../helpers/fakeMap.js';
+import { FakeFrames } from '../helpers/fakeFrames.js';
+import { RecordingLayer, fakeMarkerLayerFactory, fakeMercator } from '../helpers/fakeMarkerLayer.js';
+import { HOST_MARKER_LAYER_ID } from '../../src/map/hostMarkerLayer.js';
 import { RouteViewer } from '../../src/route/routeViewer.js';
 import { ROUTE_LAYER_IDS, ROUTE_SOURCE_IDS } from '../../src/map/routeLayers.js';
 import type { ViewerDeps } from '../../src/map/viewer.js';
@@ -288,6 +291,156 @@ describe('RouteViewer: destroy', () => {
     viewer.setRoute(doc(10));
     viewer.fitRoute();
     expect(map.calls.length).toBe(calls);
+  });
+});
+
+// While the context is lost MapLibre makes an empty style for a new source, and while the restored one loads it throws.
+describe('RouteViewer: while the graphics context is lost, or the restored style is loading', () => {
+  const WINDOWS: Array<[name: string, enter: (map: FakeMap) => () => void]> = [
+    ['while the context is lost', (map) => {
+      map.loseContext();
+      return () => map.restoreContext();
+    }],
+    ['between the restore and style.load', (map) => {
+      map.loseContext();
+      map.restoreContext('later');
+      return () => map.fire('style.load');
+    }],
+  ];
+  const styled = () => {
+    const map = new FakeMap();
+    const viewer = new RouteViewer({} as HTMLElement, {}, { hasWebGl: () => true, createMap: (_c, init) => map.useStyle(init.style), mountUi: () => () => {} });
+    map.finishLoad();
+    return { map, viewer };
+  };
+  const drawing = (map: FakeMap, from: number) => map.calls.slice(from).filter(([n]) => n === 'addSource' || n === 'addLayer' || n === 'setData');
+  const startLon = (map: FakeMap) => lineData(map).features[0]?.geometry.coordinates[0]?.[0]?.[0];
+
+  it.each(WINDOWS)('the first route set %s is drawn when the style loads, once', (_name, enter) => {
+    const { map, viewer } = styled();
+    const leave = enter(map);
+    const before = map.calls.length;
+    viewer.setRoute(doc(10));
+    viewer.setRoute(doc(11));
+    expect(drawing(map, before)).toEqual([]);
+    leave();
+    expect(startLon(map)).toBe(11);
+    expect(map.counts.addSource).toBe(Object.keys(ROUTE_SOURCE_IDS).length);
+  });
+
+  it.each(WINDOWS)('a route replaced %s is the one on the map afterwards, and a cleared one is gone', (_name, enter) => {
+    const { map, viewer } = styled();
+    viewer.setRoute(doc(10));
+    let leave = enter(map);
+    viewer.setRoute(doc(20));
+    leave();
+    expect(startLon(map)).toBe(20);
+    leave = enter(map);
+    viewer.setRoute(null);
+    leave();
+    expect(lineData(map).features).toEqual([]);
+  });
+
+  it.each(WINDOWS)('2D chosen %s: the flyover stays where it was, and the map is flat when the style loads', (_name, enter) => {
+    const { map, viewer } = styled();
+    viewer.setRoute(doc(10));
+    const flyover = viewer.getState().flyover;
+    const leave = enter(map);
+    expect(() => viewer.setMode('2d')).not.toThrow();
+    expect(viewer.getState()).toMatchObject({ mode: '2d', flyover });
+    leave();
+    expect(map.terrain).toBeNull();
+    expect(lineData(map).features).toHaveLength(1);
+  });
+
+  const dataOf = (map: FakeMap, id: string) => (map.getSource(id) as { data: { features: unknown[] } }).data.features;
+
+  it.each(WINDOWS)('a route replaced or cleared %s takes the drawn cursor with it', (_name, enter) => {
+    const { map, viewer } = styled();
+    for (const next of [doc(20), null]) {
+      viewer.setRoute(doc(10));
+      viewer.setCursor({ distance: 1000 });
+      expect(dataOf(map, ROUTE_SOURCE_IDS.cursor)).toHaveLength(1);
+      const leave = enter(map);
+      viewer.setRoute(next);
+      leave();
+      expect(viewer.getCursor()).toBeNull();
+      expect(dataOf(map, ROUTE_SOURCE_IDS.cursor)).toEqual([]);
+    }
+  });
+
+  // `seek` does nothing while the context is lost: these are the moments it works and the route or its sources are not there.
+  const SEEKS: Array<[name: string, run: (map: FakeMap, viewer: RouteViewer) => void]> = [
+    ['before the first style.load', (map, viewer) => {
+      viewer.setRoute(doc(10));
+      viewer.seek(500);
+      map.finishLoad();
+    }],
+    ['on a new route, between the restore and style.load', (map, viewer) => {
+      map.finishLoad();
+      map.loseContext();
+      map.restoreContext('later');
+      viewer.setRoute(doc(10));
+      viewer.seek(500);
+      map.fire('style.load');
+    }],
+    ['on the route already drawn, between the restore and style.load', (map, viewer) => {
+      map.finishLoad();
+      viewer.setRoute(doc(10));
+      map.loseContext();
+      map.restoreContext('later');
+      viewer.seek(500);
+      map.fire('style.load');
+    }],
+  ];
+
+  it.each(SEEKS)('the map shows the place a seek %s put the flyover at', (_name, run) => {
+    const map = new FakeMap();
+    const viewer = new RouteViewer({} as HTMLElement, {}, { hasWebGl: () => true, createMap: (_c, init) => map.useStyle(init.style), mountUi: () => () => {} });
+    run(map, viewer);
+    expect(viewer.getFlyover()?.progress_m).toBe(500);
+    expect(dataOf(map, ROUTE_SOURCE_IDS.position)).toHaveLength(1);
+    expect(dataOf(map, ROUTE_SOURCE_IDS.walked)).toHaveLength(1);
+  });
+
+  it.each(WINDOWS)('autoplay: a first route set %s starts once it is drawn, and its marker and walked line are on the map', (_name, enter) => {
+    const map = new FakeMap();
+    const frames = new FakeFrames();
+    const viewer = new RouteViewer({} as HTMLElement, { autoplay: true }, {
+      hasWebGl: () => true,
+      createMap: (_c, init) => map.useStyle(init.style),
+      mountUi: () => () => {},
+      frames: { raf: frames.raf, cancelRaf: frames.cancel, now: frames.nowFn },
+      prefersReducedMotion: () => false,
+    });
+    map.finishLoad();
+    const leave = enter(map);
+    viewer.setRoute(doc(10));
+    expect(viewer.getState().flyover?.playing).toBe(false);
+    leave();
+    expect(viewer.getState().flyover?.playing).toBe(true);
+    frames.run(3000);
+    expect(dataOf(map, ROUTE_SOURCE_IDS.position)).toHaveLength(1);
+    expect(dataOf(map, ROUTE_SOURCE_IDS.walked)).toHaveLength(1);
+  });
+
+  it.each(WINDOWS)('a host\'s layer marker goes on under the cursor when a first route set %s is drawn', (_name, enter) => {
+    const map = new FakeMap();
+    const viewer = new RouteViewer({} as HTMLElement, { marker: { layer: new RecordingLayer(), showAtStart: true } }, {
+      hasWebGl: () => true,
+      createMap: (_c, init) => map.useStyle(init.style),
+      mountUi: () => () => {},
+      createMarkerLayer: fakeMarkerLayerFactory().factory,
+      mercator: fakeMercator,
+    });
+    map.finishLoad();
+    const leave = enter(map);
+    viewer.setRoute(doc(10));
+    expect(map.counts.addLayer).toBe(0); // put off: nothing of the route or the marker goes on a style that is not live
+    leave();
+    const ids = map.layers.map((l) => l.id);
+    expect(ids.indexOf(HOST_MARKER_LAYER_ID)).toBe(ids.indexOf(ROUTE_LAYER_IDS.cursor) - 1);
+    expect(map.draw()).toBe(1);
   });
 });
 

@@ -79,6 +79,7 @@ export class RouteLayers {
 
   /** Shows a route (or, with an empty `features`, nothing). Adds the layers on first use. */
   set(features: RouteFeatures): void {
+    const existed = this.added;
     this.ensure();
     this.source(ROUTE_SOURCE_IDS.line)?.setData(features.line);
     this.source(ROUTE_SOURCE_IDS.ends)?.setData(features.ends);
@@ -86,8 +87,9 @@ export class RouteLayers {
     this.source(ROUTE_SOURCE_IDS.walked)?.setData(EMPTY_LINES);
     this.source(ROUTE_SOURCE_IDS.position)?.setData(EMPTY_POINTS);
     this.lastPosition = null;
-    // The cursor is the viewer's to clear (a new route does it); one set before the route was drawn is drawn now.
-    if (this.cursor) this.drawCursor();
+    // The cursor is the viewer's to clear (a new route does it). One set before the route was drawn is drawn now. On layers that were
+    // there already, none is written too: it may have been cleared while the source was not there (a lost graphics context).
+    if (this.cursor || existed) this.drawCursor();
   }
 
   /**
