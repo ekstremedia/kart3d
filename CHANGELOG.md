@@ -2,8 +2,7 @@
 
 All notable changes to kart3d are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/) once it reaches 1.0: while it is 0.x, the API may change between minor versions.
 
-<!-- When publishing, replace "unreleased" with the release date (YYYY-MM-DD). -->
-## 0.1.0 - unreleased
+## 0.1.0 - 2026-12-25
 
 The first release. It needs `maplibre-gl` `^6.21`, and Node 22.12 or later for the build and the command; `vue` `^3.3` is optional.
 
