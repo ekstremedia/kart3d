@@ -25,7 +25,7 @@ const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) 
 const FIRST_FRAMES_KEPT = 5;
 
 // The options of the address: ?controls=0 hides the built-in controls (credits and messages stay), for checking the headless
-// mode; ?hud=1 shows rolling frame times (for reading the numbers off a phone, docs/performance.md); ?theme=light|dark|auto
+// mode; ?hud=1 shows rolling frame times (for reading the numbers off a phone, docs/manual-test.md); ?theme=light|dark|auto
 // forces a theme for this visit (for checks and screenshots; it is not remembered); ?marker=arrow puts the page's own arrow on the
 // route (?markerStart=1 shows it at the start, ?markerTurn=0 does not let the viewer turn it); ?marker=layer puts a plain shaded 3D arrow,
 // drawn by the page in the map's own WebGL pass, on the route instead (?markerStart=1 works too); ?antialias=1 smooths its edges;
@@ -73,7 +73,7 @@ async function main(): Promise<void> {
       readout.textContent = cursor ? `${Math.round(cursor.distance)} m` : 'av';
     });
   }
-  // For the browser checks in demo/scripts/verify.mjs.
+  // For the browser checks in demo/scripts/verify/.
   // (`createRouteViewer` too, so the checks can open and close viewers on their own elements.)
   // (`createArrow` and `firstFrames` too, for the marker checks.)
   // (`layerArrow` too, the 3D arrow's own counters and its last pose, for the layer marker checks.)

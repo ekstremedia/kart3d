@@ -96,7 +96,7 @@ describe('the shipped strings are frozen', () => {
   });
 });
 
-// docs/hosting.md, «Translating every word»: the snippet there is a sketch (it lists three keys), and this is what keeps its claim true.
+// docs/hosting.md, «Translating every word»: the snippet there is a sketch (it lists only a few keys), and this is what keeps its claim true.
 describe('a host\'s whole Strings object', () => {
   it('has the compiler name a key it left out (checked by tsc: npm run typecheck)', () => {
     const { play: _play, ...withoutPlay } = nb;

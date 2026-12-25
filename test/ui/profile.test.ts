@@ -733,7 +733,8 @@ describe('mountProfile: the theme', () => {
   });
 
   // happy-dom does not inherit custom properties from an ancestor, so the host's variables are put on the profile itself with a
-  // rule. That an ancestor's value reaches it is a browser matter, checked in demo/scripts/verify.mjs.
+  // rule. That an ancestor's value reaches it is a browser matter, checked in runs 1 and 19 of the browser checks
+  // (demo/scripts/verify/).
   const hostRule = (css: string) => {
     const style = document.createElement('style');
     style.textContent = css;

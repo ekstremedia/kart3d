@@ -19,6 +19,9 @@
  * - `theme` is the resolved theme ('auto' is the system's setting at that moment), also with no WebGL and no map.
  *   The map is only given its theme paint while its style is live: MapLibre throws before `style.load` and ignores
  *   changes while the graphics context is lost, so the theme is applied again on every `style.load`.
+ * - `mode` and `basemap` are the choice, at once, like `theme`. MapLibre throws on their style changes while the style is not
+ *   live, so then only the camera is asked to move here (while the context is lost the move finishes when it is back) and the
+ *   style gets the choice at the next `style.load`, before it is drawn.
  */
 
 import { createEmitter } from './emitter.js';
@@ -354,8 +357,15 @@ export class MapViewer {
   private styleLoads = 0;
   private readonly hostCamera: boolean;
   private readonly mercator: ViewerDeps['mercator'];
-  /** The map has a style that can be changed right now: false until the first `style.load`, and from a lost graphics context until the style is back. MapLibre throws before the first; during the second `setPaintProperty` does nothing but `setSky` makes a new empty style (and fires `style.load` for it), so neither is called then. */
-  private styleLive = false;
+  /**
+   * The map has a style that can be changed right now: false until the first `style.load`, and from a lost graphics context until
+   * the style is back. MapLibre throws before the first. During the second `setPaintProperty` does nothing, `setSky` and
+   * `addSource` make a new empty style (and fire `style.load` for it), and most other style calls throw: none is made then.
+   */
+  protected styleLive = false;
+  /** The mode or the basemap was chosen while the style was not live, and the next `style.load` has to put it on the map. */
+  private modePending = false;
+  private basemapPending = false;
   /** How much of the map the interface covers, as the interface last said (`MountOptions.coverage`); null with no interface. */
   private coverage: (() => Insets) | null = null;
 
@@ -525,20 +535,24 @@ export class MapViewer {
     return makePose({ map, mercator, mode: this.state.mode }, matrix, frameFor(target), target.reference ?? null);
   }
 
-  /** Shows another basemap. Throws a RangeError for an id that is not in the sources; a no-op for the one on show. */
+  /**
+   * Shows another basemap. Throws a RangeError for an id that is not in the sources; a no-op for the one chosen. While the
+   * map has no live style (before it has loaded, or a lost graphics context) `getState()` has the choice at once and the map
+   * shows it when the style has loaded.
+   */
   setBasemap(id: BasemapId): void {
     assertKnownBasemap(this.sources, id);
     if (this.destroyed || !this.map || id === this.state.basemap) return;
-    for (const other of Object.keys(this.sources.basemaps)) {
-      this.map.setLayoutProperty(basemapIds(other).layer, 'visibility', other === id ? 'visible' : 'none');
-    }
+    this.showBasemap(id);
     this.basemapHealth.reset();
-    this.setState({ basemap: id, error: undefined });
+    // Only a tile error was about the old basemap: a lost context is still lost.
+    this.setState({ basemap: id, error: this.state.error?.code === 'webgl_lost' ? this.state.error : undefined });
   }
 
   /**
    * Switches between '3d' (terrain on, tilted) and '2d' (flat, terrain off). Asking for '3d' after
-   * the terrain failed tries it again. A no-op for the mode already on show.
+   * the terrain failed tries it again. A no-op for the mode already chosen. While the map has no live style the choice is
+   * kept as `setBasemap` keeps it.
    */
   setMode(mode: ViewMode): void {
     if (this.destroyed || !this.map || mode === this.state.mode) return;
@@ -703,10 +717,23 @@ export class MapViewer {
     };
     on('style.load', () => {
       this.styleReady = true;
-      this.styleLive = true;
+      // The empty style MapLibre makes for a host's `addSource` while the context is lost is not the map's: it is not live.
+      this.styleLive = this.state.error?.code !== 'webgl_lost' || map.getSource(TERRAIN_SOURCE) !== undefined;
       // Counted first, so a listener added while the work below runs is told the same `reloaded` as the others.
       const reloaded = this.styleLoads++ > 0;
       try {
+        // A style without kart3d's terrain source (a host's `setStyle`, or that empty one) has none of kart3d's layers or terrain to
+        // set: MapLibre would throw, and the work below would be skipped.
+        if (map.getSource(TERRAIN_SOURCE)) {
+          // After a lost context the terrain of a style made again draws with the lost context's textures (MapLibre 6.21: the old terrain
+          // outlives the loss and hands them to the new renderer), so the map comes back as raw terrain tiles. Taking the terrain off
+          // frees them. It must happen here, before the first draw of the new style.
+          const remake = reloaded && this.state.mode === '3d';
+          if (remake) map.setTerrain(null);
+          // A style made again is as it was at the loss, and the first one as the viewer was made: a later choice goes on it here.
+          if (remake || this.modePending) this.showMode(this.state.mode);
+          if (this.basemapPending) this.showBasemap(this.state.basemap);
+        }
         // The first style was built in the theme, but the host may have changed it since, and a style MapLibre makes again after a lost context starts from what it had.
         this.paintMap();
         this.onStyleReady();
@@ -814,6 +841,25 @@ export class MapViewer {
     }
   }
 
+  /** Puts the mode's terrain and hillshade on the style, or leaves that to the next `style.load` when the style is not live. */
+  private showMode(mode: ViewMode): void {
+    const map = this.map;
+    this.modePending = !this.styleLive;
+    if (!map || !this.styleLive) return;
+    map.setTerrain(mode === '3d' ? { source: TERRAIN_SOURCE, exaggeration: TERRAIN_EXAGGERATION } : null);
+    map.setLayoutProperty(HILLSHADE_LAYER, 'visibility', mode === '3d' ? 'visible' : 'none');
+  }
+
+  /** Shows the layer of this basemap alone, or leaves that to the next `style.load` when the style is not live. */
+  private showBasemap(id: BasemapId): void {
+    const map = this.map;
+    this.basemapPending = !this.styleLive;
+    if (!map || !this.styleLive) return;
+    for (const other of Object.keys(this.sources.basemaps)) {
+      map.setLayoutProperty(basemapIds(other).layer, 'visibility', other === id ? 'visible' : 'none');
+    }
+  }
+
   private applyMode(mode: ViewMode, terrainOverride?: TerrainStatus): void {
     const map = this.map;
     if (!map) return;
@@ -831,13 +877,11 @@ export class MapViewer {
       }
       // With `hostCamera` the tilt and its limit are the host's: only the terrain and the hillshade change here.
       if (!this.hostCamera) map.setMaxPitch(MAX_PITCH_3D);
-      map.setTerrain({ source: TERRAIN_SOURCE, exaggeration: TERRAIN_EXAGGERATION });
-      map.setLayoutProperty(HILLSHADE_LAYER, 'visibility', 'visible');
+      this.showMode(mode);
       if (!this.hostCamera) map.easeTo({ pitch: DEFAULT_PITCH, duration: EASE_MS });
       this.setState({ mode, terrain });
     } else {
-      map.setTerrain(null);
-      map.setLayoutProperty(HILLSHADE_LAYER, 'visibility', 'none');
+      this.showMode(mode);
       if (!this.hostCamera) {
         map.easeTo({ pitch: 0, duration: EASE_MS });
         // Flat means flat: once the camera has levelled, the user cannot tilt it again. The bearing is kept.

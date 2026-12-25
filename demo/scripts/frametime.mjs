@@ -3,7 +3,7 @@
 //   npm run build && npm --prefix demo run build
 //   npm --prefix demo run frametime            (about 6 minutes: it plays the routes to the end; at 2x the 5 km walk takes 40 s, the 20 km bike ride and the 60 km drive 150 s each, and at 8x a quarter of that)
 //
-// For each of the 5 km walk, the 20 km bike and the 60 km drive (with the drive preset), at 2x and at 8x (the ground speeds the numbers in docs/performance.md were measured at, when they were called 1x and 4x), it opens the demo, drops the route's
+// For each of the 5 km walk, the 20 km bike and the 60 km drive (with the drive preset), at 2x and at 8x (the speeds of the frame-time table in docs/performance.md), it opens the demo, drops the route's
 // GPX file, waits for the map to settle, plays the flyover to the end, and records the interval between
 // requestAnimationFrame callbacks (a loop of its own, started with the playback). It prints the
 // median, 95th and 99th percentile, the longest, and the share of frames over 33.4 ms (a missed
@@ -59,7 +59,7 @@ const row = (name, st, extra = '') => `| ${name} | ${st.n} | ${f1(st.avg)} | ${f
 async function open() {
   const ctx = await browser.newContext({ viewport: { width: W, height: H }, deviceScaleFactor: DPR });
   const page = await ctx.newPage();
-  // THROTTLE=4 slows the page's CPU four times (as docs/performance.md does), so a cost shows on a GPU and a CPU as fast as this one.
+  // THROTTLE=4 slows the page's CPU four times, so a cost shows on a GPU and a CPU as fast as this one.
   if (THROTTLE > 1) await (await ctx.newCDPSession(page)).send('Emulation.setCPUThrottlingRate', { rate: THROTTLE });
   await page.goto(MARKER ? `${URL_}?marker=${MARKER}` : URL_, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction('window.kart3dDemo && window.kart3dDemo.viewer', null, { timeout: 30000 });

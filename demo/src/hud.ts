@@ -1,5 +1,5 @@
-// An optional frame-time readout for the demo: open the page with ?hud=1. It is how the phone numbers in
-// docs/performance.md are read off a real phone. It measures requestAnimationFrame intervals over the last
+// An optional frame-time readout for the demo: open the page with ?hud=1. It is how frame times are read
+// off a real phone (docs/manual-test.md). It measures requestAnimationFrame intervals over the last
 // few seconds (a rolling window), so it says what the page does now, not an average since it opened.
 // It is off by default and not part of the library. Its strip sits between the app bar and the viewer, so it takes a few
 // pixels of the viewer's height and nothing is drawn over the viewer.

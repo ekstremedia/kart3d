@@ -2,8 +2,9 @@
  * The route viewer: the base map viewer plus one route drawn on it, and the flyover along it.
  *
  * `setRoute` is cheap to call again and again: the layers are added once and only their data
- * changes, so replacing a route never leaks layers, sources or listeners. A route set before the
- * style has loaded is held and drawn when it has: one pending route, never a queue.
+ * changes, so replacing a route never leaks layers, sources or listeners. A route set while the
+ * style is not live (not loaded yet, or a lost graphics context) is held and drawn when it has
+ * loaded: one pending route, never a queue.
  */
 
 import { validateRoute } from '../core/route.js';
@@ -436,8 +437,10 @@ export class RouteViewer extends MapViewer {
     const drawnBefore = this.drawn;
     this.draw();
     this.layers?.syncPositionMarker(); // a visibility set while the map had no style
-    // A style made again (a lost graphics context): its sources start empty, and the cursor may have been set or cleared meanwhile. The first
-    // drawing has just put the cursor on the map (`RouteLayers.set`), so it is not written twice.
+    // After `draw`, which empties the walked line and the position: a seek may have moved the playhead while the map could not show it.
+    this.flyover?.syncDrawing();
+    // A style made again (a lost graphics context): its sources start empty, and the cursor may have been set or cleared meanwhile. A
+    // drawing just made has written the cursor (`RouteLayers.set`), so it is not written twice.
     if (drawnBefore) this.layers?.syncCursor();
     // A custom layer is not brought back with the style (it was taken off when the context was lost): put the host's layer on again.
     this.syncMarkerLayer();
@@ -501,7 +504,8 @@ export class RouteViewer extends MapViewer {
   }
 
   private draw(): void {
-    if (!this.styleReady || !this.layers || !this.features || this.drawn) return;
+    // Not on a map without a live style (not loaded yet, or a lost graphics context): the next `style.load` draws.
+    if (!this.styleLive || !this.layers || !this.features || this.drawn) return;
     this.layers.set(this.features);
     this.drawn = true;
     this.syncMarkerLayer(); // the route's layers are there now: the host's layer goes in under the cursor's

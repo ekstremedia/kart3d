@@ -303,6 +303,16 @@ export class FlyoverController {
     else this.emitIdleFrame();
   }
 
+  /**
+   * Writes the marker and the walked line of the playhead to the sink again: what was written while the map had no live style, or
+   * before the route was drawn on it (a seek then), is not on the map. Emits nothing.
+   */
+  syncDrawing(): void {
+    if (this.destroyed) return;
+    this.deps.sink.setPosition(this.position);
+    this.drawWalked();
+  }
+
   // ------------------------------------------------------------------------------------ controls
 
   play(): void {
@@ -1046,17 +1056,22 @@ export class FlyoverController {
     if (!rig || !clock) return;
     if (force || now - this.lastWalked >= WALKED_INTERVAL_MS) {
       this.lastWalked = now;
-      const lines = walkedPath(rig, clock.position);
-      this.deps.sink.setWalked(
-        lines.length === 0
-          ? EMPTY_LINES
-          : { type: 'FeatureCollection', features: [{ type: 'Feature', properties: {}, geometry: { type: 'MultiLineString', coordinates: lines } }] },
-      );
+      this.drawWalked();
     }
     if (force || now - this.lastProgress >= PROGRESS_INTERVAL_MS) {
       this.lastProgress = now;
       this.emitProgress();
     }
+  }
+
+  /** The line as far as the playhead has come; empty at the start and without a route. */
+  private drawWalked(): void {
+    const lines = this.rig && this.clock ? walkedPath(this.rig, this.clock.position) : [];
+    this.deps.sink.setWalked(
+      lines.length === 0
+        ? EMPTY_LINES
+        : { type: 'FeatureCollection', features: [{ type: 'Feature', properties: {}, geometry: { type: 'MultiLineString', coordinates: lines } }] },
+    );
   }
 
   private emitProgress(): void {

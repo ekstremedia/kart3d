@@ -9,11 +9,15 @@ coverage/
 .env.*
 !.env.example
 
-# Real activity tracks are private. Only synthetic fixtures are committed.
+# Real activity tracks are private. Only synthetic fixtures are committed, and the demo's example: a trail
+# from Kartverket's open map data, not anybody's recording.
 *.gpx
 !test/fixtures/**/*.gpx
+!demo/src/besseggen.gpx
 
 # Local working files, not part of the package
 /plans/
 /.claude/
 /spike/
+/AGENTS.md
+/.codex/

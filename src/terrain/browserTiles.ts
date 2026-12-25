@@ -4,7 +4,7 @@
  * Terrarium stores the height in the red, green and blue bytes, so any colour handling by the
  * decoder corrupts it. `createImageBitmap` is told to do none (`colorSpaceConversion: 'none'`,
  * `premultiplyAlpha: 'none'`), and the pixels are read from a 2D canvas that is not colour
- * managed. Checked against the map's own `queryTerrainElevation` in `demo/scripts/verify.mjs`.
+ * managed. Checked against the map's own `queryTerrainElevation` in `demo/scripts/verify/06-flyover-profile.mjs`.
  */
 
 import type { TileId, TileImage } from '../core/terrain.js';

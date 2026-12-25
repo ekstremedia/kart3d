@@ -191,6 +191,7 @@ describe('RouteLayers', () => {
 
     it('hidden: the layer is not drawn and no point is sent; shown again: it is back at the position the flyover last gave', () => {
       const map = new FakeMap();
+      map.fire('style.load');
       const layers = new RouteLayers(map, () => COLORS);
       layers.set(buildRouteFeatures(route(10)));
       layers.setPositionMarkerShown(false);
@@ -219,6 +220,7 @@ describe('RouteLayers', () => {
 
     it('without a style (the graphics context is lost) it does not throw, and syncPositionMarker() applies the choice later', () => {
       const map = new FakeMap();
+      map.fire('style.load');
       const layers = new RouteLayers(map, () => COLORS);
       layers.set(buildRouteFeatures(route(10)));
       let lost = true;
