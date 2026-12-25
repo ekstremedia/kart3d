@@ -47,7 +47,7 @@ The viewer opens still, in 3D, on the whole route. `viewer.play()` flies the cam
 
 ```vue
 <script setup>
-import { shallowRef } from 'vue';
+import { onMounted, shallowRef } from 'vue';
 import * as maplibregl from 'maplibre-gl';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import { Kart3dViewer } from 'kart3d/vue';
@@ -58,7 +58,7 @@ maplibregl.setWorkerUrl(workerUrl);
 
 // shallowRef: a ref would make every point of the route reactive for nothing.
 const route = shallowRef(null);
-fetch('/route.json').then((r) => r.json()).then((json) => (route.value = json));
+onMounted(() => fetch('/route.json').then((r) => r.json()).then((json) => (route.value = json)));
 </script>
 
 <template>
